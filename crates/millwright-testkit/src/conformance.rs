@@ -215,9 +215,19 @@ fn blocked_by(probe: &Probe, capability: Capability) -> Option<Capability> {
 fn judge(level: CapabilityLevel, capability: Capability, probe: Probe) -> Outcome {
     let expected = Expectation::from(level);
     match (expected, probe) {
-        (Expectation::Works, Ok(Finding::Held))
-        | (Expectation::Manual, Err(ProviderError::Manual { .. }))
-        | (Expectation::Refused, Err(ProviderError::Unsupported { .. })) => Outcome::Passed,
+        (Expectation::Works, Ok(Finding::Held)) => Outcome::Passed,
+        (
+            Expectation::Manual,
+            Err(ProviderError::Manual {
+                capability: named, ..
+            }),
+        )
+        | (
+            Expectation::Refused,
+            Err(ProviderError::Unsupported {
+                capability: named, ..
+            }),
+        ) if named == capability => Outcome::Passed,
         (Expectation::Works, Ok(Finding::Broken(reason))) => Outcome::Failed(reason),
         (Expectation::Works, Err(error)) => {
             Outcome::Failed(format!("declared {level}, but the call failed: {error}"))
@@ -228,7 +238,9 @@ fn judge(level: CapabilityLevel, capability: Capability, probe: Probe) -> Outcom
         (_, Ok(Finding::Broken(reason))) => Outcome::Failed(format!(
             "declared {level}, but the operation for `{capability}` did not refuse: {reason}"
         )),
-        (_, Err(error)) => Outcome::Failed(format!("declared {level}, but got: {error}")),
+        (_, Err(error)) => Outcome::Failed(format!(
+            "declared {level}, but the operation for `{capability}` got: {error}"
+        )),
     }
 }
 
@@ -883,14 +895,14 @@ fn scope_per_stage<P: EventProvider>(provider: &P) -> Probe {
             if job.role == JobRole::Agent && job.write_token {
                 return broken(format!("agent job `{}` holds a write token", job.name));
             }
-            let allowed = if job.role == JobRole::Agent {
+            let expected = if job.role == JobRole::Agent {
                 &stage.secrets
             } else {
                 &BTreeSet::new()
             };
-            if !job.secrets.is_subset(allowed) {
+            if &job.secrets != expected {
                 return broken(format!(
-                    "job `{}` reads secrets {:?} outside its own {allowed:?}",
+                    "job `{}` has secrets {:?}, not exactly its own {expected:?}",
                     job.name, job.secrets
                 ));
             }
