@@ -128,12 +128,15 @@ Options:
 
 Global options:
   -C, --directory <DIR>  Run as if started in this directory
-      --dir <PATH>       The factory directory [default: .millwright/agents/ at the repository root] [env: MW_DIR=]
+      --dir <PATH>       The factory directory [default: .millwright/agents/ at the repository root]
+                         [env: MW_DIR=]
       --repo <NAME>      Override the target repository of the repository adapter [env: MW_REPO=]
       --json             Print one machine-readable JSON document on stdout. Implies --no-input
-      --color <WHEN>     When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto` [default: auto] [possible values: auto, always, never]
+      --color <WHEN>     When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+                         [default: auto] [possible values: auto, always, never]
       --no-input         Never prompt. Also set when CI is set [env: MW_NO_INPUT=]
-      --offline          Make no network requests. Commands that need the network exit 7 [env: MW_OFFLINE=]
+      --offline          Make no network requests. Commands that need the network exit 7 [env:
+                         MW_OFFLINE=]
   -y, --yes              Answer yes to confirmations
   -q, --quiet            Print only errors and results
   -v, --verbose...       More detail on stderr. Repeat for more (-vv includes HTTP request lines)

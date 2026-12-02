@@ -9,6 +9,7 @@ use crate::agent::AgentFile;
 use crate::grammar::{GrammarError, parse_amount, parse_duration};
 use crate::keys::{self, AGENT_KEYS, AGENT_LIMIT_KEYS, FACTORY_KEYS, RENAMED_KEYS};
 use crate::node::{Entry, Node};
+use crate::outputs;
 use crate::parse::position;
 use crate::source::Source;
 
@@ -32,6 +33,7 @@ pub fn check(agent: &AgentFile) -> Vec<Diagnostic> {
             "intent" => check_intent(agent, entry, &mut findings),
             "limits" => check_limits(&agent.source, entry, &mut findings),
             "profile" => check_text(&agent.source, entry, &mut findings),
+            "outputs" => outputs::check(&agent.source, entry, &mut findings),
             key if keys::is_agent_key(key) || keys::is_ignored(key) => {}
             _ => check_unknown(agent, entry, &mut findings),
         }

@@ -76,7 +76,7 @@ registry! {
         "`description` is required. It is one line of at most 120 characters. `intent` is at most 500 characters. The description is shown in `mw graph`, `mw status`, `mw plan`, and status comments.";
 
     MW0414 = "MW0414", Error, "invalid outputs",
-        "The `outputs` key is invalid. Examples are an unknown kind (mw suggests the closest one), `max` outside 1 to 10, `labels` on a kind that has none, `add-labels` without `labels`, or `outputs` in `defaults` or in a profile. When `outputs` is missing, the agent can write nothing. `outputs` is never inherited.";
+        "The `outputs` key is invalid. Examples are an unknown kind (mw suggests the closest one), `max` outside 1 to 10 or above 1 on `open-pr`, an option that the kind does not take, such as `labels` on `comment`, `add-labels` without a `labels` allowlist, a `branch` that does not start with `mw/`, or `outputs` in `defaults` or in a profile. When `outputs` is missing, the agent can write nothing. `outputs` is never inherited.";
 
     MW0415 = "MW0415", Warning, "limit the adapter cannot enforce",
         "The adapter of the agent cannot enforce a limit that the file sets. An example is `max-turns` on Cursor. The run still starts, but the vendor does not enforce the limit. Choose a provider that enforces the limit, or accept the warning and know that the limit is not enforced.";
@@ -106,7 +106,7 @@ registry! {
         "mw looks for `.millwright/agents/` in the current directory, then in each parent up to the version-control root. Run `mw` inside the repository, pass `--dir <path>` (or `MW_DIR`) to name the directory, or create the directory with `mw init`.";
 
     MW0424 = "MW0424", Error, "setting has a value that is not allowed",
-        "The key has the right type, but the value is not one that mw accepts. Examples are a `version` other than `1`, which this mw cannot read, and a factory `name` that is not lowercase letters, digits, and `-`, starting with a letter, in at most 32 characters. The message says what is allowed.";
+        "The key has the right type, but the value is not one that mw accepts. Examples are a `version` other than `1`, which this mw cannot read, a factory `name` that is not lowercase letters, digits, and `-`, starting with a letter, in at most 32 characters, and a `provider` that is not an adapter in this mw. The message says what is allowed.";
 
     MW0500 = "MW0500", Error, "org policy rule violated",
         "The factory breaks a rule of the org policy, such as an allowed provider or model, the required human merge, or a budget cap. The platform team owns the policy file. Change the factory to comply, or ask the platform team for a waiver.";

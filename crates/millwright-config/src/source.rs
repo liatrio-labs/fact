@@ -90,7 +90,26 @@ impl Source {
         if stop_at_colon && let Some(colon) = line.find(':') {
             line = line.get(..colon).unwrap_or_default();
         }
+        if !stop_at_colon
+            && self.in_flow(start)
+            && let Some(end) = line.find(['}', ']', ','])
+        {
+            line = line.get(..end).unwrap_or_default();
+        }
         let trimmed = line.trim_end();
         start..start + trimmed.len()
+    }
+
+    /// Whether `offset` is on a line after an opening `{` or `[`, so that it is inside an inline
+    /// map or list, where a value ends at the next `,`, `}`, or `]`.
+    fn in_flow(&self, offset: usize) -> bool {
+        let line_start = self
+            .text
+            .get(..offset)
+            .and_then(|before| before.rfind('\n'))
+            .map_or(0, |newline| newline + 1);
+        self.text
+            .get(line_start..offset)
+            .is_some_and(|before| before.contains(['{', '[']))
     }
 }

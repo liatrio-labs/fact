@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0414]: unknown output kind `create-pr`
+ --> .millwright/agents/coder.md:6:3
+  |
+6 |   create-pr: {}
+  |   ^^^^^^^^^
+  |
+  = help: the kinds are comment, open-pr, review, add-labels
+  = help: for the long form, run `mw explain MW0414`

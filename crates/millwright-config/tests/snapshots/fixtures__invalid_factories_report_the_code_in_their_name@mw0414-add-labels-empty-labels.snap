@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0414]: `add-labels` needs a `labels` allowlist
+ --> .millwright/agents/coder.md:6:3
+  |
+6 |   add-labels: { labels: [] }
+  |   ^^^^^^^^^^
+  |
+  = help: list the labels the agent may choose, for example `labels: [needs-design]`
+  = help: for the long form, run `mw explain MW0414`

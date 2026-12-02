@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .millwright/agents/coder.md:5:11
+  |
+5 | limits: { max-turns: 10 }
+  |           ^^^^^^^^^
+  |
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`

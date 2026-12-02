@@ -1,0 +1,11 @@
+---
+description: Do one job.
+provider: claude-code-action
+trigger: intake
+outputs:
+  comment: { max: 3 }
+  review: { max: 1, staged: true }
+  open-pr: { max: 1, labels: [mw], draft: true, branch: "mw/{item.key}-{item.slug}" }
+  add-labels: { max: 2, labels: [needs-design, needs-tests], staged: true }
+---
+Do the work.

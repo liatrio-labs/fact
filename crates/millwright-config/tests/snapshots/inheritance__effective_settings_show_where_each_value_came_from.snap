@@ -10,7 +10,7 @@ coder (.millwright/agents/coder.md)
   provider         = cursor  (.millwright/agents/_factory.md:18:5, profile `cursor`)
   trigger          = planner.done  (.millwright/agents/coder.md:4:1, agent file)
   limits.timeout   = 20m  (.millwright/agents/_factory.md:9:13, defaults)
-  limits.max-turns = 40  (.millwright/agents/_factory.md:9:27, defaults)
+  limits.max-turns = 50  (built-in)
   limits.budget    = 5usd  (built-in)
   limits.cooldown  = 5m  (.millwright/agents/coder.md:7:11, agent file)
 

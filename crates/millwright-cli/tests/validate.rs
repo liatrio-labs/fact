@@ -202,3 +202,42 @@ fn a_problem_in_the_shared_file_points_at_that_file() {
             "file=.millwright/agents/_factory.md,line=4,col=3",
         ));
 }
+
+#[test]
+fn a_warning_alone_exits_zero_and_counts_the_warning() {
+    mw().current_dir(fixture("warnings", "mw0415-cursor-max-turns"))
+        .arg("validate")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 1 warning in 1 file (",
+        ))
+        .stderr(predicate::str::contains(
+            "warning[MW0415]: `cursor` cannot enforce `limits.max-turns`",
+        ));
+}
+
+#[test]
+fn strict_fails_on_a_warning() {
+    mw().current_dir(fixture("warnings", "mw0415-cursor-max-turns"))
+        .args(["validate", "--strict"])
+        .assert()
+        .code(3);
+}
+
+#[test]
+fn a_span_in_an_inline_map_ends_at_the_value() {
+    let output = mw()
+        .current_dir(fixture("invalid", "mw0421-max-turns-not-a-number"))
+        .args(["--json", "validate"])
+        .assert()
+        .code(3)
+        .get_output()
+        .clone();
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
+    let location = &value["diagnostics"][0]["location"];
+    assert_eq!(value["diagnostics"][0]["code"], "MW0421");
+    assert_eq!(location["column"], 22);
+    assert_eq!(location["end_column"], 26);
+}

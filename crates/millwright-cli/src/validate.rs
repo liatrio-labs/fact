@@ -184,12 +184,20 @@ fn print_human<O: Write, E: Write>(report: &Report, started: Instant, output: &m
         output.diagnostic(finding);
     }
     output.result(&format!(
-        "validate: {}, {} in {} ({} ms)",
+        "validate: {}, {} in {} ({})",
         plural(report.errors(), "error", "errors"),
         plural(report.warnings(), "warning", "warnings"),
         plural(report.files, "file", "files"),
-        started.elapsed().as_millis()
+        elapsed_text(started.elapsed())
     ));
+}
+
+fn elapsed_text(elapsed: std::time::Duration) -> String {
+    if elapsed < std::time::Duration::from_millis(1) {
+        "<1 ms".to_owned()
+    } else {
+        format!("{} ms", elapsed.as_millis())
+    }
 }
 
 fn print_json<O: Write, E: Write>(
@@ -228,6 +236,13 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 mod tests {
     use super::*;
     use millwright_diag::Severity;
+
+    #[test]
+    fn elapsed_time_under_a_millisecond_is_less_than_one() {
+        assert_eq!(elapsed_text(std::time::Duration::from_micros(40)), "<1 ms");
+        assert_eq!(elapsed_text(std::time::Duration::from_micros(999)), "<1 ms");
+        assert_eq!(elapsed_text(std::time::Duration::from_millis(12)), "12 ms");
+    }
 
     fn report_with(findings: Vec<Diagnostic>) -> Report {
         Report { files: 1, findings }

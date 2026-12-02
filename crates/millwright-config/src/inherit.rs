@@ -6,6 +6,7 @@
 //! value. `outputs`, `name`, `description`, `intent`, and `trigger` are never inherited.
 
 use std::fmt::{self, Write as _};
+use std::ops::Range;
 
 use crate::agent::AgentFile;
 use crate::factory::FactoryFile;
@@ -49,6 +50,8 @@ pub struct Origin {
     pub line: u64,
     /// The 1-based column of the key, or 0 for a built-in value.
     pub column: u64,
+    /// The byte range of the key in the file text, or `0..0` for a built-in value.
+    pub range: Range<usize>,
 }
 
 impl fmt::Display for Origin {
@@ -325,6 +328,7 @@ fn builtin() -> Vec<Setting> {
         path: String::new(),
         line: 0,
         column: 0,
+        range: 0..0,
     };
     let limit = |key: &str, value: Plain| Setting {
         key: key.to_owned(),
@@ -375,6 +379,7 @@ fn settings_from(entries: Vec<&Entry>, layer: &Layer, source: &Source) -> Vec<Se
                     path: source.path.clone(),
                     line: at.line,
                     column: at.column,
+                    range: source.key_range(position(&entry.key.referenced)),
                 },
             }
         })

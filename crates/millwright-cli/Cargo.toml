@@ -37,8 +37,9 @@ workspace = true
 
 [dependencies]
 anstream = "1.0.0"
-clap = { version = "4.6.10", features = ["derive", "env"] }
-millwright-config = { version = "0.0.5", path = "../millwright-config" }
-millwright-diag = { version = "0.0.5", path = "../millwright-diag" }
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+terminal_size = "0.4"
+millwright-config = { version = "0.0.6", path = "../millwright-config" }
+millwright-diag = { version = "0.0.6", path = "../millwright-diag" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

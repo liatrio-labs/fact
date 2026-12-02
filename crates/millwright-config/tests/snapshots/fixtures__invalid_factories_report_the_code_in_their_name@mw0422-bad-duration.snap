@@ -6,7 +6,7 @@ error[MW0422]: `timeout` must be a duration like `30m`, or `none`
  --> .millwright/agents/coder.md:3:20
   |
 3 | limits: { timeout: 1h30m }
-  |                    ^^^^^^^
+  |                    ^^^^^
   |
   = help: write it as `90m`
   = help: for the long form, run `mw explain MW0422`

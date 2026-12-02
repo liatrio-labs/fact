@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
