@@ -44,10 +44,10 @@ struct ValidateDocument<'a> {
 }
 
 /// The factory directory as found: its label, its path, and its files.
-struct Discovered {
-    label: String,
-    dir: PathBuf,
-    files: Vec<SourceFile>,
+pub(crate) struct Discovered {
+    pub(crate) label: String,
+    pub(crate) dir: PathBuf,
+    pub(crate) files: Vec<SourceFile>,
 }
 
 /// Run `mw validate` and return the process exit code.
@@ -147,7 +147,7 @@ pub(crate) fn discover(
     find(global).map(|found| (found.label, found.files))
 }
 
-fn find(global: &GlobalArgs) -> Result<Discovered, (String, Box<Diagnostic>)> {
+pub(crate) fn find(global: &GlobalArgs) -> Result<Discovered, (String, Box<Diagnostic>)> {
     let base = global
         .directory
         .clone()

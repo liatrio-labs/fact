@@ -2,6 +2,7 @@
 
 use crate::auth;
 use crate::cli::{Command, GlobalArgs};
+use crate::doctor;
 use crate::explain;
 use crate::graph;
 use crate::init;
@@ -25,6 +26,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Init(args) => init::run(args, global, output),
         Command::Validate(args) => validate::run(args, global, output),
         Command::Auth(args) => auth::run(args, global, output),
+        Command::Doctor => doctor::run(global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Graph(args) => graph::run(args, global, output),
         Command::Schema(args) => schema::run(args, output),
@@ -68,7 +70,6 @@ mod tests {
             ("plan", "plan"),
             ("apply", "apply"),
             ("status", "status"),
-            ("doctor", "doctor"),
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),
             ("destroy", "destroy"),

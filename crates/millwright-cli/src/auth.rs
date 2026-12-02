@@ -41,7 +41,7 @@ pub(crate) struct AuthDeps {
 }
 
 impl AuthDeps {
-    fn live() -> Self {
+    pub(crate) fn live() -> Self {
         Self {
             env: Arc::new(SystemEnv),
             store: Arc::new(KeyringTokenStore),
@@ -56,7 +56,7 @@ impl AuthDeps {
         }
     }
 
-    fn http_transport(&self) -> Result<Arc<dyn HttpTransport>, Box<Diagnostic>> {
+    pub(crate) fn http_transport(&self) -> Result<Arc<dyn HttpTransport>, Box<Diagnostic>> {
         if let Some(transport) = &self.transport {
             return Ok(Arc::clone(transport));
         }

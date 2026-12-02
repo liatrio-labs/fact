@@ -1,0 +1,19 @@
+---
+source: crates/millwright-cli/src/doctor.rs
+expression: out
+---
+  ok    .millwright/agents valid (1 agent)
+  ok    GitHub: signed in as alice via GH_TOKEN (repo, read:org)
+  ok    acme/web: you have write
+  warn  cannot read the Actions settings: GitHub answered 403: Resource not accessible by integration
+        fix: run `mw doctor` with a credential that has the admin role on the repository
+  warn  cannot read the secrets and variables of the repository: GitHub answered 403: Resource not accessible by integration
+        fix: run `mw doctor` with a credential that has the admin role on the repository
+  ok    limits: every limit that an agent sets is enforced by its adapter
+  warn  cannot read the rules on main: GitHub answered 403: Resource not accessible by integration
+        fix: run `mw doctor` with a credential that has the admin role on the repository
+  ok    push ruleset: not needed, no agent pushes with its own GitHub identity
+  warn  cannot read the CODEOWNERS file: GitHub answered 403: Resource not accessible by integration
+        fix: run `mw doctor` with a credential that has the admin role on the repository
+
+4 warnings, 0 failures.

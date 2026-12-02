@@ -1,0 +1,2 @@
+bin.name = "mw"
+args = ["--directory", "tests/fixtures/doctor/findings", "--offline", "doctor"]
