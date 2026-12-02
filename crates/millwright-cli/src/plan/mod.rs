@@ -219,8 +219,8 @@ impl Session<'_> {
                 Ok(text) => output.result(&text),
                 Err(error) => return json_failure(&error, output),
             },
-            PlanFormat::Human => print(&render::human(&model), output),
-            PlanFormat::Markdown => print(&render::markdown(&model), output),
+            PlanFormat::Human => print(&render::human(&model), true, output),
+            PlanFormat::Markdown => print(&render::markdown(&model), false, output),
         }
         if self.args.exit_code && plan.has_changes() {
             CHANGES
@@ -234,13 +234,17 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
 }
 
-fn print<O: Write, E: Write>(lines: &[String], output: &mut Output<O, E>) {
+fn print<O: Write, E: Write>(lines: &[String], fit: bool, output: &mut Output<O, E>) {
     let end = lines
         .iter()
         .rposition(|line| !line.is_empty())
         .map_or(0, |index| index + 1);
     for line in lines.iter().take(end) {
-        output.result(line);
+        if fit {
+            output.result_fitted(line);
+        } else {
+            output.result(line);
+        }
     }
 }
 
@@ -288,11 +292,11 @@ fn staged<O: Write, E: Write>(
             Err(error) => json_failure(&error, output),
         },
         PlanFormat::Human => {
-            print(&render::staged_human(shape), output);
+            print(&render::staged_human(shape), true, output);
             0
         }
         PlanFormat::Markdown => {
-            print(&render::staged_markdown(shape), output);
+            print(&render::staged_markdown(shape), false, output);
             0
         }
     }
@@ -348,7 +352,13 @@ fn explain<O: Write, E: Write>(
                 Err(error) => json_failure(&error, output),
             }
         }
-        PlanFormat::Human | PlanFormat::Markdown => {
+        PlanFormat::Human => {
+            for line in agent.render().trim_end().lines() {
+                output.result_fitted(line);
+            }
+            0
+        }
+        PlanFormat::Markdown => {
             output.result(agent.render().trim_end());
             0
         }

@@ -18,7 +18,8 @@ mw will make these changes to acme/web:
 
   Labels
   ? adopt    label factory             exists, not created by mw
-               description  "Issues for the factory" → "Hands an issue to the factory (managed by millwright)"
+               description "Issues for the factory" → "Hands an issue to the factory (managed by
+                 millwright)"
   + create   label mw:stage:planner    #5319E7
   + create   label mw:stage:coder      #1D76DB
   + create   label mw:stage:reviewer   #FBCA04
@@ -30,6 +31,7 @@ mw will make these changes to acme/web:
     2 labels exist that mw did not create. `--verbose` lists them.
 
 Plan: 10 to create, 0 to change, 0 to delete, 1 to adopt.
-Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or set coordination.intake.label.
+Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or
+  set coordination.intake.label.
 
 Next: mw apply

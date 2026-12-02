@@ -124,14 +124,23 @@ fn plan(args: &[&str], factory: &str, deps: &AuthDeps) -> (u8, String, String) {
         panic!("not a plan command");
     };
     let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
-    let mut output = Output::new(plain(), plain());
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
     let code = run_with_deps(plan_args, &cli.global, deps, &mut output);
     let (out, err) = output.into_parts();
-    (
-        code,
-        String::from_utf8(out.into_inner()).expect("stdout is text"),
-        String::from_utf8(err.into_inner()).expect("stderr is text"),
-    )
+    let out = String::from_utf8(out.into_inner()).expect("stdout is text");
+    let err = String::from_utf8(err.into_inner()).expect("stderr is text");
+    let human = !args
+        .iter()
+        .any(|arg| arg.contains("json") || arg.contains("markdown"));
+    if human {
+        for line in out.lines().chain(err.lines()) {
+            assert!(
+                line.chars().count() <= 100,
+                "a human line is wider than 100 columns: {line}"
+            );
+        }
+    }
+    (code, out, err)
 }
 
 fn online(cassette: &str, args: &[&str], factory: &str) -> (u8, String, String) {
