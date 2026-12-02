@@ -160,3 +160,32 @@ fn a_piped_graph_keeps_long_lines_whole() {
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains(long.trim_end()), "{text}");
 }
+
+#[test]
+fn an_output_kind_without_max_allows_one_write() {
+    let dir = std::env::temp_dir().join(format!("mw-graph-max-{}", std::process::id()));
+    fs::create_dir_all(dir.join(".millwright/agents")).expect("the directory is created");
+    fs::write(
+        dir.join(".millwright/agents/_factory.md"),
+        "---\nversion: 1\nname: demo\n---\n",
+    )
+    .expect("the factory is written");
+    fs::write(
+        dir.join(".millwright/agents/coder.md"),
+        "---\ndescription: Do it.\nprovider: claude-code-action\ntrigger: intake\noutputs:\n  comment: {}\n  add-labels:\n    labels: [bug]\n    max: 3\n---\nGo.\n",
+    )
+    .expect("the agent is written");
+    let output = mw()
+        .current_dir(&dir)
+        .args(["--json", "graph"])
+        .output()
+        .expect("mw runs");
+    fs::remove_dir_all(&dir).ok();
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the graph is JSON");
+    assert_eq!(
+        document["stages"][0]["outputs"],
+        serde_json::json!({"comment": "1", "add-labels": "3"}),
+        "{document}"
+    );
+}

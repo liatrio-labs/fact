@@ -98,14 +98,26 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
+    /// Each output kind the stage may write with its `max`; a kind that omits `max` allows one.
     fn outputs(&self) -> Vec<(&str, &str)> {
-        self.rows
-            .iter()
-            .filter_map(|row| {
-                let kind = row.key.strip_prefix("outputs.")?.strip_suffix(".max")?;
-                Some((kind, row.value.as_str()))
-            })
-            .collect()
+        let mut kinds: Vec<(&str, &str)> = Vec::new();
+        for row in &self.rows {
+            let Some(rest) = row.key.strip_prefix("outputs.") else {
+                continue;
+            };
+            let (kind, field) = match rest.split_once('.') {
+                Some((kind, field)) => (kind, Some(field)),
+                None => (rest, None),
+            };
+            let position = kinds.iter().position(|(known, _)| *known == kind);
+            match (position, field) {
+                (Some(at), Some("max")) => kinds[at].1 = row.value.as_str(),
+                (None, Some("max")) => kinds.push((kind, row.value.as_str())),
+                (None, _) => kinds.push((kind, "1")),
+                (Some(_), _) => {}
+            }
+        }
+        kinds
     }
 
     fn limits(&self) -> Vec<(&str, &str)> {

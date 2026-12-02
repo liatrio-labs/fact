@@ -8,6 +8,7 @@ $ mw graph --format text --settings  (exit 0)
 coder: Do one job.
   starts:    intake
   provider:  cursor
+  outputs:   open-pr ≤1
   limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
   done → end
   failed → end
@@ -55,7 +56,9 @@ $ mw graph --format json --settings  (exit 0)
       ],
       "description": "Do one job.",
       "provider": "cursor",
-      "outputs": {},
+      "outputs": {
+        "open-pr": "1"
+      },
       "limits": {
         "budget": "5usd",
         "cooldown": "1m",
