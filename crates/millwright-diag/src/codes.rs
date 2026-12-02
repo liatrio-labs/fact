@@ -129,6 +129,27 @@ registry! {
     MW0506 = "MW0506", Error, "mw version outside the policy range",
         "The policy requires an `mw-version` range, and the running `mw` or the lock is outside that range. Install a version inside the range, or ask the platform team to widen the range.";
 
+    MW0701 = "MW0701", Error, "no GitHub credentials found",
+        "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
+
+    MW0702 = "MW0702", Error, "GitHub rejected the credential",
+        "GitHub answered `401 Unauthorized` for the active credential. The token may be expired, revoked, or malformed. Run `mw auth login github` to sign in again, or replace `GH_TOKEN`.";
+
+    MW0703 = "MW0703", Error, "GitHub sign-in did not complete",
+        "The OAuth device flow failed, expired, or was cancelled before authorization finished. Run `mw auth login github` again and approve the sign-in request before the code expires.";
+
+    MW0704 = "MW0704", Error, "cannot access the OS keychain",
+        "millwright could not read or write credentials in the OS keychain. On a headless machine without a secret service, set `GH_TOKEN` instead; millwright never writes credentials to a plain file.";
+
+    MW0705 = "MW0705", Error, "GitHub API rate limit exceeded",
+        "GitHub rejected the request with HTTP 429 or a rate-limit 403 and retries were exhausted. Wait until the rate-limit reset window passes, or authenticate with another token.";
+
+    MW0706 = "MW0706", Error, "GitHub API request failed",
+        "GitHub returned an error that retrying could not resolve. Credential-shaped text is redacted from the message. Check the repository name, token permissions, and network connectivity.";
+
+    MW0707 = "MW0707", Error, "network requests are disabled (--offline)",
+        "This command needs to contact a remote system, but `--offline` (`MW_OFFLINE`) is set. Re-run without `--offline` to perform network requests.";
+
     MW0801 = "MW0801", Error, "mw init needs an answer it cannot ask for",
         "`mw init` asks a few questions when it runs in a terminal. With `--no-input`, `--json`, a `CI` variable, or no terminal, it cannot ask, so it needs `--template`. Pass `--template standard`, `--template code-review`, or `--template minimal`. Every other answer has a default or a flag.";
 
