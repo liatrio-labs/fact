@@ -3,6 +3,7 @@
 //! in `millwright_config::policy`. This module is the edge: files, the cache, and the clock.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -374,10 +375,19 @@ fn read_file(path: &Path) -> Loaded {
             commit: None,
         }),
         Err(error) => Loaded::Unreadable {
-            summary: format!("cannot read the policy file `{}`: {error}", path.display()),
-            help: "check the path, or write `owner/name//path` for a file in a repository"
+            summary: format!("{}: {}", file_problem(error.kind()), path.display()),
+            help: "check the path that you gave to --policy, or write `owner/name//path` for a file in a repository"
                 .to_owned(),
         },
+    }
+}
+
+fn file_problem(kind: io::ErrorKind) -> &'static str {
+    match kind {
+        io::ErrorKind::NotFound => "policy file not found",
+        io::ErrorKind::PermissionDenied => "policy file is not readable (permission denied)",
+        io::ErrorKind::IsADirectory => "policy path is a directory, not a file",
+        _ => "policy file cannot be read",
     }
 }
 

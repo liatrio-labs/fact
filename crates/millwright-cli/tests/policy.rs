@@ -212,8 +212,97 @@ fn a_missing_policy_file_is_a_warning_mw0502() {
         .assert()
         .success()
         .stderr(predicate::str::contains(
-            "warning[MW0502]: cannot read the policy file",
+            "warning[MW0502]: policy file not found: no-such-policy.md",
         ));
+}
+
+/// What a person sees: the streams of one run, then its exit code.
+fn transcript(command: &mut Command) -> String {
+    let output = command.output().expect("mw runs");
+    let text = format!(
+        "exit: {}\n--- stdout\n{}--- stderr\n{}",
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    steady(&text)
+}
+
+/// Hides what changes from one machine or run to the next: the checkout path and the timing.
+fn steady(text: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).display().to_string();
+    text.replace(&root, "<crate>")
+        .lines()
+        .map(|line| match (line.rfind(" ("), line.ends_with(" ms)")) {
+            (Some(at), true) if line.starts_with("validate: ") => {
+                format!("{} (<time>)", &line[..at])
+            }
+            _ => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+#[test]
+fn a_missing_policy_file_is_said_in_plain_words_with_the_fix() {
+    let mut command = mw();
+    command
+        .current_dir(factory(UNDER_CAP))
+        .args(["validate", "--policy", "no-such-policy.md"]);
+    let text = transcript(&mut command);
+    assert!(!text.contains("os error"), "{text}");
+    insta::assert_snapshot!(text);
+}
+
+#[test]
+fn strict_shows_a_failing_warning_as_the_error_it_is() {
+    let mut command = validate(OVER_CAP, "cap-warning-only.md");
+    command.arg("--strict");
+    let text = transcript(&mut command);
+    assert!(text.starts_with("exit: 3\n"), "{text}");
+    assert!(text.contains("error[MW0500]"), "{text}");
+    assert!(text.contains("0 warnings"), "{text}");
+    insta::assert_snapshot!(text);
+}
+
+#[test]
+fn strict_counts_a_failing_warning_as_an_error_in_json() {
+    let mut command = validate(OVER_CAP, "cap-warning-only.md");
+    command.arg("--strict");
+    let document = json(&mut command, 3);
+    assert_eq!(document["errors"], 1);
+    assert_eq!(document["warnings"], 0);
+    assert_eq!(document["diagnostics"][0]["severity"], "error");
+}
+
+const POLICY_AT_A_LONG_REF: &str = "acme/.github//millwright/policy.md@release-candidate-q4-2026";
+
+/// `mw` on a 100-column terminal, made by `script`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_long_title_wraps_between_words_on_a_terminal_100_columns_wide() {
+    let cache = scratch("wrap");
+    let mw = assert_cmd::cargo::cargo_bin!("mw");
+    let line = format!(
+        "stty rows 40 cols 100; {} --repo acme/web --offline validate --policy {POLICY_AT_A_LONG_REF}",
+        mw.display()
+    );
+    let mut command = Command::new("script");
+    command
+        .args(["-qefc", &line, "/dev/null"])
+        .env("MW_CACHE_DIR", &cache)
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .env_remove("CI")
+        .current_dir(factory(UNDER_CAP));
+    let output = command.output().expect("script runs");
+    let screen = steady(&String::from_utf8_lossy(&output.stdout).replace('\r', ""));
+    assert!(
+        screen.lines().all(|line| line.chars().count() <= 100),
+        "{screen}"
+    );
+    insta::assert_snapshot!(screen);
 }
 
 #[test]
@@ -245,7 +334,9 @@ fn offline_with_no_cache_warns_and_strict_fails() {
     run(false)
         .success()
         .stderr(predicate::str::contains("warning[MW0502]: cannot read the policy `acme/.github//millwright/policy.md`: mw is offline"));
-    run(true).code(3);
+    run(true)
+        .code(3)
+        .stderr(predicate::str::contains("error[MW0502]"));
 }
 
 #[test]

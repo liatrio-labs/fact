@@ -11,7 +11,7 @@ use millwright_config::discover::{self, FACTORY_DIR};
 use millwright_config::policy::{Facts, Version};
 use millwright_config::{Report, SourceFile, resolve};
 use millwright_diag::render::JsonDiagnostic;
-use millwright_diag::{Diagnostic, codes, github, json};
+use millwright_diag::{Diagnostic, Severity, codes, github, json};
 use serde::Serialize;
 
 use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat};
@@ -83,6 +83,8 @@ pub(crate) fn run<O: Write, E: Write>(
         ),
     };
 
+    let report = if args.strict { strict(report) } else { report };
+
     match format {
         Format::Human => print_human(&report, started, output),
         Format::Json => {
@@ -100,7 +102,7 @@ pub(crate) fn run<O: Write, E: Write>(
             }
         }
     }
-    exit_code(&report, args.strict)
+    exit_code(&report)
 }
 
 /// Layer 8: the org policy. It needs the settings of a factory with no errors.
@@ -274,8 +276,23 @@ fn print_json<O: Write, E: Write>(
     Ok(())
 }
 
-fn exit_code(report: &Report, strict: bool) -> u8 {
-    if report.errors() > 0 || (strict && report.warnings() > 0) {
+/// Under `--strict` a warning fails the run, so it is shown and counted as the error it is.
+fn strict(mut report: Report) -> Report {
+    report.findings = report
+        .findings
+        .into_iter()
+        .map(|finding| match finding.severity() {
+            Severity::Warning => finding
+                .with_severity(Severity::Error)
+                .note("--strict is set, so this warning counts as an error"),
+            Severity::Error => finding,
+        })
+        .collect();
+    report
+}
+
+fn exit_code(report: &Report) -> u8 {
+    if report.errors() > 0 {
         INVALID_DIRECTORY
     } else {
         0
@@ -290,7 +307,6 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use millwright_diag::Severity;
 
     #[test]
     fn elapsed_time_under_a_millisecond_is_less_than_one() {
@@ -309,12 +325,14 @@ mod tests {
         let error = Diagnostic::new(&codes::MW0410, "an error");
 
         let warnings_only = report_with(vec![warning]);
-        assert_eq!(exit_code(&warnings_only, false), 0);
-        assert_eq!(exit_code(&warnings_only, true), INVALID_DIRECTORY);
+        assert_eq!(exit_code(&warnings_only), 0);
+        let strict_run = strict(warnings_only);
+        assert_eq!((strict_run.errors(), strict_run.warnings()), (1, 0));
+        assert_eq!(exit_code(&strict_run), INVALID_DIRECTORY);
 
         let with_error = report_with(vec![error]);
-        assert_eq!(exit_code(&with_error, false), INVALID_DIRECTORY);
-        assert_eq!(exit_code(&report_with(Vec::new()), true), 0);
+        assert_eq!(exit_code(&with_error), INVALID_DIRECTORY);
+        assert_eq!(exit_code(&strict(report_with(Vec::new()))), 0);
     }
 
     #[test]

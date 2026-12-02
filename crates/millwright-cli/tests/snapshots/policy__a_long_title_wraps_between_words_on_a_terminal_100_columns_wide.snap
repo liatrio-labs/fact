@@ -1,0 +1,11 @@
+---
+source: crates/millwright-cli/tests/policy.rs
+expression: screen
+---
+warning[MW0502]: cannot read the policy
+                 `acme/.github//millwright/policy.md@release-candidate-q4-2026`: mw is offline
+ |
+ = help: run `mw validate` online once to cache it, or pass --policy FILE, or --ignore-policy (the
+         required check still applies)
+ = help: for the long form, run `mw explain MW0502`
+validate: 0 errors, 1 warning in 1 file (<time>)
