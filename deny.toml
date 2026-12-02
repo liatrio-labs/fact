@@ -1,0 +1,45 @@
+# cargo-deny configuration. Run locally with `cargo deny check`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[licenses.private]
+# Workspace crates are `publish = false` until a license is chosen (Q-LICENSE).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # Unmaintained YAML crates. The parser is serde-saphyr (docs/specs/0002-agent-files.md#parser-choice).
+    { name = "serde_yaml", reason = "unmaintained; use serde-saphyr" },
+    { name = "serde_yml", reason = "unmaintained and unsound; use serde-saphyr" },
+    { name = "yaml-rust", reason = "unmaintained; use serde-saphyr" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
