@@ -381,7 +381,7 @@ struct RepositoryState {
     pull_requests: BTreeMap<PrRef, PullRequest>,
 }
 
-/// A fake for the `repository` kind: a code host with the branches `main` and `mw/1-fix`, and the open pull request `pr-1` on the second.
+/// A fake for the `repository` kind: a code host with the branches `main`, `mw/1-fix`, and `mw/2-new`, and the open pull request `pr-1` on `mw/1-fix`.
 #[derive(Debug)]
 pub struct FakeRepository {
     caps: CapabilitySet,
@@ -396,7 +396,11 @@ impl FakeRepository {
     #[must_use]
     pub fn with_capabilities(caps: CapabilitySet) -> Self {
         let state = RepositoryState {
-            branches: BTreeSet::from(["main".to_owned(), "mw/1-fix".to_owned()]),
+            branches: BTreeSet::from([
+                "main".to_owned(),
+                "mw/1-fix".to_owned(),
+                "mw/2-new".to_owned(),
+            ]),
             pull_requests: BTreeMap::from([(
                 PrRef::new("pr-1"),
                 PullRequest {
@@ -420,6 +424,7 @@ impl FakeRepository {
             base: "main".to_owned(),
             branch: "mw/1-fix".to_owned(),
             pr: PrRef::new("pr-1"),
+            fresh_branch: "mw/2-new".to_owned(),
             opened: raw("fake.pr.opened", &[("branch", "mw/1-fix")]),
             merged: raw("fake.pr.merged", &[("branch", "mw/1-fix")]),
             reviewed: raw("fake.pr.reviewed", &[("branch", "mw/1-fix")]),
@@ -565,7 +570,7 @@ fn job(
         role,
         write_token,
         secrets,
-        concurrency: Some(format!("fake-task-{}", stage.as_str())),
+        concurrency: Some("fake-task".to_owned()),
     }
 }
 

@@ -268,6 +268,9 @@ pub struct RepositoryFixtures {
     /// An `mw/` branch that exists, with no pull request yet. The checks use it so that they
     /// do not depend on `branch.create`.
     pub branch: String,
+    /// An `mw/` branch that exists and has no pull request. The `pr.open` check opens one on
+    /// it.
+    pub fresh_branch: String,
     /// The open pull request on `branch`. The checks use it so that they do not depend on
     /// `pr.open`.
     pub pr: PrRef,
@@ -380,7 +383,7 @@ pub fn coordination<P: CoordinationProvider>(
         );
         recorder.record(
             Capability::TaskRecord,
-            "only factory records are trusted",
+            "only factory records are trusted, none when only an outsider wrote",
             task_record(provider, fixtures).await,
         );
         recorder.record(
@@ -480,12 +483,29 @@ async fn task_record<P: CoordinationProvider>(
         stage: Stage::new("forged"),
         attempt: 99,
     };
+    let outsider = RunCx::other("mallory");
+    // An adapter may refuse the outsider's write, or keep it and ignore it.
+    match provider
+        .write_record(&outsider, &fixtures.task, &forged)
+        .await
+    {
+        Ok(()) | Err(ProviderError::Refused { .. }) => {}
+        Err(other) => return Err(other),
+    }
+    let alone = provider.record(&factory, &fixtures.task).await?;
+    if alone.is_some() {
+        return broken(format!("a record from an outsider was returned: {alone:?}"));
+    }
     provider
         .write_record(&factory, &fixtures.task, &trusted)
         .await?;
-    provider
-        .write_record(&RunCx::other("mallory"), &fixtures.task, &forged)
-        .await?;
+    match provider
+        .write_record(&outsider, &fixtures.task, &forged)
+        .await
+    {
+        Ok(()) | Err(ProviderError::Refused { .. }) => {}
+        Err(other) => return Err(other),
+    }
     let read = provider.record(&factory, &fixtures.task).await?;
     ensure(read.as_ref() == Some(&trusted), || {
         format!("the record read back is {read:?}, not the factory's")
@@ -615,7 +635,7 @@ pub fn repository<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixt
         );
         recorder.record(
             Capability::PrOpen,
-            "open is idempotent per branch",
+            "open on a new branch, idempotent per branch",
             pr_open(provider, fixtures).await,
         );
         recorder.record(
@@ -664,21 +684,28 @@ async fn branch_create<P: RepositoryProvider>(
 
 async fn pr_open<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
     let cx = RunCx::factory();
-    let request = NewPullRequest {
-        branch: fixtures.branch.clone(),
+    let request = |branch: &str| NewPullRequest {
+        branch: branch.to_owned(),
         base: fixtures.base.clone(),
         title: "conformance".to_owned(),
     };
-    let reopened = provider.open_pr(&cx, &request).await?;
-    if reopened != fixtures.pr {
+    let opened = provider
+        .open_pr(&cx, &request(&fixtures.fresh_branch))
+        .await?;
+    if opened == fixtures.pr {
+        return broken("opening a pull request on a new branch returned another branch's");
+    }
+    if provider
+        .open_pr(&cx, &request(&fixtures.fresh_branch))
+        .await?
+        != opened
+    {
         return broken("a second pull request was opened for a branch that has one");
     }
-    let missing = NewPullRequest {
-        branch: "mw/never-created".to_owned(),
-        base: fixtures.base.clone(),
-        title: "no branch".to_owned(),
-    };
-    match provider.open_pr(&RunCx::factory(), &missing).await {
+    if provider.open_pr(&cx, &request(&fixtures.branch)).await? != fixtures.pr {
+        return broken("a second pull request was opened for a branch that has one");
+    }
+    match provider.open_pr(&cx, &request("mw/never-created")).await {
         Err(ProviderError::NotFound { .. }) => held(),
         Ok(_) => broken("a pull request was opened for a branch that does not exist"),
         Err(other) => Err(other),
@@ -777,7 +804,7 @@ pub fn events<P: EventProvider>(provider: &P, fixtures: &EventsFixtures) -> Repo
         );
         recorder.record(
             Capability::SerializePerTask,
-            "stage jobs share a task group",
+            "all stage jobs share one task group",
             serialize_per_task(provider),
         );
         recorder.record(
@@ -827,12 +854,24 @@ fn run_schedule<P: EventProvider>(provider: &P) -> Probe {
 
 fn serialize_per_task<P: EventProvider>(provider: &P) -> Probe {
     let files = provider.render(&render_input(None))?;
-    let unserialized = files
+    let mut groups = BTreeSet::new();
+    for job in files
         .iter()
         .flat_map(|file| &file.jobs)
-        .find(|job| job.concurrency.is_none());
-    ensure(unserialized.is_none(), || {
-        format!("job {unserialized:?} has no concurrency group")
+        .filter(|job| job.role != JobRole::Reconcile)
+    {
+        match &job.concurrency {
+            Some(group) => {
+                groups.insert(group.clone());
+            }
+            None => return broken(format!("job `{}` has no concurrency group", job.name)),
+        }
+    }
+    ensure(groups.len() == 1, || {
+        format!(
+            "stage jobs use {} concurrency groups, not one for the task: {groups:?}",
+            groups.len()
+        )
     })
 }
 
