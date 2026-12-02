@@ -55,28 +55,29 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
-| 21 | Task record and signals: state comment with description and intent, author check, label projection, intake with permission check, comment commands, approval gates (`command`, `signal`, `pr-approval`, `pr-merged`). | Event-fixture tests: each event payload in, expected writes out. Coordination conformance for GitHub Issues (replay). |
-| 22 | Stage runner: phases and transition protocol, hooks (`check`, `run`, labels, `set-status`, `assign`, `comment`), per-job token minting, job summary. | Unit and proptest for the stage phase state machine. Fault injection at each protocol step; reconcile completes or fails each one correctly. |
-| 23 | Outputs step: result document, proposal checks, apply with a narrowed token, `staged` recording, rejected writes, factory-path pause, authority-key pause. | Unit test per check. Snapshot of the status comment with applied, staged, and rejected writes. Event fixture: a PR that changes `outputs` in an agent file pauses the task and names the key. |
-| 24 | Limits at run time: timeout, max-turns, budget (native or emulated), cooldown queueing, factory limits. | Fake-clock tests for timeout and cooldown. Agent conformance: each declared limit enforced or reported. Snapshot of `mw status` for a budget stop. |
-| 25 | claude-code-action adapter: read-only agent job, structured result, git bundle for `open-pr`, `claude_args` from model, tools, and limits. | Generated-step snapshots; agent conformance (replay); one gated live run recorded. |
-| 26 | Cursor adapter: branch creation, idempotent dispatch, completion, result from the final message, follow-up for review loops. Answer Q-VENDOR-WORKFLOWS for Cursor; `MW-S017` and the `doctor` push-ruleset check. | Replay tests; agent conformance; one gated live run recorded, including an attempt by the agent to push a workflow change. |
-| 27 | `mw reconcile`: deadlines, cooldowns, provider polling, queue, drift issue, time budget. | Fake-clock event-fixture tests. |
-| 28 | `mw status` and `mw status <item>`, `--watch`, `--json`; `mw retry`, `mw cancel`. | Snapshots from recorded state; event-fixture tests. |
-| 29 | Cursor automation mode: run marker, printed automation settings with the prompt digest, result comment as completion, after-the-fact `outputs` check, `automation-stale`. | Event-fixture tests: run marker set only after gates; excess writes pause the task; a stale digest fails the stage. Snapshot of the printed settings. One gated live run recorded. |
-| 30 | Token-only mode (`kind: actions-token`): `workflow_dispatch` chaining, per-job `permissions:`, run-id check on task records, `MW0416`, `doctor` check for the pull request setting. | Generated-workflow snapshots; one fixture per `MW0416` case; event fixtures for a record written by a non-mw run (ignored). Gated sandbox run end to end. |
-| 31 | Factory repository layout: `repos`, target selection at intake (`mw:repo:<name>`), per-repository credentials, `mw-forward.yml`, polling with `forward: false`, plan grouped by repository. | Snapshots of plans and generated files for a two-target fixture. Event fixtures: a forged forward only causes a re-read. Gated sandbox run with two throwaway target repositories. |
+| 21 | Org policy: `schema/v1/policy.json`; policy file parser and `MW0500` to `MW0506`; rules for allowed providers and models, required human merge (`graph.approval-after-open-pr`), and budget caps; `mw-version` range; `mode` and `enforce-from`; waivers with reason and expiry; floor semantics; validation layer 8; `--policy` and `--ignore-policy`; `[policy]` in the lock; policy section in `mw plan`; run-time re-check. | Snapshot per `MW0500` to `MW0506` case. Fake-clock tests for waiver expiry and `enforce-from`. Property test: tightening a factory setting never creates a violation, loosening never removes one. A reasonless waiver fails every reader. Schema golden file. |
+| 22 | Task record and signals: state comment with description and intent, author check, label projection, intake with permission check, comment commands, approval gates (`command`, `signal`, `pr-approval`, `pr-merged`). | Event-fixture tests: each event payload in, expected writes out. Coordination conformance for GitHub Issues (replay). |
+| 23 | Stage runner: phases and transition protocol, hooks (`check`, `run`, labels, `set-status`, `assign`, `comment`), per-job token minting, job summary. | Unit and proptest for the stage phase state machine. Fault injection at each protocol step; reconcile completes or fails each one correctly. |
+| 24 | Outputs step: result document, proposal checks, apply with a narrowed token, `staged` recording, rejected writes, factory-path pause, authority-key pause. | Unit test per check. Snapshot of the status comment with applied, staged, and rejected writes. Event fixture: a PR that changes `outputs` in an agent file pauses the task and names the key. |
+| 25 | Limits at run time: timeout, max-turns, budget (native or emulated), cooldown queueing, factory limits. | Fake-clock tests for timeout and cooldown. Agent conformance: each declared limit enforced or reported. Snapshot of `mw status` for a budget stop. |
+| 26 | claude-code-action adapter: read-only agent job, structured result, git bundle for `open-pr`, `claude_args` from model, tools, and limits. | Generated-step snapshots; agent conformance (replay); one gated live run recorded. |
+| 27 | Cursor adapter: branch creation, idempotent dispatch, completion, result from the final message, follow-up for review loops. Answer Q-VENDOR-WORKFLOWS for Cursor; `MW-S017` and the `doctor` push-ruleset check. | Replay tests; agent conformance; one gated live run recorded, including an attempt by the agent to push a workflow change. |
+| 28 | `mw reconcile`: deadlines, cooldowns, provider polling, queue, drift issue, time budget. | Fake-clock event-fixture tests. |
+| 29 | `mw status` and `mw status <item>`, `--watch`, `--json`; `mw retry`, `mw cancel`. | Snapshots from recorded state; event-fixture tests. |
+| 30 | Cursor automation mode: run marker, printed automation settings with the prompt digest, result comment as completion, after-the-fact `outputs` check, `automation-stale`. | Event-fixture tests: run marker set only after gates; excess writes pause the task; a stale digest fails the stage. Snapshot of the printed settings. One gated live run recorded. |
+| 31 | Token-only mode (`kind: actions-token`): `workflow_dispatch` chaining, per-job `permissions:`, run-id check on task records, `MW0416`, `doctor` check for the pull request setting. | Generated-workflow snapshots; one fixture per `MW0416` case; event fixtures for a record written by a non-mw run (ignored). Gated sandbox run end to end. |
+| 32 | Factory repository layout: `repos`, target selection at intake (`mw:repo:<name>`), per-repository credentials, `mw-forward.yml`, polling with `forward: false`, plan grouped by repository. | Snapshots of plans and generated files for a two-target fixture. Event fixtures: a forged forward only causes a re-read. Gated sandbox run with two throwaway target repositories. |
 
 ### First run, quality, and release
 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
-| 32 | `mw init` wizard (cliclack) and starter agent files; `--no-input` mode. | trycmd for non-interactive mode; every template passes `mw validate --strict` with zero findings; recorded terminal session for interactive mode. |
-| 33 | Nightly workflow: cargo-audit, property tests with more cases, sandbox integration with re-record check, end-to-end in a throwaway repository, all in the `liatrio-labs` sandbox; sweeper for stale sandbox repositories. | The first green nightly run, linked in the PR. |
-| 34 | Eval harness v0: synthetic corpus in `evals/`, deterministic checks, judge with a configurable model and per-stage thresholds, baseline for the starter prompts; small corpus nightly. | Harness unit tests with a fake agent and a fake judge (threshold pass and fail); the first baseline recorded as an artifact. |
-| 35 | Setup action (`liatrio-labs/millwright/setup`) that installs a pinned `mw` and verifies its checksum and Sigstore attestation; `cargo binstall` metadata. | Workflow tests in this repository: a good release installs; a wrong checksum and a missing attestation both fail the job. |
-| 36 | Release with cargo-dist: GitHub Releases, shell and PowerShell installers, checksums, Sigstore attestations, Homebrew tap; remove `publish = false` and publish `millwright-cli` (MIT) to crates.io. Pre-release checks from [0009](specs/0009-testing-and-evals.md#cadence). | A tagged pre-release installs on Linux, macOS, and Windows in CI and passes `gh attestation verify`; full eval corpus meets the baseline and judge thresholds. |
-| 37 | Dogfood: run a millwright factory on this repository. | The factory delivers at least one merged PR here. |
+| 33 | `mw init` wizard (cliclack) and starter agent files; `--no-input` mode. | trycmd for non-interactive mode; every template passes `mw validate --strict` with zero findings; recorded terminal session for interactive mode. |
+| 34 | Nightly workflow: cargo-audit, property tests with more cases, sandbox integration with re-record check, end-to-end in a throwaway repository, all in the `liatrio-labs` sandbox; sweeper for stale sandbox repositories. | The first green nightly run, linked in the PR. |
+| 35 | Eval harness v0: synthetic corpus in `evals/`, deterministic checks, judge with a configurable model and per-stage thresholds, baseline for the starter prompts; small corpus nightly. | Harness unit tests with a fake agent and a fake judge (threshold pass and fail); the first baseline recorded as an artifact. |
+| 36 | Setup action (`liatrio-labs/millwright/setup`) that installs a pinned `mw` and verifies its checksum and Sigstore attestation; `cargo binstall` metadata. | Workflow tests in this repository: a good release installs; a wrong checksum and a missing attestation both fail the job. |
+| 37 | Release with cargo-dist: GitHub Releases, shell and PowerShell installers, checksums, Sigstore attestations, Homebrew tap; remove `publish = false` and publish `millwright-cli` (MIT) to crates.io. Pre-release checks from [0009](specs/0009-testing-and-evals.md#cadence). | A tagged pre-release installs on Linux, macOS, and Windows in CI and passes `gh attestation verify`; full eval corpus meets the baseline and judge thresholds. |
+| 38 | Dogfood: run a millwright factory on this repository. | The factory delivers at least one merged PR here. |
 
 ## Next (after v0.1)
 
@@ -84,10 +85,11 @@ These are roadmap items, **not v0.1**. Each needs its own design note before it 
 
 | Item | What it adds |
 | --- | --- |
-| Org policy and `mw audit` | Policy as code for platform teams, enforced by a required check, plus read-only audit across repositories ([0008](specs/0008-guardrails.md)). |
+| `mw audit` | Read-only audit of factories across an organization against the org policy ([0008](specs/0008-guardrails.md#audit)). Policy evaluation itself is in v0.1 (slice 21). |
+| More policy rules | Candidates beyond the v0.1 set (allowed providers and models, required human merge, budget caps): minimum intake permission, allowed output kinds and counts, banned `run` hooks, `lint.as-errors` and `lint.no-accept`, further factory limits, requiring the shared org-wide app and checking its permissions, identity kind, allowed target repositories. Each needs a design note ([0008](specs/0008-guardrails.md#fields)). |
 | `network:` | Per-agent network egress allowlist, for adapters that can enforce it (new capability `network.restrict`). Narrows the external-communication leg of the trifecta. Prior art: gh-aw's `network:` permissions. |
 | `imports:` | Shared frontmatter layers (for example an org baseline) that an agent file or `_factory.md` imports. A layer may only tighten `outputs`, `limits`, `approval`, and `network`, never loosen them. The reuse mechanism, now that blueprints are not planned. |
-| `allow:` waivers | Per-agent-file waivers for lint rules, each with a `reason` and an `expires` date, next to the setting they excuse. Complements `security.accept` in `_factory.md`. |
+| `allow:` waivers | Per-agent-file waivers for lint rules, each with a `reason` and an `expires` date, next to the setting they excuse. Complements `security.accept` in `_factory.md`. Not the same as org policy waivers, which live in the policy file ([0008](specs/0008-guardrails.md#waivers)). |
 | Trigger admission filters | Conditions checked before a trigger starts a stage: author role, task labels or fields, changed paths. A trigger that fails its filter does not start the stage and is recorded. |
 | Prompt variable allowlist | An agent file declares which context variables its prompt may use; any other is an error. Limits which untrusted text reaches each agent. |
 | `mw trial <agent> --repeat N` | Run one agent N times on one task in a scratch repository and compare outcomes, proposed writes, cost, and turns, to see how much results vary before a prompt change merges. |
@@ -109,10 +111,6 @@ Every open question in the docs, in one place. Each links to where it is discuss
 | Id | Question | Where |
 | --- | --- | --- |
 | Q-VENDOR-WORKFLOWS | Can Cursor's in-VM token and the Claude GitHub App push changes to `.github/workflows/`? A research question, answered by test in the Cursor and Claude cloud slices. Decides whether `MW-S017` fires for each provider. | [0007](specs/0007-security.md#workflow-files-and-vendor-identities) |
-| Q-GR-1 | Which policy rules do platform teams ask for first? | [0008](specs/0008-guardrails.md#open-questions) |
-| Q-GR-5 | Can a policy require a range of `mw` versions? | [0008](specs/0008-guardrails.md#open-questions) |
-| Q-GR-6 | How exceptions to a policy rule are approved and recorded. | [0008](specs/0008-guardrails.md#open-questions) |
-| Q-GR-7 | Can a policy require the shared org-wide app, and check its permissions? | [0008](specs/0008-guardrails.md#open-questions) |
 
 ## Decided
 
@@ -121,6 +119,10 @@ Questions that were open and are now decided. The linked spec has the design.
 | Id | Decision | Where |
 | --- | --- | --- |
 | Q-GUARDRAILS | Option A, policy as code: an org policy file that mw evaluates and a platform-owned required check enforces. `mw audit` complements it. No blueprints. | [0008](specs/0008-guardrails.md) |
+| Q-GR-1 | The v0.1 policy supports allowed providers and models, required human merge, and budget caps. Other candidate rules are roadmap items. | [0008](specs/0008-guardrails.md#fields) |
+| Q-GR-5 | Yes: a policy can require an `mw` version range (`mw-version`), checked against the running `mw` and the lock. | [0008](specs/0008-guardrails.md#required-mw-version) |
+| Q-GR-6 | The platform team approves exceptions. A waiver lives in the org policy file with a reason and an expiry. Validation fails on an expired or reasonless waiver. | [0008](specs/0008-guardrails.md#waivers) |
+| Q-GR-7 | With a shared org-wide app, the org policy is the floor. A factory can only tighten it, never loosen it. | [0008](specs/0008-guardrails.md#the-policy-is-a-floor) |
 | Q-GR-2 | Moot under Option A: control (policy) was chosen; there are no blueprints. | [0008](specs/0008-guardrails.md#open-questions) |
 | Q-GR-3 | Moot under Option A: there is no `extends`. Reuse may come later through `imports:`, whose layers only tighten. | [0008](specs/0008-guardrails.md#open-questions) |
 | Q-GR-4 | Moot under Option A: a policy cannot ship prompts. | [0008](specs/0008-guardrails.md#open-questions) |

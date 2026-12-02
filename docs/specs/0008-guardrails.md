@@ -1,7 +1,7 @@
 # 0008: Platform guardrails: policy as code
 
 - Status: Decided (Option A, policy as code). Audit is a complement.
-- Applies to: after v0.1 (see the [roadmap](../roadmap.md#next-after-v01)). v0.1 reserves the CLI flag and lock table below so nothing has to change shape later.
+- Applies to: v0.1 ships policy evaluation with a small, closed rule set (see [What v0.1 does](#what-v01-does-and-does-not-do)). `mw audit` and further rules come after v0.1 (see the [roadmap](../roadmap.md#next-after-v01)).
 
 ## Decision
 
@@ -32,13 +32,11 @@ One Markdown file with YAML frontmatter, the same format family as agent files a
 ---
 version: 1
 name: acme-baseline
+mw-version: ">=0.1.0, <0.3.0"
 applies-to:
   repos: ["acme/*"]
   exclude: ["acme/sandbox-*"]
   custom-properties: { tier: [production, internal] }   # GitHub adapter selector
-lint:
-  as-errors: [MW-S001, MW-S004, MW-S009]                # these findings fail validate
-  no-accept: [MW-S001]                                   # risk acceptances for these are not allowed
 rules:
   - id: providers
     field: agent.provider
@@ -46,44 +44,39 @@ rules:
   - id: models
     field: agent.model
     in: [composer-2, sonnet, opus]
-  - id: no-label-writes
-    field: agent.outputs
-    not-in: [add-labels]
-  - id: one-pr
-    field: agent.outputs.open-pr.max
-    at-most: 1
-  - id: no-run-hooks
-    field: agent.hooks.run
-    equals: false
   - id: budget-cap
     field: agent.limits.budget
     at-most: 10usd
-  - id: intake-permission
-    field: factory.coordination.intake.require-permission
-    at-least: write
+  - id: daily-budget-cap
+    field: factory.limits.budget-per-day
+    at-most: 200usd
+    mode: warn                       # report only, until the date below
+    enforce-from: 2027-03-01
   - id: human-merge
     field: graph.approval-after-open-pr
     equals: true
-  - id: daily-runs
-    field: factory.limits.max-runs-per-day
-    at-most: 100
-    mode: warn                       # report only, until the date below
-    enforce-from: 2027-03-01
+waivers:
+  - rule: budget-cap
+    repo: acme/data-pipeline
+    agent: researcher                # optional: one agent file only
+    reason: Long literature runs. Reviewed with #platform on 2026-11-20.
+    expires: 2027-02-01
 ---
 Acme's baseline for factories on production and internal repositories.
 
 **providers / models:** only vendors with a signed data agreement. Ask #platform to add one.
 **human-merge:** every pull request a factory opens needs a person's approval before the task is done.
+**waivers:** open a pull request against this file. #platform approves it by merging it.
 ```
 
 | Key | Description |
 | --- | --- |
 | `version` | Policy format major version. |
 | `name` | `^[a-z][a-z0-9-]{0,31}$`. Shown in every diagnostic. |
+| `mw-version` | Optional. A [semver](https://semver.org/) requirement, with the same syntax as Cargo version requirements (`>=0.1.0, <0.3.0`). See [Required `mw` version](#required-mw-version). |
 | `applies-to` | Which factories the policy covers. `repos` and `exclude` are `owner/name` globs on the repository that holds the factory directory and on every repository the factory targets. Adapter selectors (on GitHub, repository `custom-properties`) narrow it further. Omitted: every factory under the policy's owner. |
-| `lint.as-errors` | Lint rule ids whose findings are errors for covered factories, whatever their default severity. |
-| `lint.no-accept` | Lint rule ids that a factory may not accept in `security.accept`. |
 | `rules` | A list of rules. Each has a unique `id`, one `field`, one operator, and optionally `mode` and `enforce-from`. |
+| `waivers` | Exceptions to a rule, approved by the platform team. See [Waivers](#waivers). |
 
 Operators (exactly one per rule):
 
@@ -100,13 +93,50 @@ Operators (exactly one per rule):
 
 Rules see **effective** values, after `_factory.md` defaults and profiles are merged into each agent file ([inheritance](0002-agent-files.md#inheritance)). A team cannot pass a rule by moving a setting between files.
 
-| Prefix | Evaluated | Examples |
+| Prefix | Evaluated | v0.1 fields |
 | --- | --- | --- |
-| `factory.` | Once, on the effective `_factory.md` settings | `factory.coordination.intake.require-permission`, `factory.limits.budget-per-day`, `factory.identities.github.kind`, `factory.repository.repos` |
-| `agent.` | On every agent file | `agent.provider`, `agent.model`, `agent.tools`, `agent.outputs` (the set of output kinds), `agent.outputs.<kind>.max`, `agent.limits.<name>`, `agent.approval.before`, `agent.hooks.run` (true when any hook uses `run`), `agent.adapter.mode` |
-| `graph.` | On the inferred flow graph | `graph.approval-after-open-pr` (every path through an agent with `open-pr` reaches an approval gate before `done`), `graph.max-chain-length`, `graph.cycles-without-limits` |
+| `agent.` | On every agent file | `agent.provider`, `agent.model`, `agent.limits.budget` |
+| `factory.` | Once, on the effective `_factory.md` settings | `factory.limits.budget-per-day` |
+| `graph.` | On the inferred flow graph | `graph.approval-after-open-pr`: every path through an agent with `open-pr` reaches an approval gate before `done`. This is the "required human merge" rule. |
 
-The list of fields is closed and versioned with the policy format, like agent file keys. An unknown field is an error in the policy file, not a silent pass.
+Those three groups are the whole v0.1 set: allowed providers and models, required human merge, and budget caps. A field that is not set fails `in`, `equals`, `at-most`, and `at-least`, so a rule on `agent.model` also catches an agent file that leaves the model to the provider's default.
+
+The list of fields is closed and versioned with the policy format, like agent file keys. An unknown field is an error in the policy file (`MW0503`), not a silent pass. Other candidate rules are on the [roadmap](../roadmap.md#next-after-v01) and need a design note each:
+
+- minimum intake permission (`factory.coordination.intake.require-permission`);
+- allowed and banned output kinds, and output counts (`agent.outputs`);
+- banned `run` hooks (`agent.hooks.run`);
+- `lint.as-errors` and `lint.no-accept`, to raise lint severity and forbid risk acceptances;
+- factory limits other than the daily budget (`max-runs-per-day`) and `graph.max-chain-length`;
+- requiring the shared org-wide app and checking its permissions;
+- the identity kind (`factory.identities.github.kind`) and the allowed target repositories.
+
+### Required `mw` version
+
+`mw-version` is a version requirement. mw checks it against the running `mw` and against `[mw].version` in `millwright.lock`, which is the version the generated jobs install ([0002](0002-agent-files.md#millwrightlock)). If either is outside the range, `mw validate`, `mw plan`, and `mw apply` fail with `MW0506`, and the required check fails. `mw run` fails the stage with reason `policy` when the job's `mw` is outside the range. The policy file itself is parsed by a policy-aware `mw`: a policy format version that the running `mw` does not know is `MW0501`, and the help text tells the person to upgrade.
+
+### Waivers
+
+A waiver excuses one rule for one repository, or for one agent file in it. The platform team approves exceptions, and the approval is a change to the policy file, so it goes through the same required review as every other policy change (CODEOWNERS, below).
+
+| Key | Description |
+| --- | --- |
+| `rule` | Id of the rule to waive. Required. An unknown id is `MW0501`. |
+| `repo` | `owner/name` of the repository that holds the factory. Required. No globs, so a waiver cannot quietly grow to cover new repositories. |
+| `agent` | Optional. The agent file `name`. Omitted: the waiver covers the rule for every agent file in that repository. |
+| `reason` | Required, non-empty text. Why the exception is needed and who agreed. |
+| `expires` | Required date (`YYYY-MM-DD`). |
+
+- A waiver without a `reason` (missing, empty, or only whitespace) makes the policy file invalid: `MW0505`. Everything that reads the file fails, so a reasonless waiver cannot merge past the required check.
+- An expired waiver is not honored. The covered rule is checked again, and mw reports `MW0504` on the waiver (error, with the policy file and line) in addition to any violation that the rule now finds. A waiver is expired on the day after its `expires` date, in UTC.
+- Waivers live only in the policy file. A factory cannot waive a policy rule: `security.accept` in `_factory.md` accepts lint findings and has no effect on policy rules, and `--ignore-policy` leaves the required check failing.
+- `mw plan` lists each waiver that applies to the factory, with its reason and expiry, so reviewers see what is excused. `mw audit` reports waivers per repository and those that expire soon.
+
+### The policy is a floor
+
+The policy sets the minimum, and a factory may only tighten it. A factory may set a lower budget, a narrower provider list, a stricter approval, or more limits than the policy requires. Nothing in a factory loosens a rule: policies are not layered, `_factory.md` has no key that overrides a rule, and only a waiver in the policy file lowers the floor.
+
+This matters most with a shared org-wide app ([0006](0006-identity-and-secrets.md#shared-org-wide-app)). Every factory in the organization mints tokens from the same app, so the platform team's policy is the one control they all share. For every factory that uses the shared app, the policy applies as the floor, whatever that factory's own settings say. A factory on the shared app still narrows each token to one repository and the permissions its job needs, so a factory's own settings can only make its tokens narrower than the app allows, never wider.
 
 ## Where the policy lives
 
@@ -134,11 +164,21 @@ error[MW0500]: coder breaks policy rule acme-baseline/budget-cap
    = see: mw explain MW0500
 ```
 
-- `mw plan` shows a "Policy" section with the policy name, digest, and any warnings or violations. `mw apply` refuses to apply a factory with policy errors unless `--ignore-policy` is passed; that flag is printed in the plan output and recorded in the lock, and the required check still fails.
+- `mw plan` shows a "Policy" section with the policy name, digest, applied waivers, and any warnings or violations. `mw apply` refuses to apply a factory with policy errors unless `--ignore-policy` is passed; that flag is printed in the plan output and recorded in the lock, and the required check still fails.
 - `millwright.lock` records the policy's location and digest in a `[policy]` table. `mw plan` reports when the policy changed since the last apply.
 - `mw run` re-evaluates the policy recorded in the lock before each stage and fails the stage with reason `policy` on a violation. This catches a factory that was changed without `apply`; it is defense in depth, not enforcement.
 
-Error codes `MW0500` to `MW0509` are reserved for policy. The first four: `MW0500` rule violated, `MW0501` policy file invalid, `MW0502` policy unreadable, `MW0503` unknown rule field.
+Error codes `MW0500` to `MW0509` are reserved for policy:
+
+| Code | Meaning |
+| --- | --- |
+| `MW0500` | A rule is violated. |
+| `MW0501` | The policy file is invalid (shape, unknown waiver rule id, unknown policy format version). |
+| `MW0502` | The policy file is unreadable. |
+| `MW0503` | Unknown rule field. |
+| `MW0504` | A waiver is expired. |
+| `MW0505` | A waiver has no reason. |
+| `MW0506` | The `mw` version is outside `mw-version`. |
 
 ## Enforcement
 
@@ -164,16 +204,22 @@ It runs on a schedule in a platform repository with a read-only token and, with 
 
 ## Open questions
 
-Option A makes Q-GR-2 (onboarding or control first), Q-GR-3 (`extends` override rules), and Q-GR-4 (platform-owned prompts) moot: there are no blueprints, and a policy cannot ship prompts. They are listed as decided in the [roadmap](../roadmap.md#decided). These remain open:
+None. Q-GR-1 (first rule set), Q-GR-2 to Q-GR-4 (moot under Option A), Q-GR-5 (`mw` version range), Q-GR-6 (waivers), and Q-GR-7 (shared app floor) are decided; see the [roadmap](../roadmap.md#decided). The one open question in the docs is [Q-VENDOR-WORKFLOWS](../roadmap.md#open-questions).
 
-- **OPEN (Q-GR-1):** Which rules do real platform teams ask for first? The fields above are a candidate list: allowed providers and models, required human approval after a pull request, minimum intake permission, budget caps, banned risk acceptances, required lint rules. Interview at least three platform teams before building the first set.
-- **OPEN (Q-GR-5):** Should a policy be able to require a range of `mw` versions?
-- **OPEN (Q-GR-6):** How do exceptions work (a team needs one rule waived for one agent file)? Who approves, and where is the approval recorded: in the policy file, or in the factory as an `allow:` waiver (roadmap) that the policy permits?
-- **OPEN (Q-GR-7):** With a shared org-wide factory app now supported, should a policy be able to require it (for example `factory.identities.github.shared: true`), and how does the policy check that the app's permissions are the ones the platform team approved?
+## What v0.1 does and does not do
 
-## What v0.1 does to keep the design open
+v0.1 does:
 
-- `mw validate --policy <path>` is reserved and rejected in v0.1 with "not yet supported; see 0008".
-- `millwright.lock` reserves a `[policy]` table.
-- Lint rules and error codes have stable ids so policies can refer to them.
-- The `extends` key is not reserved. A factory that uses it gets the normal unknown-key error.
+- Parse and validate policy files (`schema/v1/policy.json`, `MW0500` to `MW0506`), with the three rule groups, `mw-version`, `mode` and `enforce-from`, and waivers.
+- Evaluate the policy in `mw validate` (layer 8), show it in `mw plan`, and record it in the `[policy]` table of `millwright.lock`.
+- Support `mw validate --policy <repo>//<path>[@ref]` and `--ignore-policy`, which is how the platform-owned required workflow calls mw.
+- Re-check the policy in `mw run`.
+
+v0.1 does not:
+
+- Ship `mw audit` (after v0.1).
+- Support the other candidate rules above.
+- Read policies from anywhere but the owner's `.github` repository or `--policy`.
+- Reserve the `extends` key. A factory that uses it gets the normal unknown-key error.
+
+Lint rules and error codes have stable ids so later rules can refer to them.

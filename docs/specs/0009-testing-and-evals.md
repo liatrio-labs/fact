@@ -51,7 +51,7 @@ Invariants checked with `proptest` over generated factory directories and inputs
 - Every diagnostic code, rendered for humans and as JSON, from a minimal fixture that triggers it.
 - **Outputs and limits validation:** one snapshot per `MW0412`, `MW0414`, and `MW0415` case (unknown kind with did-you-mean, `max` out of range, `labels` on `comment`, `add-labels` without `labels`, `outputs` in `defaults`, a cycle without team-set limits, a limit the adapter cannot enforce), and per `MW-S015` and `MW-S018` case.
 - **Identity and layout validation:** one snapshot per `MW0416` case (token-only mode with two targets, a Projects field, `ci-green`; a factory repository with an agent adapter that lacks `repository.remote`).
-- **Policy (after v0.1):** one snapshot per `MW0500` to `MW0503` case, including a `warn` rule before its `enforce-from` date.
+- **Policy:** one snapshot per `MW0500` to `MW0506` case, including a `warn` rule before its `enforce-from` date, a waiver on its last valid day and the day after (fake clock), a waiver without a reason, and a `mw-version` range on both sides. A property test for the floor: tightening a factory setting never creates a violation, and loosening one never removes one.
 - `mw graph` in text, Mermaid, DOT, and JSON for each fixture directory, including invalid edges.
 - `mw plan` output for a new factory, an unchanged factory, authority changes, drift, and adoption; `mw plan --staged`.
 - Every generated workflow, byte for byte, in the default layout, the factory repository layout (home workflows and `mw-forward.yml`), and token-only mode. A change to the generator shows up as a reviewed snapshot diff.
@@ -168,7 +168,7 @@ Added with the slice that needs them:
 | Schema golden files | Schema generation |
 | `actionlint` and `zizmor` on generated workflows | GitHub Actions generator |
 | gitleaks | First recorded cassette |
-| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 33, after the first adapters that talk to real services |
+| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 34, after the first adapters that talk to real services |
 | Release workflow (cargo-dist) | First release |
 | External link check (lychee online, weekly) | When the docs stabilize |
 

@@ -41,7 +41,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | Command | Network | Writes | Purpose |
 | --- | --- | --- | --- |
 | `mw init` | optional | local files | Interactive wizard. Writes the factory directory: `_factory.md` and one file per agent. |
-| `mw validate` | no | no | Files, parse, shape, inheritance, graph rules, semantics, security lint. |
+| `mw validate` | no | no | Files, parse, shape, inheritance, graph rules, semantics, security lint, and the org policy ([0008](0008-guardrails.md)). Reading the policy from the code host is the one network read; offline, or without access, it is a warning (`MW0502`) and `--policy <path>` reads a local file instead. |
 | `mw graph` | no | no | Print the flow graph inferred from triggers. |
 | `mw plan` | read | no (optional plan file) | Desired versus actual. `--staged` previews the writes agents may make. |
 | `mw apply` | read/write | adapters' systems + local files | Make actual match desired. |

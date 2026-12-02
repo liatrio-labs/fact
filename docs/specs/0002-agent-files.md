@@ -656,9 +656,15 @@ claude-code-action = { inputs = "v1" }
 [graph]
 # Digest of the inferred graph, so a trigger change shows up as a flow change in review.
 digest = "sha256:e41b..."
+
+[policy]
+# Present only when an org policy covers the factory. See 0008.
+source = "acme/.github//millwright/policy.md"
+commit = "3f2a91c0d4e5b6a7980123456789abcdef012345"
+digest = "sha256:b7d2..."
 ```
 
-`mw plan` reports when the lock is stale (a file digest changed, or the running `mw` is newer than `[mw].version`) and names the files. `mw apply` updates it.
+`mw plan` reports when the lock is stale (a file digest changed, or the running `mw` is newer than `[mw].version`) and names the files. It also reports when the policy at `[policy].source` has a different digest. `mw apply` updates it.
 
 Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network, so a pull request that edits an agent file without updating the lock fails review CI before it merges. A `[policy]` table (the org policy's location and digest) is reserved for [0008](0008-guardrails.md).
 
@@ -677,7 +683,7 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 5. **Graph.** Build the flow graph and apply the [graph rules](#graph-rules-mw-validate).
 6. **Semantics.** References resolve (profiles, identities, secret names), adapters are compatible, capabilities are supported (`MW0411`, `MW0415`), prompt bodies and hook templates compile in strict mode against the context for that stage.
 7. **Security lint.** Rules in [0007](0007-security.md), evaluated per agent file on its effective settings and its place in the graph.
-8. **Policy** (after v0.1). The org policy, if one applies ([0008](0008-guardrails.md#evaluation)).
+8. **Policy.** The org policy, if one applies ([0008](0008-guardrails.md#evaluation)).
 
 ## Schema generation
 
@@ -693,7 +699,7 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 
 v0.1 ships no editor extension. It publishes the schemas and documents editor setup:
 
-- **Published schemas.** Each release attaches `agent.json`, `factory.json`, and (later) `policy.json` to its release, and the files are committed under `schema/v1/` so they have stable raw URLs per tag. `mw schema --out <dir>` writes the schemas matching the local `mw` version.
+- **Published schemas.** Each release attaches `agent.json`, `factory.json`, and `policy.json` to its release, and the files are committed under `schema/v1/` so they have stable raw URLs per tag. `mw schema --out <dir>` writes the schemas matching the local `mw` version.
 - **Frontmatter is not a YAML file**, so yaml-language-server does not validate it in place. The documented setup uses `mw` itself: `mw validate --watch` re-checks the directory on save, and its diagnostics feed the editor's problem list. The setup guide has a VS Code task with a problem matcher for the `--> file:line:col` lines in mw's output, and the equivalents for Neovim (`makeprg` and `errorformat`) and JetBrains (a file watcher).
 - **Completion while drafting.** The guide shows how to draft frontmatter in a scratch `.yaml` file with a `# yaml-language-server: $schema=<url>` first line, for completion and hover docs from the published schema, then paste it into the agent file.
 
