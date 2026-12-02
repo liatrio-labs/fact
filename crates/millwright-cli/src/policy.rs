@@ -452,8 +452,8 @@ pub(crate) fn home_repo(from: &Path, over: Option<&str>) -> Option<RepoName> {
     if let Some(name) = over.and_then(RepoName::parse) {
         return Some(name);
     }
-    let config = from.ancestors().find_map(git_config)?;
-    origin_url(&config).and_then(|url| repo_of_url(&url))
+    let checkout = from.ancestors().find(|dir| dir.join(".git").exists())?;
+    origin_url(&git_config(checkout)?).and_then(|url| repo_of_url(&url))
 }
 
 fn git_config(dir: &Path) -> Option<String> {
@@ -573,6 +573,23 @@ mod tests {
             Some("git@github.com:acme/web.git")
         );
         assert_eq!(origin_url("[core]\n"), None);
+    }
+
+    #[test]
+    fn the_nearest_checkout_decides_even_when_it_has_no_remote() {
+        let root = std::env::temp_dir().join(format!("mw-home-repo-{}", std::process::id()));
+        fs::remove_dir_all(&root).ok();
+        let inner = root.join("inner");
+        fs::create_dir_all(root.join(".git")).expect("outer checkout");
+        fs::create_dir_all(inner.join(".git")).expect("inner checkout");
+        fs::write(
+            root.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:acme/outer.git\n",
+        )
+        .expect("outer config");
+        assert_eq!(home_repo(&root, None), Some(repo("acme/outer")));
+        assert_eq!(home_repo(&inner, None), None);
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

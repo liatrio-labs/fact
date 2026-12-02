@@ -129,6 +129,18 @@ registry! {
     MW0506 = "MW0506", Error, "mw version outside the policy range",
         "The policy requires an `mw-version` range, and the running `mw` or the lock is outside that range. Install a version inside the range, or ask the platform team to widen the range.";
 
+    MW0801 = "MW0801", Error, "mw init needs an answer it cannot ask for",
+        "`mw init` asks a few questions when it runs in a terminal. With `--no-input`, `--json`, a `CI` variable, or no terminal, it cannot ask, so it needs `--template`. Pass `--template standard`, `--template code-review`, or `--template minimal`. Every other answer has a default or a flag.";
+
+    MW0802 = "MW0802", Error, "starter files already exist with other content",
+        "`mw init` does not overwrite a file that you may have edited. Nothing was written. Pass `--force` to overwrite the files it names, or `--dir <path>` to write the factory somewhere else. Running `mw init` again with the same answers changes nothing, because files with the same content are left alone.";
+
+    MW0803 = "MW0803", Error, "answers that make no factory",
+        "The flags ask for a combination that mw cannot write as a valid factory. Cursor cannot plan or review, because it can always push a branch and every Cursor agent must declare `open-pr`. A project field as the stage marker needs a project owner and number, which `mw init` does not write. The help line names the flag to change.";
+
+    MW0804 = "MW0804", Error, "mw init could not write or read a file",
+        "The operating system refused to read or write a path in the factory directory. Check that the directory exists, that you can write to it, and that no path in it is a directory where a file should be.";
+
     MW1103 = "MW1103", Error, "factory app cannot add labels",
         "GitHub refused a label request because the factory app lacks a permission. The app has `issues:read`, but the stage needs `issues:write`. Run `mw plan` to see the permission change, then `mw apply`. An organization owner must approve the new permission in the installation settings.";
 

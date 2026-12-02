@@ -3,6 +3,7 @@
 use crate::cli::{Command, GlobalArgs};
 use crate::explain;
 use crate::graph;
+use crate::init;
 use crate::output::Output;
 use crate::schema;
 use crate::validate;
@@ -20,6 +21,7 @@ pub(crate) fn run<O: Write, E: Write>(
     output: &mut Output<O, E>,
 ) -> u8 {
     match command {
+        Command::Init(args) => init::run(args, global, output),
         Command::Validate(args) => validate::run(args, global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Graph(args) => graph::run(args, global, output),
@@ -61,7 +63,6 @@ mod tests {
     #[test]
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
-            ("init", "init"),
             ("plan", "plan"),
             ("apply", "apply"),
             ("status", "status"),

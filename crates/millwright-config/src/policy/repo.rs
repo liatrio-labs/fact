@@ -31,6 +31,12 @@ impl RepoName {
     pub fn owner(&self) -> &str {
         &self.owner
     }
+
+    /// The repository name without the owner.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 impl PartialEq for RepoName {

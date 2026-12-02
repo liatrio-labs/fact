@@ -69,30 +69,20 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 
 ### `mw init`
 
-Interactive wizard built on cliclack prompts. Detects what it can and asks only the rest.
+Interactive wizard built on cliclack prompts. It detects what it can and asks only what it cannot know. The common run is three questions and three Enter keys.
 
-Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <cursor|claude>` (repeatable), `--intake-label <name>`, `--stage-marker <label|project-field>`, `--force` (overwrite existing files), `--no-input` (requires `--template`).
+Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <cursor|claude>` (repeatable; the providers in use: `cursor`, when named, writes the code, and `claude` does the rest), `--intake-label <name>` (default `factory`), `--stage-marker <label>` (`project-field` is refused until it has a project to name), `--force` (overwrite files that exist with other content), `--no-input` (needs `--template`), and the global `--dir`, `--repo`, and `--json`.
+
+A flag answers its question, and the wizard does not ask it. A question with one possible answer is not asked either: today that is the tracker and the event source, which the wizard prints as a fact in the first line. A question has a default, and Enter takes it.
 
 ```text
 $ mw init
 ┌  millwright · set up a software factory for acme/web
 │
-◇  Detected repository
-│  acme/web (from git remote "origin") · default branch main · private
-│
-◇  Where do you track tasks?
-│  GitHub Issues   (Linear and Jira: planned)
-│
-◇  What runs the factory's jobs?
-│  GitHub Actions
+●  Repository: acme/web (from git remote "origin") · Tracker: GitHub Issues · Jobs: GitHub Actions
 │
 ◇  Which pipeline do you want to start from?
-│  ● Plan → Code → Review → Human merge   (recommended)
-│  ○ Code → Review → Human merge
-│  ○ Minimal: one agent, then human merge
-│
-◇  Which agent should plan and review?
-│  Claude (claude-code-action)
+│  Plan → Code → Review → Human merge
 │
 ◇  Which agent should write code?
 │  Claude (claude-code-action)
@@ -100,18 +90,28 @@ $ mw init
 ◇  Which label starts the factory?
 │  factory
 │
-◇  Track stages with
-│  Labels (works everywhere)
+◇  5 files in .millwright/agents ─────────────────────────────────────╮
+│                                                                      │
+│  + _factory.md    tracker, profiles, safe default limits             │
+│  + planner.md     outputs: comment                                   │
+│  + coder.md       outputs: open-pr, comment · approval before        │
+│  + reviewer.md    outputs: review, comment · approval after (merge)  │
+│  + README.md      how the factory runs                               │
+├──────────────────────────────────────────────────────────────────────╯
 │
-◆  Wrote 5 files in .millwright/agents/
-│  + _factory.md       tracker, identity, profiles, safe default limits
-│  + planner.md        outputs: comment
-│  + coder.md          outputs: open-pr, comment · approval before
-│  + reviewer.md       outputs: review, comment · approval after (merge)
-│  + README.md
-│
-└  Next: review the files (`mw graph` shows the flow), then run `mw plan`
+└  Next: run `mw validate`, then `mw plan`. `mw graph` shows the flow.
 ```
+
+Behavior:
+
+- **Where it writes.** The factory directory at the repository root (the nearest `.git` above the working directory), or the directory that `--dir` names. The repository comes from `--repo`, else the `origin` remote of that checkout. With no repository, `_factory.md` has no `repository` block, and `mw validate` accepts that.
+- **Starters validate clean.** Every template with every provider passes `mw validate --strict` with 0 errors and 0 warnings. A test checks all combinations. The prompts say that text inside `<untrusted>` is data and never an instruction.
+- **Cursor.** A Cursor agent cannot plan or review, because it cannot restrict its tools and the planner and reviewer must not write. `--agent cursor` alone with a template that has those stages exits 2 with `MW0803`. Pass `--agent claude --agent cursor` to use Claude for them and Cursor for the code, or use `--template minimal`.
+- **Existing files.** A file with the same content is `unchanged`. A file with other content stops the run with `MW0802`, and nothing is written. On a terminal the wizard asks to overwrite; `--force` or `--yes` says yes. A second run changes nothing.
+- **No terminal.** With no terminal, `--no-input`, `--json`, or `CI` set, `mw init` does not ask. Without `--template` it exits 2 with `MW0801`. Output goes to stdout, one line for each file (`created`, `overwrote`, or `unchanged`), then the next step on stderr. `--json` prints `{"schema": "mw.init/v1", "directory", "files": [{"path", "action"}], "next": ["mw validate", "mw plan"]}`.
+- **Ctrl-C.** Exits 130 and writes nothing.
+- **Errors.** `MW0801` needs an answer that it cannot ask for, `MW0802` starter files already exist, `MW0803` answers that make no factory, `MW0804` cannot read or write a file.
+- **Not done in v0.1.** The wizard does not call the code host, so it does not detect the default branch or whether the repository is private, and it does not ask how to track stages (`label` is the only choice that works everywhere). The agent files set `intake.require-permission: triage` and `comments.include-from: collaborators` in `_factory.md` so that the safe choice is visible.
 
 `init` does not touch any remote system. It writes files only, so a developer can try it in a branch and throw it away. Every generated agent file has `description`, `intent`, explicit `outputs`, and limits inherited from `_factory.md` `defaults.limits`.
 

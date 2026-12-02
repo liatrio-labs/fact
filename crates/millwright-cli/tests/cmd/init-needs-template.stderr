@@ -1,0 +1,5 @@
+error[MW0801]: `mw init` needs a template when it cannot ask
+ |
+ = note: there is no terminal to ask on, or `--no-input`, `--json`, or `CI` is set
+ = help: pass `--template standard`, `--template code-review`, or `--template minimal`
+ = help: for the long form, run `mw explain MW0801`
