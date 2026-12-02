@@ -35,6 +35,21 @@ struct Commit {
     parent: Option<String>,
 }
 
+/// A pull request that a client opened against the fake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakePull {
+    /// The number.
+    pub number: u64,
+    /// The title.
+    pub title: String,
+    /// The branch it comes from.
+    pub head: String,
+    /// The branch it targets.
+    pub base: String,
+    /// The description.
+    pub body: String,
+}
+
 type Race = Box<dyn FnMut(&FakeGitHub) + Send>;
 
 struct Trigger {
@@ -58,6 +73,7 @@ struct State {
     triggers: Vec<Trigger>,
     requests: Vec<String>,
     read_only: bool,
+    pulls: Vec<FakePull>,
 }
 
 impl State {
@@ -165,6 +181,35 @@ impl FakeGitHub {
                 .and_then(|commit| commit.parent.clone());
         }
         count
+    }
+
+    /// The pull requests that clients opened.
+    #[must_use]
+    pub fn pulls(&self) -> Vec<FakePull> {
+        self.lock().pulls.clone()
+    }
+
+    /// The files of a branch, by path. Empty when the branch does not exist.
+    #[must_use]
+    pub fn branch_files(&self, branch: &str) -> BTreeMap<String, String> {
+        let state = self.lock();
+        let Some(commit) = state
+            .refs
+            .get(&format!("refs/heads/{branch}"))
+            .and_then(|sha| state.commits.get(sha))
+        else {
+            return BTreeMap::new();
+        };
+        state
+            .trees
+            .get(&commit.tree)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|(path, sha)| Some((path.clone(), state.blobs.get(sha)?.clone())))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Makes the credential read-only (triage access) or lets it write again.
@@ -432,21 +477,35 @@ fn one_label(state: &mut State, method: Method, name: &str, body: &Value) -> Htt
 }
 
 fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
-    match (method, rest) {
-        (Method::Get, "/git/ref/mw/inventory") => match state.refs.get(INVENTORY_REF) {
-            Some(sha) => reply(
-                200,
-                &json!({ "ref": INVENTORY_REF, "object": { "sha": sha, "type": "commit" } }),
-            ),
-            None => not_found(),
-        },
-        (Method::Get, other) if other.starts_with("/git/commits/") => {
+    if matches!(method, Method::Get) {
+        git_read(state, rest)
+    } else {
+        git_write(state, method, rest, body)
+    }
+}
+
+fn git_read(state: &mut State, rest: &str) -> HttpResponse {
+    match rest {
+        other if other.starts_with("/git/ref/") => {
+            let name = format!("refs/{}", &other["/git/ref/".len()..]);
+            if name == MAIN_REF {
+                ensure_main(state);
+            }
+            match state.refs.get(&name) {
+                Some(sha) => reply(
+                    200,
+                    &json!({ "ref": name, "object": { "sha": sha, "type": "commit" } }),
+                ),
+                None => not_found(),
+            }
+        }
+        other if other.starts_with("/git/commits/") => {
             match state.commits.get(&other["/git/commits/".len()..]) {
                 Some(commit) => reply(200, &json!({ "tree": { "sha": commit.tree } })),
                 None => not_found(),
             }
         }
-        (Method::Get, other) if other.starts_with("/git/trees/") => {
+        other if other.starts_with("/git/trees/") => {
             match state.trees.get(&other["/git/trees/".len()..]) {
                 Some(entries) => reply(
                     200,
@@ -458,7 +517,7 @@ fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpRespo
                 None => not_found(),
             }
         }
-        (Method::Get, other) if other.starts_with("/git/blobs/") => {
+        other if other.starts_with("/git/blobs/") => {
             match state.blobs.get(&other["/git/blobs/".len()..]) {
                 Some(content) => reply(
                     200,
@@ -466,6 +525,26 @@ fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpRespo
                 ),
                 None => not_found(),
             }
+        }
+        _ => not_found(),
+    }
+}
+
+fn git_write(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
+    match (method, rest) {
+        (Method::Post, "/pulls") => {
+            let number = u64::try_from(state.pulls.len()).unwrap_or(0) + 1;
+            state.pulls.push(FakePull {
+                number,
+                title: text(body, "title").unwrap_or_default(),
+                head: text(body, "head").unwrap_or_default(),
+                base: text(body, "base").unwrap_or_default(),
+                body: text(body, "body").unwrap_or_default(),
+            });
+            reply(
+                201,
+                &json!({ "number": number, "html_url": format!("https://github.example/pull/{number}") }),
+            )
         }
         (Method::Post, "/git/blobs") => {
             let sha = state.sha();
@@ -475,15 +554,23 @@ fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpRespo
             reply(201, &json!({ "sha": sha }))
         }
         (Method::Post, "/git/trees") => {
-            let entries = body
+            let mut entries: Vec<(String, String)> = text(body, "base_tree")
+                .and_then(|base| state.trees.get(&base).cloned())
+                .unwrap_or_default();
+            for entry in body
                 .get("tree")
                 .and_then(Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(|entry| Some((text(entry, "path")?, text(entry, "sha")?)))
-                        .collect()
-                })
-                .unwrap_or_default();
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                let Some(path) = text(entry, "path") else {
+                    continue;
+                };
+                entries.retain(|(existing, _)| *existing != path);
+                if let Some(sha) = text(entry, "sha") {
+                    entries.push((path, sha));
+                }
+            }
             let sha = state.sha();
             state.trees.insert(sha.clone(), entries);
             reply(201, &json!({ "sha": sha }))
@@ -530,6 +617,22 @@ fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpRespo
         }
         _ => not_found(),
     }
+}
+
+const MAIN_REF: &str = "refs/heads/main";
+
+/// The default branch exists from the first time anything asks for it, with an empty tree.
+fn ensure_main(state: &mut State) {
+    if state.refs.contains_key(MAIN_REF) {
+        return;
+    }
+    let tree = state.sha();
+    state.trees.insert(tree.clone(), Vec::new());
+    let commit = state.sha();
+    state
+        .commits
+        .insert(commit.clone(), Commit { tree, parent: None });
+    state.refs.insert(MAIN_REF.to_owned(), commit);
 }
 
 fn base64_of(text: &str) -> String {

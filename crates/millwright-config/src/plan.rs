@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::factory::FactoryFile;
+use crate::grammar::parse_duration;
 use crate::graph::{Edge, Graph, State};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
@@ -135,6 +136,18 @@ pub struct AgentShape {
     pub limits: String,
     /// The approval gates, one line each.
     pub gates: Vec<String>,
+    /// The path of the agent file from the repository root.
+    pub source: String,
+    /// The provider, as written, or empty when the file does not say.
+    pub provider: String,
+    /// `limits.timeout` in whole minutes, rounded up. It is 30 when the file does not say.
+    pub timeout_minutes: u32,
+    /// The names of the secrets that the agent's credentials come from.
+    pub secrets: Vec<String>,
+    /// What the prepare job needs to write: approval before and hooks before.
+    pub prepare: BTreeSet<&'static str>,
+    /// What the finish job needs to write: outputs, hooks after, and approval after.
+    pub finish: BTreeSet<&'static str>,
 }
 
 impl AgentShape {
@@ -165,6 +178,10 @@ pub struct FactoryShape {
     pub labels: Vec<LabelWant>,
     /// The agents, in flow order.
     pub agents: Vec<AgentShape>,
+    /// `events.runner`: the `runs-on` labels of generated jobs.
+    pub runner: Vec<String>,
+    /// `events.reconcile-every` in minutes, or `None` when it is `off`.
+    pub reconcile_every_minutes: Option<u32>,
 }
 
 impl FactoryShape {
@@ -247,6 +264,8 @@ pub fn shape(
         flow: flow_line(agents, graph, &order),
         labels: labels.finish(),
         agents: ordered.iter().map(|agent| agent_shape(agent)).collect(),
+        runner: runner(entries),
+        reconcile_every_minutes: reconcile_every(entries),
     }
 }
 
@@ -456,6 +475,131 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         writes: writes(agent),
         limits: limits_line(agent),
         gates: gates(agent),
+        source: agent.path.clone(),
+        provider: text_at(agent, &["provider"]).unwrap_or_default().to_owned(),
+        timeout_minutes: timeout_minutes(agent),
+        secrets: secrets(agent),
+        prepare: phase_permissions(agent, "before"),
+        finish: finish_permissions(agent),
+    }
+}
+
+const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
+const DEFAULT_RECONCILE_MINUTES: u32 = 30;
+const MIN_RECONCILE_MINUTES: u32 = 5;
+
+fn timeout_minutes(agent: &EffectiveAgent) -> u32 {
+    text_at(agent, &["limits", "timeout"])
+        .and_then(|text| parse_duration(text).ok())
+        .map_or(DEFAULT_TIMEOUT_MINUTES, |duration| {
+            u32::try_from(duration.as_secs().div_ceil(60)).unwrap_or(u32::MAX)
+        })
+}
+
+fn secrets(agent: &EffectiveAgent) -> Vec<String> {
+    let Some(Setting {
+        value: Value::Map(credentials),
+        ..
+    }) = agent.get("auth")
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = credentials
+        .iter()
+        .filter_map(|credential| match &credential.value {
+            Value::Map(inner) => inner
+                .iter()
+                .find(|setting| setting.key == "secret")
+                .and_then(scalar),
+            Value::Plain(_) => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// What the approval gate and the hooks of one phase need to write.
+fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static str> {
+    let mut needs = BTreeSet::new();
+    if setting_at(agent, &["approval", phase])
+        .is_some_and(|gate| matches!(gate.value, Value::Map(_)))
+    {
+        needs.insert("issues:write");
+    }
+    let Some(Setting {
+        value: Value::Plain(Plain::List(items)),
+        ..
+    }) = setting_at(agent, &["hooks", phase])
+    else {
+        return needs;
+    };
+    for item in items {
+        let Plain::Map(pairs) = item else { continue };
+        for (key, _) in pairs {
+            match key.as_str() {
+                "comment" | "add-label" | "remove-label" | "assign" => {
+                    needs.insert("issues:write");
+                }
+                "set-status" => {
+                    needs.insert("projects:write");
+                }
+                "check" => {
+                    needs.insert("checks:read");
+                }
+                _ => {}
+            }
+        }
+    }
+    needs
+}
+
+fn finish_permissions(agent: &EffectiveAgent) -> BTreeSet<&'static str> {
+    let mut needs = phase_permissions(agent, "after");
+    for write in writes(agent) {
+        needs.extend(write.permissions().iter().copied());
+    }
+    needs
+}
+
+fn runner(entries: &[Entry]) -> Vec<String> {
+    let found = entries
+        .iter()
+        .find(|entry| entry.key.value == "events")
+        .and_then(|events| match &events.value.value {
+            Node::Map(inner) => inner.iter().find(|entry| entry.key.value == "runner"),
+            _ => None,
+        });
+    let labels: Vec<String> = match found.map(|entry| &entry.value.value) {
+        Some(Node::Text(text)) => vec![text.clone()],
+        Some(Node::List(items)) => items
+            .iter()
+            .filter_map(|item| match &item.value {
+                Node::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if labels.is_empty() {
+        vec!["ubuntu-latest".to_owned()]
+    } else {
+        labels
+    }
+}
+
+fn reconcile_every(entries: &[Entry]) -> Option<u32> {
+    match text_in(entries, &["events", "reconcile-every"]).as_deref() {
+        None => Some(DEFAULT_RECONCILE_MINUTES),
+        Some("off") => None,
+        Some(text) => Some(
+            parse_duration(text)
+                .ok()
+                .and_then(|duration| u32::try_from(duration.as_secs() / 60).ok())
+                .map_or(DEFAULT_RECONCILE_MINUTES, |minutes| {
+                    minutes.max(MIN_RECONCILE_MINUTES)
+                }),
+        ),
     }
 }
 

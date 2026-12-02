@@ -1,0 +1,371 @@
+//! The GitHub Actions event adapter (`docs/specs/0004-providers.md`, "GitHub Actions event
+//! adapter"): the workflows that `mw apply` writes, and the comparison of them with what is on
+//! disk.
+//!
+//! Generation is pure. The same input gives the same bytes, so a snapshot can pin the output and
+//! a plan can say exactly which file changed. Every workflow starts with an ownership header,
+//! and that header is how a later plan tells a file mw wrote from one that a person wrote.
+
+mod pins;
+mod render;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use sha2::{Digest, Sha256};
+
+use crate::plan::{Action, Address, Change, FieldChange, Reason};
+
+pub use pins::{CHECKOUT, CLAUDE_CODE_ACTION, DOWNLOAD_ARTIFACT, Pin, SETUP, UPLOAD_ARTIFACT};
+
+/// The adapter id in an address.
+pub const ADAPTER: &str = "github-actions";
+/// The kind in an address.
+pub const KIND: &str = "workflow";
+/// Where the workflows go, from the repository root.
+pub const DIRECTORY: &str = ".github/workflows";
+
+/// Why a workflow could not be generated.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    /// A value would change what the workflow does, or would not be read back as written.
+    #[error("{what} cannot go into a generated workflow: {value:?}")]
+    Unsafe {
+        /// What the value is.
+        what: String,
+        /// The value.
+        value: String,
+    },
+}
+
+/// The agent provider, as far as the generated agent job is concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Provider {
+    /// `anthropics/claude-code-action` runs the agent inside the job.
+    ClaudeCodeAction,
+    /// Any other provider: `mw` starts the agent itself, and the job only holds its secrets.
+    Other(String),
+}
+
+/// What the factory as a whole needs.
+#[derive(Debug, Clone)]
+pub struct FactorySpec {
+    /// The factory name. It goes into concurrency groups and headers.
+    pub name: String,
+    /// The version of `mw` that the workflows install.
+    pub mw_version: String,
+    /// `runs-on` labels. One label is written as a scalar, several as a list.
+    pub runner: Vec<String>,
+    /// How often reconcile runs, in minutes. `None` turns it off and writes no workflow.
+    pub reconcile_every_minutes: Option<u32>,
+    /// The digest of every agent file, for the workflows that belong to no one agent.
+    pub digest: String,
+}
+
+/// One agent file, as the generator needs it.
+#[derive(Debug, Clone)]
+pub struct Stage {
+    /// The agent id.
+    pub id: String,
+    /// The path of the agent file from the repository root.
+    pub source: String,
+    /// The digest of the agent file.
+    pub source_digest: String,
+    /// How the agent runs.
+    pub provider: Provider,
+    /// `limits.timeout` in minutes.
+    pub timeout_minutes: u32,
+    /// The names of the secrets that the agent's credentials come from.
+    pub secrets: Vec<String>,
+    /// The stage label that starts the workflow. `None` when the stage marker is not a label.
+    pub label: Option<String>,
+    /// What the prepare job needs to write, as `scope:level`.
+    pub prepare: BTreeSet<String>,
+    /// What the finish job needs to write, as `scope:level`.
+    pub finish: BTreeSet<String>,
+}
+
+/// Which job of a workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    /// The first job of `mw-signal.yml`.
+    Resolve,
+    /// The second job of `mw-signal.yml`.
+    Handle,
+    /// The job of `mw-reconcile.yml`.
+    Reconcile,
+    /// Approval before and hooks before.
+    Prepare,
+    /// The agent, read only.
+    Agent,
+    /// Outputs, hooks after, and approval after.
+    Finish,
+}
+
+/// A job and the permissions of its own `GITHUB_TOKEN`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    /// The job id.
+    pub id: String,
+    /// Which job it is.
+    pub kind: JobKind,
+    /// The `permissions:` of the job, scope to level.
+    pub token: BTreeMap<String, String>,
+}
+
+/// One generated workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workflow {
+    /// The name in the address, for example `mw-stage-coder`.
+    pub name: String,
+    /// The path from the repository root.
+    pub path: String,
+    /// The file.
+    pub text: String,
+    /// The jobs, with their token permissions.
+    pub jobs: Vec<Job>,
+}
+
+impl Workflow {
+    /// The address of the workflow.
+    #[must_use]
+    pub fn address(&self) -> Address {
+        address(&self.name)
+    }
+}
+
+/// The address of the workflow with this name.
+#[must_use]
+pub fn address(name: &str) -> Address {
+    Address::new(ADAPTER, KIND, name)
+}
+
+/// `sha256:` and 64 hex digits of the text.
+#[must_use]
+pub fn text_digest(text: &str) -> String {
+    let mut out = String::from("sha256:");
+    for byte in Sha256::digest(text.as_bytes()) {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// The digest that the signal and reconcile workflows record, from `(id, digest)` of each agent
+/// file.
+#[must_use]
+pub fn factory_digest(parts: &[(&str, &str)]) -> String {
+    render::factory_digest(parts)
+}
+
+/// Generates every workflow of the factory: signal, one per stage, and reconcile.
+///
+/// # Errors
+///
+/// [`Error::Unsafe`] when a name, label, or secret could not be written safely.
+pub fn generate(spec: &FactorySpec, stages: &[Stage]) -> Result<Vec<Workflow>, Error> {
+    let mut all = vec![render::signal(spec)?];
+    for stage in stages {
+        all.push(render::stage(spec, stage)?);
+    }
+    all.extend(render::reconcile(spec)?);
+    Ok(all)
+}
+
+/// A job whose token has more than its stage allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Excess {
+    /// The workflow name.
+    pub workflow: String,
+    /// The job id.
+    pub job: String,
+    /// The permission scope, for example `issues`.
+    pub scope: String,
+    /// The level the job has.
+    pub has: String,
+    /// The level the stage allows, or `none`.
+    pub allowed: String,
+}
+
+fn rank(level: &str) -> u8 {
+    match level {
+        "write" => 2,
+        "read" => 1,
+        _ => 0,
+    }
+}
+
+fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
+    let mut allowed = BTreeMap::new();
+    allowed.insert("contents".to_owned(), "read".to_owned());
+    let writes = match (kind, stage) {
+        (JobKind::Prepare, Some(stage)) => &stage.prepare,
+        (JobKind::Finish, Some(stage)) => &stage.finish,
+        _ => return allowed,
+    };
+    for permission in writes {
+        if let Some((scope, level)) = permission.split_once(':') {
+            let entry = allowed
+                .entry(scope.to_owned())
+                .or_insert_with(|| "none".to_owned());
+            if rank(level) > rank(entry) {
+                level.clone_into(entry);
+            }
+        }
+    }
+    allowed
+}
+
+/// `MW-S012`: every job's token permissions, against the set that its stage computed. The agent
+/// job never has more than `contents: read`, and a job of the signal or reconcile workflow never
+/// has more than that either.
+#[must_use]
+pub fn excess(workflows: &[Workflow], stages: &[Stage]) -> Vec<Excess> {
+    let mut found = Vec::new();
+    for workflow in workflows {
+        let stage = workflow
+            .name
+            .strip_prefix("mw-stage-")
+            .and_then(|id| stages.iter().find(|stage| stage.id == id));
+        for job in &workflow.jobs {
+            let allowed = ceiling(job.kind, stage);
+            for (scope, level) in &job.token {
+                let limit = allowed.get(scope).map_or("none", String::as_str);
+                if rank(level) > rank(limit) {
+                    found.push(Excess {
+                        workflow: workflow.name.clone(),
+                        job: job.id.clone(),
+                        scope: scope.clone(),
+                        has: level.clone(),
+                        allowed: limit.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The ownership header of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    /// The factory that owns the file.
+    pub factory: String,
+    /// The digest of the source, as recorded.
+    pub digest: String,
+}
+
+/// Reads the `# mw:owned` line from the top of a file.
+#[must_use]
+pub fn header(text: &str) -> Option<Header> {
+    let line = text
+        .lines()
+        .take(4)
+        .find_map(|line| line.strip_prefix("# mw:owned "))?;
+    let field = |name: &str| {
+        line.split(' ')
+            .find_map(|part| part.strip_prefix(name))
+            .map(str::to_owned)
+    };
+    Some(Header {
+        factory: field("factory=")?,
+        digest: field("digest=")?,
+    })
+}
+
+/// A file found on disk under `.github/workflows`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundFile {
+    /// The file name without `.yml`, for example `mw-stage-coder`.
+    pub name: String,
+    /// The text.
+    pub text: String,
+}
+
+/// What comparing the generated files with the working tree found.
+#[derive(Debug, Default)]
+pub struct Comparison {
+    /// The changes, in the order of the generated files and then the removals.
+    pub changes: Vec<Change>,
+    /// The workflows that already match.
+    pub unchanged: Vec<Address>,
+    /// `mw-*.yml` files that mw did not write and does not want.
+    pub not_managed: Vec<Address>,
+    /// The digest of each file that exists, by address, for a saved plan to check.
+    pub observed: BTreeMap<String, String>,
+}
+
+fn field(path: &str, before: Option<&str>, after: Option<&str>) -> FieldChange {
+    FieldChange {
+        path: path.to_owned(),
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+    }
+}
+
+/// Compares the generated workflows with the files on disk. Ownership comes from the header, so
+/// it needs no inventory and a fresh clone sees the same thing as the person who applied.
+#[must_use]
+pub fn compare(factory: &str, wanted: &[Workflow], found: &[FoundFile]) -> Comparison {
+    let mut out = Comparison::default();
+    for file in found {
+        out.observed
+            .insert(address(&file.name).to_string(), text_digest(&file.text));
+    }
+    for workflow in wanted {
+        let existing = found.iter().find(|file| file.name == workflow.name);
+        let digest = text_digest(&workflow.text);
+        let (action, reason, fields) = match existing {
+            None => (
+                Action::Create,
+                Reason::Config,
+                vec![field("file", None, Some(&digest))],
+            ),
+            Some(file) if file.text == workflow.text => {
+                out.unchanged.push(workflow.address());
+                continue;
+            }
+            Some(file) => {
+                let ours = header(&file.text).is_some_and(|found| found.factory == factory);
+                let before = text_digest(&file.text);
+                let fields = vec![field("file", Some(&before), Some(&digest))];
+                if !ours {
+                    (Action::Adopt, Reason::Unowned, fields)
+                } else if header(&file.text) == header(&workflow.text) {
+                    (Action::Update, Reason::Drift, fields)
+                } else {
+                    (Action::Update, Reason::Config, fields)
+                }
+            }
+        };
+        out.changes.push(Change {
+            address: workflow.address(),
+            action,
+            reason,
+            fields,
+            why: vec![workflow.path.clone()],
+            help: Vec::new(),
+        });
+    }
+    for file in found {
+        if wanted.iter().any(|workflow| workflow.name == file.name) {
+            continue;
+        }
+        let ours = header(&file.text).is_some_and(|found| found.factory == factory);
+        if ours {
+            out.changes.push(Change {
+                address: address(&file.name),
+                action: Action::Delete,
+                reason: Reason::Removed,
+                fields: Vec::new(),
+                why: vec![format!("{DIRECTORY}/{}.yml", file.name)],
+                help: Vec::new(),
+            });
+        } else if file.name.starts_with("mw-") {
+            out.not_managed.push(address(&file.name));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;
