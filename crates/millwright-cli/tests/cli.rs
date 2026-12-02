@@ -121,7 +121,7 @@ fn every_command_has_help_with_examples() {
 fn stubs_exit_one_with_nothing_on_stdout() {
     for args in [
         &["plan"][..],
-        &["validate"],
+        &["validate", "--locked"],
         &["secrets", "check"],
         &["run", "signal"],
     ] {

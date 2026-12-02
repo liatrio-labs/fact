@@ -1,0 +1,141 @@
+//! `mw validate` against the factory fixtures in `millwright-config`.
+
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+
+fn mw() -> Command {
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("mw"));
+    command
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR_FORCE")
+        .env_remove("CI")
+        .env_remove("MW_NO_INPUT")
+        .env_remove("MW_DIR")
+        .env_remove("MW_REPO")
+        .env_remove("MW_OFFLINE");
+    command
+}
+
+fn fixture(kind: &str, case: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../millwright-config/tests/fixtures/factories")
+        .join(kind)
+        .join(case)
+}
+
+#[test]
+fn a_valid_factory_exits_zero_and_summarizes_on_stdout() {
+    mw().current_dir(fixture("valid", "every-key"))
+        .arg("validate")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 0 warnings in 1 file (",
+        ))
+        .stderr("");
+}
+
+#[test]
+fn an_invalid_factory_exits_three_with_the_finding_on_stderr() {
+    mw().current_dir(fixture("invalid", "mw0410-unknown-key"))
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stdout(predicate::str::starts_with(
+            "validate: 1 error, 0 warnings in 1 file (",
+        ))
+        .stderr(predicate::str::contains(
+            "error[MW0410]: unknown agent key `profle`",
+        ))
+        .stderr(predicate::str::contains(
+            " --> .millwright/agents/coder.md:3:1",
+        ));
+}
+
+#[test]
+fn github_format_prints_one_workflow_command_per_finding() {
+    let output = mw()
+        .current_dir(fixture("invalid", "mw0409-case-collision"))
+        .args(["validate", "--format", "github"])
+        .assert()
+        .code(3)
+        .stderr("")
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("::error file=.millwright/agents/"))
+    );
+    assert!(lines.iter().all(|line| line.contains("title=MW0409")));
+}
+
+#[test]
+fn json_is_one_document_with_the_schema_and_every_finding() {
+    let output = mw()
+        .current_dir(fixture("invalid", "mw0413-long-intent"))
+        .args(["--json", "validate"])
+        .assert()
+        .code(3)
+        .stderr("")
+        .get_output()
+        .clone();
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
+    assert_eq!(value["schema"], "mw.validate/v1");
+    assert_eq!(value["mw_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(value["directory"], ".millwright/agents");
+    assert_eq!(value["files"], 1);
+    assert_eq!(value["errors"], 1);
+    assert_eq!(value["warnings"], 0);
+    assert_eq!(value["diagnostics"][0]["code"], "MW0413");
+    assert_eq!(value["diagnostics"][0]["location"]["line"], 3);
+}
+
+#[test]
+fn a_missing_factory_directory_is_mw0423() {
+    mw().current_dir(fixture("valid", "minimal"))
+        .args(["validate", "--dir", "no-such-directory"])
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr(predicate::str::contains(
+            "error[MW0423]: cannot read the factory directory",
+        ));
+}
+
+#[test]
+fn no_factory_directory_above_the_repository_is_mw0423() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    mw().current_dir(&root)
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "error[MW0423]: no factory directory found",
+        ));
+}
+
+#[test]
+fn flags_for_later_layers_exit_one_as_not_yet_implemented() {
+    for flags in [
+        &["validate", "--locked"][..],
+        &["validate", "--policy", "owner/repo//policy.md"],
+        &["validate", "--ignore-policy"],
+        &["validate", "--rule", "MW0402"],
+        &["validate", "--watch"],
+        &["validate", "--format", "sarif"],
+    ] {
+        mw().current_dir(fixture("valid", "minimal"))
+            .args(flags)
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicate::str::contains("is not yet implemented"));
+    }
+}

@@ -7,6 +7,7 @@ mod color;
 mod commands;
 mod explain;
 mod output;
+mod validate;
 
 use std::process::ExitCode;
 

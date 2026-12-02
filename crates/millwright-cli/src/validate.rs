@@ -1,0 +1,256 @@
+//! `mw validate`: layers 1 to 3 of the agent files (`docs/specs/0002-agent-files.md`).
+//! Flags for later layers, such as `--locked`, `--policy`, `--rule`, `--watch`, and SARIF,
+//! are reported as not yet implemented.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use millwright_config::discover::{self, FACTORY_DIR};
+use millwright_config::{Report, validate as check};
+use millwright_diag::render::JsonDiagnostic;
+use millwright_diag::{Diagnostic, codes, github, json};
+use serde::Serialize;
+
+use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat};
+use crate::commands;
+use crate::output::Output;
+
+/// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
+const INVALID_DIRECTORY: u8 = 3;
+/// Exit code for a failure that is not a usage error.
+const RUNTIME: u8 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Human,
+    Json,
+    Github,
+}
+
+#[derive(Debug, Serialize)]
+struct ValidateDocument<'a> {
+    schema: &'static str,
+    mw_version: &'static str,
+    directory: &'a str,
+    files: usize,
+    errors: usize,
+    warnings: usize,
+    diagnostics: Vec<JsonDiagnostic>,
+}
+
+/// Run `mw validate` and return the process exit code.
+pub(crate) fn run<O: Write, E: Write>(
+    args: &ValidateArgs,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    if let Some(flag) = unsupported_flag(args) {
+        return commands::not_implemented(&format!("mw validate {flag}"), output);
+    }
+    let format = match format_of(args, global) {
+        Ok(format) => format,
+        Err(flag) => return commands::not_implemented(&format!("mw validate {flag}"), output),
+    };
+
+    let started = Instant::now();
+    let base = global
+        .directory
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("."));
+    let (label, dir) = match locate(&base, global.dir.as_deref()) {
+        Ok(found) => found,
+        Err(diagnostic) => {
+            output.diagnostic(&diagnostic);
+            return INVALID_DIRECTORY;
+        }
+    };
+    let files = match discover::read_factory_dir(&dir, &label) {
+        Ok(files) => files,
+        Err(error) => {
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0423, "cannot read the factory directory")
+                    .note(error.to_string()),
+            );
+            return INVALID_DIRECTORY;
+        }
+    };
+    let report = check(&files);
+
+    match format {
+        Format::Human => print_human(&report, started, output),
+        Format::Json => {
+            if let Err(error) = print_json(&report, &label, output) {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0003, "could not write the report as JSON")
+                        .note(error.to_string()),
+                );
+                return RUNTIME;
+            }
+        }
+        Format::Github => {
+            for finding in &report.findings {
+                output.result(&github(finding));
+            }
+        }
+    }
+    exit_code(&report, args.strict)
+}
+
+fn unsupported_flag(args: &ValidateArgs) -> Option<&'static str> {
+    if args.locked {
+        Some("--locked")
+    } else if args.policy.is_some() {
+        Some("--policy")
+    } else if args.ignore_policy {
+        Some("--ignore-policy")
+    } else if !args.rule.is_empty() {
+        Some("--rule")
+    } else if args.watch {
+        Some("--watch")
+    } else {
+        None
+    }
+}
+
+fn format_of(args: &ValidateArgs, global: &GlobalArgs) -> Result<Format, &'static str> {
+    if global.json {
+        return Ok(Format::Json);
+    }
+    match args.format {
+        ValidateFormat::Human => Ok(Format::Human),
+        ValidateFormat::Json => Ok(Format::Json),
+        ValidateFormat::Github => Ok(Format::Github),
+        ValidateFormat::Sarif => Err("--format sarif"),
+    }
+}
+
+/// The factory directory, and the label that diagnostics show for it. The label is relative to
+/// `base` when it can be, so a finding reads `.millwright/agents/coder.md`.
+fn locate(base: &Path, dir: Option<&Path>) -> Result<(String, PathBuf), Box<Diagnostic>> {
+    let base = fs::canonicalize(base).map_err(|error| {
+        Box::new(
+            Diagnostic::new(&codes::MW0423, format!("cannot open `{}`", base.display()))
+                .note(error.to_string()),
+        )
+    })?;
+    let dir = match dir {
+        Some(dir) => base.join(dir),
+        None => discover::find_factory_dir(&base).ok_or_else(|| {
+            Box::new(
+                Diagnostic::new(&codes::MW0423, "no factory directory found")
+                    .note(format!(
+                        "looked for `{FACTORY_DIR}` from `{}` up to the repository root",
+                        base.display()
+                    ))
+                    .help(format!(
+                        "create `{FACTORY_DIR}/` at the repository root, or pass --dir"
+                    )),
+            )
+        })?,
+    };
+    Ok((label(&base, &dir), dir))
+}
+
+fn label(base: &Path, dir: &Path) -> String {
+    dir.strip_prefix(base).map_or_else(
+        |_| dir.display().to_string(),
+        |relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        },
+    )
+}
+
+fn print_human<O: Write, E: Write>(report: &Report, started: Instant, output: &mut Output<O, E>) {
+    for finding in &report.findings {
+        output.diagnostic(finding);
+    }
+    output.result(&format!(
+        "validate: {}, {} in {} ({} ms)",
+        plural(report.errors(), "error", "errors"),
+        plural(report.warnings(), "warning", "warnings"),
+        plural(report.files, "file", "files"),
+        started.elapsed().as_millis()
+    ));
+}
+
+fn print_json<O: Write, E: Write>(
+    report: &Report,
+    label: &str,
+    output: &mut Output<O, E>,
+) -> Result<(), serde_json::Error> {
+    let document = ValidateDocument {
+        schema: "mw.validate/v1",
+        mw_version: env!("CARGO_PKG_VERSION"),
+        directory: label,
+        files: report.files,
+        errors: report.errors(),
+        warnings: report.warnings(),
+        diagnostics: report.findings.iter().map(json).collect(),
+    };
+    let text = serde_json::to_string_pretty(&document)?;
+    output.result(&text);
+    Ok(())
+}
+
+fn exit_code(report: &Report, strict: bool) -> u8 {
+    if report.errors() > 0 || (strict && report.warnings() > 0) {
+        INVALID_DIRECTORY
+    } else {
+        0
+    }
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    let word = if count == 1 { one } else { many };
+    format!("{count} {word}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use millwright_diag::Severity;
+
+    fn report_with(findings: Vec<Diagnostic>) -> Report {
+        Report { files: 1, findings }
+    }
+
+    #[test]
+    fn errors_fail_and_warnings_pass_unless_strict() {
+        let warning = Diagnostic::new(&codes::MW0410, "a warning").with_severity(Severity::Warning);
+        let error = Diagnostic::new(&codes::MW0410, "an error");
+
+        let warnings_only = report_with(vec![warning]);
+        assert_eq!(exit_code(&warnings_only, false), 0);
+        assert_eq!(exit_code(&warnings_only, true), INVALID_DIRECTORY);
+
+        let with_error = report_with(vec![error]);
+        assert_eq!(exit_code(&with_error, false), INVALID_DIRECTORY);
+        assert_eq!(exit_code(&report_with(Vec::new()), true), 0);
+    }
+
+    #[test]
+    fn counts_use_the_singular_for_one() {
+        assert_eq!(plural(1, "error", "errors"), "1 error");
+        assert_eq!(plural(0, "error", "errors"), "0 errors");
+        assert_eq!(plural(3, "file", "files"), "3 files");
+    }
+
+    #[test]
+    fn labels_are_relative_to_the_base_when_they_can_be() {
+        let base = Path::new("/repo");
+        assert_eq!(
+            label(base, Path::new("/repo/.millwright/agents")),
+            ".millwright/agents"
+        );
+        assert_eq!(
+            label(base, Path::new("/elsewhere/agents")),
+            "/elsewhere/agents"
+        );
+    }
+}
