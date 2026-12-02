@@ -110,6 +110,26 @@
         "status": 200,
         "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBSZXZpZXcgdGhlIHB1bGwgcmVxdWVzdC4KcHJvdmlkZXI6IGNsYXVkZS1jb2RlLWFjdGlvbgphdXRoOgogIGFudGhyb3BpYy1hcGkta2V5OiB7IHNlY3JldDogTVdfQU5USFJPUElDX0FQSV9LRVkgfQp0b29sczogW1JlYWQsIEdyZXBdCnRyaWdnZXI6IGNvZGVyLmRvbmUKb3V0cHV0czoKICByZXZpZXc6IHsgbWF4OiAxIH0KICBjb21tZW50OiB7IG1heDogMiB9CmxpbWl0czogeyB0aW1lb3V0OiAyMG0sIG1heC10dXJuczogNDAsIGJ1ZGdldDogNXVzZCwgY29vbGRvd246IDFtIH0KYXBwcm92YWw6CiAgYWZ0ZXI6IHsgd2FpdC1mb3I6IHByLW1lcmdlZCB9Ci0tLQpSZXZpZXcgdGhlIHB1bGwgcmVxdWVzdCBmb3Ige3sgaXRlbS50aXRsZSB9fS4K\",\"encoding\":\"base64\"}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":1,\"secrets\":[{\"name\":\"MW_ANTHROPIC_API_KEY\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
     }
   ]
 }

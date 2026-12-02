@@ -60,7 +60,7 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 | `MW-S011` | warning (error on public repos) | core | `comments.include-from: anyone`. |
 | `MW-S012` | error | GitHub Actions adapter | A generated job would need permissions broader than the stage's computed set. (Guards mw's own generator; tested in CI.) |
 | `MW-S013` | error | core | A prompt renders untrusted context without the `untrusted` filter. |
-| `MW-S014` | error | GitHub adapter | Org secret shared with all repositories. |
+| `MW-S014` | error | core | Org secret shared with all repositories. |
 | `MW-S015` | warning | core | An agent file has an effective limit set to `none`, or `max-runs-per-item` is above 20. Unbounded agents are a cost and abuse risk. |
 | `MW-S016` | error | core | A risk acceptance is expired, or has no reason. |
 | `MW-S017` | warning | GitHub adapter | An agent file uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
@@ -71,12 +71,13 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 
 ### What the lint checks today (v0)
 
-`mw validate` runs `MW-S001` to `S008`, `S011`, `S013`, `S015`, `S016`, `S018`, and `S019`. `MW-S009`, `S010`, `S012`, `S014`, and `S017` need the code host or the generator and arrive with them. The lint is offline, so it reads some things from the files and treats the rest cautiously:
+`mw validate` runs `MW-S001` to `S008`, `S011`, `S013`, `S014`, `S015`, `S016`, `S018`, and `S019`. `MW-S009`, `S010`, `S012`, and `S017` need the code host or the generator and arrive with them (`S012` is built, in the generator). The lint is offline, so it reads some things from the files and treats the rest cautiously:
 
 - **Visibility** comes from `mw validate --visibility`. Without it the repository counts as private, which makes the private-data leg present and leaves public-only checks (`comment`, `review`, and `open-pr` as public egress; `MW-S011` as an error) off.
 - **Factory-wide untrusted input.** `comments.include-from: anyone`, `intake.require-permission: none`, and a raw event trigger that reads `pr-diff` or `ci-logs` mark the agent that reads them; handoffs carry the mark to every agent downstream.
 - **`MW-S004`** checks `run` hook `env` for secrets on stages that a fork can start (`pull_request.synchronize`, `pull_request_review.submitted`, `check_suite.completed`).
 - **`MW-S013`** reads the prompt body as a template and follows taint through `set`, `for`, `with`, operators, and filters. The `untrusted` filter, and `length`, `count`, `int`, `float`, and `bool`, clean a value. Hook templates are not checked.
+- **`MW-S014`** flags each `{ secret: NAME, scope: org-all }` in an agent file or in `_factory.md`. It reads the reference, not GitHub, so it runs offline. The finding points at the `scope` value, and a `security.accept` entry for `MW-S014` covers it.
 - **`MW-S015`** flags a `none` limit that the team set in an agent file or in `_factory.md` (a built-in default is not a choice), and `max-runs-per-item` above 20. `none` is not a valid value for `max-runs-per-item`.
 - **`MW-S001` output.** One note for each leg lists its causes as `file:line:column`, and the help line names the fix that removes the untrusted leg first.
 

@@ -15,6 +15,7 @@ mod output;
 mod plan;
 mod policy;
 mod schema;
+mod secrets;
 #[cfg(test)]
 mod testing;
 mod validate;

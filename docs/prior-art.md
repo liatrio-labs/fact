@@ -250,7 +250,7 @@ Versions and dates from crates.io on 2026-12-02.
 | Templates | [minijinja](https://github.com/mitsuhiko/minijinja) | — | Use for prompt bodies, strict undefined. |
 | Errors | thiserror (libraries), anyhow only at the binary edge | 2.0.21 / 1.0.105 | Use. |
 | Async, HTTP | tokio, reqwest | 1.54.1 / 0.13.5 | Use. |
-| Secret encryption | `crypto_box` ([RustCrypto nacl-compat](https://github.com/RustCrypto/nacl-compat)) | — | Evaluate; sealed boxes for GitHub secrets without C libsodium. |
+| Secret encryption | `dryoc` (pure-Rust libsodium port) | — | Sealed boxes for GitHub secrets without C libsodium. `crypto_box` was dropped: its lock entry trips gitleaks and it pins a `curve25519-dalek` with an advisory. |
 | JWT | jsonwebtoken | 12.0.0 | Use for GitHub App JWTs (RS256). |
 
 Name availability: the crates `millwright` (an ML framework) and `mw` (a workspace manager) are taken. The package is `millwright-cli`; the binary is `mw`.

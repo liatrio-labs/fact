@@ -122,7 +122,7 @@ fn stubs_exit_one_with_nothing_on_stdout() {
     for args in [
         &["status"][..],
         &["validate", "--locked"],
-        &["secrets", "check"],
+        &["app", "show"],
         &["run", "signal"],
     ] {
         mw().args(args)

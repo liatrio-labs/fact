@@ -28,7 +28,7 @@ use millwright_testkit::fixture::{self, Fixture};
 /// The rules that this slice implements. Each needs a passing and a failing case.
 const RULES: &[&str] = &[
     "mw-s001", "mw-s002", "mw-s003", "mw-s004", "mw-s005", "mw-s006", "mw-s007", "mw-s008",
-    "mw-s011", "mw-s013", "mw-s015", "mw-s016", "mw-s018", "mw-s019",
+    "mw-s011", "mw-s013", "mw-s014", "mw-s015", "mw-s016", "mw-s018", "mw-s019",
 ];
 
 fn root(rule: &str) -> std::path::PathBuf {

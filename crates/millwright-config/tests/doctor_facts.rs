@@ -15,6 +15,11 @@ fn file(path: &str, text: &str) -> SourceFile {
 const FACTORY: &str = "---
 version: 1
 name: demo
+security:
+  accept:
+    - rule: MW-S014
+      reason: \"The docs server token is shared by every repository.\"
+      expires: 2099-12-31
 defaults:
   limits: { timeout: 20m }
 ---

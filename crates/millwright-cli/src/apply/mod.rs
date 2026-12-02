@@ -193,7 +193,7 @@ impl Session<'_> {
             .iter()
             .filter(|step| step.change.action != Action::Blocked)
             .count();
-        if !self.global.yes {
+        if !self.global.yes && count > 0 {
             if !prompter.interactive() {
                 output.diagnostic(
                     &Diagnostic::new(&codes::MW0605, "apply needs a person to confirm")
@@ -234,6 +234,9 @@ impl Session<'_> {
         match remote {
             Ok(remote) => {
                 output.hint(&plan::read_line(self.repo, started, &client.client));
+                if remote.secrets.is_none() && !self.shape.secrets.is_empty() {
+                    output.hint(plan::UNCHECKED_SECRETS);
+                }
                 Ok(remote)
             }
             Err((diagnostic, exit)) => {
@@ -418,10 +421,10 @@ impl Session<'_> {
     ) -> u8 {
         let started = self.deps.clock.now();
         let apply_id = clock::apply_id(now, &self.repo.to_string());
-        let (files, labels): (Vec<Step>, Vec<Step>) = steps
-            .iter()
-            .cloned()
-            .partition(|step| step.change.address.adapter() == actions::ADAPTER);
+        let (files, labels): (Vec<Step>, Vec<Step>) = steps.iter().cloned().partition(|step| {
+            step.change.address.adapter() == actions::ADAPTER
+                && step.change.address.kind() == actions::KIND
+        });
         let width = steps
             .iter()
             .map(|step| step.change.address.short().len())
@@ -782,10 +785,15 @@ fn finish<O: Write, E: Write>(
     let skipped = count(|outcome| matches!(outcome, Outcome::Skipped(_)));
     let blocked = count(|outcome| matches!(outcome, Outcome::Blocked(_)));
     if global.json {
-        return print_json(
+        let printed = print_json(
             &ApplyDocument::new(repository, apply_id, reports.to_vec()),
             output,
         );
+        return if printed == 0 && blocked > 0 {
+            BLOCKED
+        } else {
+            printed
+        };
     }
     let mut text = format!(
         "\nApplied {done} {} in {:.1} s.",

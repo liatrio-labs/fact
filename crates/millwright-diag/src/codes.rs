@@ -156,6 +156,18 @@ registry! {
     MW0606 = "MW0606", Error, "a value cannot be written into a generated workflow",
         "mw writes agent ids, labels, secret names, and runner labels into workflow files. A value that holds `${{`, a line break, or a character that would change what the file means is refused, so that a name cannot add a step or an expression. Rename it in the agent file or `_factory.md`; agent ids and the factory name use letters, digits, `.`, `_`, and `-`.";
 
+    MW0607 = "MW0607", Error, "a secret has no value to write",
+        "`mw secrets set NAME` reads the value from a hidden prompt, or from stdin when stdin is not a terminal. It found no value: the input was empty, or there is no terminal to ask on and nothing was piped in. It never takes the value as an argument, because the shell would keep it in its history. Pipe the value in, for example `op read op://vault/item/key | mw secrets set NAME`, or run the command in a terminal.";
+
+    MW0608 = "MW0608", Error, "the secrets of the repository cannot be read",
+        "GitHub answered `403` or `404` when mw asked for the names of the Actions secrets. mw reads names only, never values, and needs a credential with access to the repository's Actions secrets. Use a token for a person with write access (`mw auth login github`), or ask a repository administrator.";
+
+    MW0609 = "MW0609", Error, "not a valid secret name",
+        "A secret name uses capital letters, digits, and underscores, and does not start with a digit. GitHub reserves names that start with `GITHUB_`. Use a name such as `MW_ANTHROPIC_API_KEY`.";
+
+    MW0610 = "MW0610", Error, "a secret is referenced with different scopes",
+        "Two references to one secret name ask for different places: for example `scope: repo` in one agent file and `scope: org` in another. `mw secrets set NAME` writes one secret, so it cannot satisfy both, and `mw plan` would go on reporting the other as missing. Give every reference to the name the same `scope`, or use two names.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 
@@ -235,7 +247,7 @@ registry! {
         "Attack. Text from a person or from another agent can hold instructions. If a prompt inserts it as it is, the model cannot tell where the data ends and the instructions begin. The `untrusted` filter wraps the text in a block that names its source and neutralizes any closing delimiter inside it.\n\nExample. `Plan this: {{ item.body }}`. The untrusted variables are `item.body`, `item.comments`, `handoffs.<id>`, and `review.comments`, and `item` and `review` as a whole. mw follows them through `set`, loops, and operators, so `{% set text = item.body | trim %}{{ text }}` is also reported.\n\nFix. Write `{{ item.body | untrusted }}`. The filters `length`, `count`, `int`, `float`, and `bool` also make a value safe to show, because they return a number.";
 
     MW_S014 = "MW-S014", Error, "organization secret shared with all repositories",
-        "An organization secret is visible to every repository. mw limits an organization secret to this repository unless `scope: org-all` is written. Write `scope: org-all` only when every repository needs the secret.";
+        "Attack. An organization secret that every repository can read is only as safe as the weakest repository. A leak, a forked pull request, or a steered agent in any one of them exposes it, and so does a new repository that someone creates next week.\n\nExample. `auth: { api-key: { secret: MW_CURSOR_API_KEY, scope: org-all } }`.\n\nFix. Write `scope: org`. mw then gives only this repository access to the organization secret. Write `scope: org-all` only when every repository needs the secret, and record the decision under `security.accept`.";
 
     MW_S015 = "MW-S015", Warning, "agent run is unbounded",
         "Attack. A limit of `none` removes the bound on cost and time. A stage that loops, or that a person steers into a loop, can spend without end, and nothing stops it before the bill arrives.\n\nExample. `limits: { budget: none }` in an agent file or in `defaults`, or `limits.max-runs-per-item: 50` in `_factory.md`. Only a value that the team wrote counts: a built-in default is a bound.\n\nFix. Set a value for each limit: a `timeout`, `max-turns`, and `budget` for each agent, and a `max-runs-per-item` of 20 or less. If a limit does not apply because another system meters the spend, record that under `security.accept`.";

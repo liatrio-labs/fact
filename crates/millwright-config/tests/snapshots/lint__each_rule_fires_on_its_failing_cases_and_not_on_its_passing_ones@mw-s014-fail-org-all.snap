@@ -1,0 +1,14 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S014]: the secret `MW_CURSOR_API_KEY` is shared with every repository in the organization
+ --> .millwright/agents/coder.md:6:48
+  |
+6 |   api-key: { secret: MW_CURSOR_API_KEY, scope: org-all }
+  |                                                ^^^^^^^
+  |
+  = note: `scope: org-all` makes an organization secret visible to all repositories, so a leak or a steered agent in any of them can read it
+  = help: remove `scope: org-all`; with `scope: org`, mw gives only this repository access to the secret
+  = help: or accept the risk under `security.accept`, with a reason and an expiry date
+  = help: for the long form, run `mw explain MW-S014`

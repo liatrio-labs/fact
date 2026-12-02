@@ -40,6 +40,26 @@
         "status": 404,
         "body": "{\"message\":\"Not Found\"}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
     }
   ]
 }

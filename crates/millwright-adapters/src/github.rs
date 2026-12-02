@@ -360,6 +360,9 @@ impl RepoRole {
 /// Core repository metadata from `GET /repos/{owner}/{repo}`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RepositoryInfo {
+    /// The numeric id, which organization secrets use to name the repositories they share with.
+    #[serde(default)]
+    pub id: u64,
     /// Repository full name (`owner/name`).
     pub full_name: String,
     /// Default branch name.

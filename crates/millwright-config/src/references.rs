@@ -111,3 +111,17 @@ fn build<'a>(text_of: impl Fn(&str) -> Option<&'a str>) -> Option<SecretRef> {
         scope,
     })
 }
+
+/// The prefix that GitHub Actions keeps for its own secrets and variables.
+pub const RESERVED_PREFIX: &str = "GITHUB_";
+
+/// Whether `text` is a name that a secret or a variable can have: capital letters, digits, and
+/// underscores, not starting with a digit.
+#[must_use]
+pub fn is_name(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase() || first == '_')
+        && characters.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
