@@ -5,7 +5,7 @@
 //! when `TERM=dumb`, or with `--color never` (spec 0003, rules 2 and 3). Every colored
 //! label is also a word, so meaning never rests on color alone.
 
-use std::io::{self, Stderr, Stdout, Write};
+use std::io::{self, IsTerminal, Stderr, Stdout, Write};
 
 use anstream::AutoStream;
 use millwright_diag::{Diagnostic, Style, human};
@@ -17,6 +17,7 @@ use crate::cli::ColorWhen;
 pub(crate) struct Output<O: Write, E: Write> {
     out: O,
     err: E,
+    width: Option<usize>,
 }
 
 /// Output on the real stdout and stderr.
@@ -26,16 +27,37 @@ impl StdOutput {
     /// Streams on the process stdout and stderr with the chosen color mode.
     pub(crate) fn std(color: ColorWhen) -> Self {
         let choice = anstream_choice(color);
+        let width = io::stdout()
+            .is_terminal()
+            .then(terminal_size::terminal_size)
+            .flatten()
+            .map(|(terminal_size::Width(columns), _)| usize::from(columns));
         Self::new(
             AutoStream::new(io::stdout(), choice),
             AutoStream::new(io::stderr(), choice),
         )
+        .with_width(width)
     }
 }
 
 impl<O: Write, E: Write> Output<O, E> {
     pub(crate) fn new(out: O, err: E) -> Self {
-        Self { out, err }
+        Self {
+            out,
+            err,
+            width: None,
+        }
+    }
+
+    fn with_width(mut self, width: Option<usize>) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// The columns to wrap text to, when stdout is a terminal. `None` when the output is piped
+    /// or captured, so that its lines stay whole.
+    pub(crate) fn width(&self) -> Option<usize> {
+        self.width
     }
 
     #[cfg(test)]
