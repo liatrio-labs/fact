@@ -11,11 +11,13 @@ license.workspace = true
 publish = false
 
 [dependencies]
+base64 = "0.23"
 keyring = "4.2.0"
 millwright-diag = { path = "../millwright-diag" }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "system-proxy"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11"
 thiserror = "2.0.18"
 tokio = { version = "1.50", features = ["rt", "time"] }
 

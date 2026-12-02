@@ -6,6 +6,7 @@ pub mod doctor;
 pub mod github;
 pub mod http;
 pub mod model;
+pub mod plan;
 pub mod provider;
 pub mod secret;
 
