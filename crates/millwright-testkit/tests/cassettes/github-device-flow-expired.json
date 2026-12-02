@@ -9,14 +9,14 @@
       },
       "response": {
         "status": 200,
-        "body": "{\"device_code\":\"dev_cassette_exp\",\"user_code\":\"EXPD-9999\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":300,\"interval\":5}"
+        "body": "{\"device_code\":\"[REDACTED]\",\"user_code\":\"[REDACTED]\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":300,\"interval\":5}"
       }
     },
     {
       "request": {
         "method": "POST",
         "path": "/login/oauth/access_token",
-        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"dev_cassette_exp\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
       },
       "response": {
         "status": 200,

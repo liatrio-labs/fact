@@ -54,7 +54,7 @@ fn replays_device_flow_pending_slow_down_and_success() {
     ))
     .expect("runtime")
     .expect("device code");
-    assert_eq!(challenge.user_code, "MILL-0042");
+    assert_eq!(challenge.user_code, "[REDACTED]");
 
     let login = block_on(poll_device_flow(
         &replay,
@@ -180,4 +180,23 @@ fn redacts_token_shaped_strings_returned_inside_error_bodies() {
     for note in diag.notes() {
         assert!(!note.contains("FAKE0000"), "{note}");
     }
+}
+
+#[test]
+fn cassette_verification_rejects_live_device_flow_codes() {
+    let cassette = Cassette::new(vec![Exchange {
+        request: RecordedRequest {
+            method: "POST".to_owned(),
+            path: "/login/oauth/access_token".to_owned(),
+            headers: BTreeMap::new(),
+            body: Some(r#"{"device_code":"3584d83530557fdd1f46af8289938c8ef79f9dc5"}"#.to_owned()),
+        },
+        response: RecordedResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: r#"{"error":"authorization_pending"}"#.to_owned(),
+        },
+    }]);
+    let err = cassette.verify_no_secrets().expect_err("live device code");
+    assert!(err.to_string().contains("request.body"), "{err}");
 }
