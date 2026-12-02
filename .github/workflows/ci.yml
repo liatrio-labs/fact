@@ -70,3 +70,28 @@ jobs:
         with:
           args: --offline --include-fragments --no-progress README.md AGENTS.md 'docs/**/*.md'
           jobSummary: false
+
+  workflow-lint:
+    name: actionlint, zizmor, cliff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: zizmor,git-cliff
+      - name: Install actionlint
+        run: |
+          set -euo pipefail
+          curl -sSLf -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
+          rm -f /tmp/actionlint.tar.gz
+      - name: Run actionlint
+        run: actionlint .github/workflows/*.yml
+      - name: Run zizmor
+        run: zizmor .github/workflows/
+      - name: Validate cliff.toml
+        run: git-cliff --config cliff.toml --unreleased -o /dev/null

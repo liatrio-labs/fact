@@ -166,10 +166,10 @@ Added with the slice that needs them:
 | --- | --- |
 | Pending-snapshot check (`cargo insta test --check --unreferenced reject`) | Test kit v0 (roadmap slice 3) |
 | Schema golden files | Schema generation |
-| `actionlint` and `zizmor` on generated workflows | GitHub Actions generator |
+| `actionlint` and `zizmor` on repository workflows | Release pipeline (PR 1); extended to generated workflows with the GitHub Actions generator |
 | gitleaks | First recorded cassette |
 | Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 35, after the first adapters that talk to real services |
-| Release workflow (cargo-dist) | First release |
+| Release workflow (5-target matrix, SHA-256 checksums, `git-cliff` changelog, Sigstore attestations) | Release pipeline (before slice 1) |
 | External link check (lychee online, weekly) | When the docs stabilize |
 
 ## Open questions

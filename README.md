@@ -181,7 +181,7 @@ acme/web · factory acme-web · mw 0.1.0
 None of these work yet.
 
 ```bash
-# Standalone installer (cargo-dist)
+# Standalone installer (planned in slice 37)
 curl -LsSf https://github.com/liatrio-labs/millwright/releases/latest/download/millwright-cli-installer.sh | sh
 
 # Homebrew
