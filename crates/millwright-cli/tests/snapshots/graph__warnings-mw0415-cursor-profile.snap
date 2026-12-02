@@ -37,7 +37,6 @@ $ mw graph --format mermaid --settings  (exit 0)
 flowchart LR
   n_coder["coder<br/>Do one job."]
   t0(["intake"]) --> n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
  --> .millwright/agents/_factory.md:6:15

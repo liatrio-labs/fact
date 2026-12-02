@@ -67,7 +67,6 @@ flowchart LR
   n_planner -->|"done"| n_coder
   n_reviewer -->|"changes-requested (max 2)"| n_coder
   n_coder -->|"done"| n_reviewer
-  classDef invalid stroke:#b00020,color:#b00020
 
 $ mw graph --format dot --settings  (exit 0)
 digraph millwright {

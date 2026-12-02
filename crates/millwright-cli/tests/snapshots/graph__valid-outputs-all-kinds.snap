@@ -56,7 +56,6 @@ flowchart LR
   n_fixer["fixer<br/>Fix what the review found."]
   t0(["intake"]) --> n_coder
   n_coder -->|"changes-requested (max 2)"| n_fixer
-  classDef invalid stroke:#b00020,color:#b00020
 
 $ mw graph --format dot --settings  (exit 0)
 digraph millwright {

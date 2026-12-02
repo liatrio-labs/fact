@@ -363,7 +363,9 @@ fn mermaid(view: &View<'_>) -> String {
             }
         }
     }
-    out.push_str("  classDef invalid stroke:#b00020,color:#b00020\n");
+    if !declared_unknown.is_empty() {
+        out.push_str("  classDef invalid stroke:#b00020,color:#b00020\n");
+    }
     out.trim_end().to_owned()
 }
 

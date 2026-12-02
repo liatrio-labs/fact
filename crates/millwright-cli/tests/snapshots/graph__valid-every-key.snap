@@ -45,7 +45,6 @@ $ mw graph --format mermaid --settings  (exit 0)
 flowchart LR
   n_planner["planner<br/>Write a spec with acceptance criteria on the task."]
   t0(["intake"]) --> n_planner
-  classDef invalid stroke:#b00020,color:#b00020
 
 $ mw graph --format dot --settings  (exit 0)
 digraph millwright {

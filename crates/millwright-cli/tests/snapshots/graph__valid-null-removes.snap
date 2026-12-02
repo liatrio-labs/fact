@@ -24,7 +24,6 @@ $ mw graph --format mermaid --settings  (exit 0)
 flowchart LR
   n_coder["coder<br/>Implement the approved spec."]
   t0(["intake"]) --> n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 
 $ mw graph --format dot --settings  (exit 0)
 digraph millwright {

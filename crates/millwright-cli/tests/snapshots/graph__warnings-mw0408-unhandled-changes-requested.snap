@@ -38,7 +38,6 @@ $ mw graph --format mermaid --settings  (exit 0)
 flowchart LR
   n_reviewer["reviewer<br/>Review it."]
   t0(["intake"]) --> n_reviewer
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
  --> .millwright/agents/reviewer.md:6:3

@@ -53,7 +53,6 @@ flowchart LR
   n_planner["planner<br/>Plan it."]
   t0(["intake"]) --> n_planner
   n_planner -.->|"rejected (invalid)"| n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0403]: `planner` cannot end with `rejected`
  --> .millwright/agents/coder.md:4:10

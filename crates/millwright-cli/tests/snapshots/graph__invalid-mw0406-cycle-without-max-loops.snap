@@ -75,7 +75,6 @@ flowchart LR
   n_planner -->|"done"| n_coder
   n_reviewer -->|"changes-requested"| n_coder
   n_coder -->|"done"| n_reviewer
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
  --> .millwright/agents/coder.md:4:25

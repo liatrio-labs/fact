@@ -38,7 +38,6 @@ $ mw graph --format mermaid --settings  (exit 3)
 flowchart LR
   n_coder["coder<br/>Do one job."]
   t0(["intake"]) --> n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0411]: `cursor` cannot restrict `tools`
  --> .millwright/agents/coder.md:7:1

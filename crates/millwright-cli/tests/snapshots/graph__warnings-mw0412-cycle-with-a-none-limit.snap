@@ -74,7 +74,6 @@ flowchart LR
   n_planner -->|"done"| n_coder
   n_reviewer -->|"changes-requested (max 2)"| n_coder
   n_coder -->|"done"| n_reviewer
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 warning[MW0412]: trigger cycle reviewer → coder → reviewer has `limits.budget: none` in `reviewer`
  --> .millwright/agents/reviewer.md:7:11

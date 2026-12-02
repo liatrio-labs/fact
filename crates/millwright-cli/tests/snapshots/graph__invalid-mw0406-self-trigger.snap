@@ -36,7 +36,6 @@ flowchart LR
   n_loop["loop<br/>Run again after itself."]
   t0(["intake"]) --> n_loop
   n_loop -->|"done"| n_loop
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0406]: trigger cycle loop → loop has no `max-loops`
  --> .millwright/agents/loop.md:4:19
