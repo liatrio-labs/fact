@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod capability;
+pub mod doctor;
 pub mod github;
 pub mod http;
 pub mod model;
