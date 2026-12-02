@@ -61,6 +61,7 @@ error[MW-S001]: stage `plan` has all three legs of the lethal trifecta
 | `MW-S014` | error | Org secret shared with all repositories. |
 | `MW-S015` | warning | Agent stage without `timeout`, or `max_agent_runs_per_item` above 20. Unbounded agents are a cost and abuse risk. |
 | `MW-S016` | error | A risk acceptance is expired, or has no reason. |
+| `MW-S017` | warning | An agent stage uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
 
 `mw explain <rule>` gives the long form: the attack, an example, and the fixes. Rules have stable ids; new rules ship as warnings for one minor release before they can become errors.
 
@@ -72,7 +73,7 @@ error[MW-S001]: stage `plan` has all three legs of the lethal trifecta
 | App | Permissions computed from the factory; never `workflows`, `secrets`, or `administration`. |
 | Token per stage | Each `mw run stage` mints an installation token narrowed to this repository and this stage's permission subset. Token lifetime is at most one hour; mw does not refresh it beyond the job. |
 | Secrets per stage | Each stage job's `env` contains only the secrets that stage references. |
-| Agent GitHub access | Cursor agents use Cursor's own GitHub integration (governed by its installation), not a token from mw. claude-code-action receives the stage's narrowed token. Claude cloud tasks use the Claude GitHub App. |
+| Agent GitHub access | Cursor agents use Cursor's own GitHub integration (governed by its installation), not a token from mw. claude-code-action receives the stage's narrowed token. Claude cloud tasks use the Claude GitHub App. mw's "no `workflows` permission" rule binds only the narrowed token; see [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
 | Branches | Agent output branches must start with `mw/`. mw rejects PRs for an item from any other branch. Branch protection on the default branch is required for the guarantee (`MW-S009`); mw's prefix check is a second layer, not a replacement. |
 | Merge | Not in v0.1. The factory app could merge with `contents: write` if branch protection allows, so branch protection with required reviews from people is the real control. `doctor` checks it. |
 
@@ -99,9 +100,27 @@ Bound the result:
 
 - **Agents cannot choose transitions.** The next stage comes from the outcome and the config's `on` map. An agent can produce an outcome only from its stage's fixed outcome set.
 - **Agents cannot move items.** Only the factory app and people with write access change stage labels. mw reverts stage label changes by anyone below write and by any other bot.
-- **Agents cannot change the factory.** The app has no `workflows` permission; `MW-S010` asks for CODEOWNERS on factory files; PRs that modify `millwright.yaml`, `.millwright/`, or `.github/workflows/` are labeled `mw:touches-factory` and the human stage comment calls it out.
+- **Factory changes stop the item.** mw checks every agent PR diff before it completes the stage. If the diff touches a factory path (`.github/workflows/**`, `millwright.yaml`, `millwright.lock`, `.millwright/**`), mw sets `mw:paused` on the item and lists the paths in a comment on the item and on the PR. The item moves only after a person with write access reviews and comments `/mw resume`. This check runs in mw and does not depend on any agent's GitHub permissions. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities) for what it does and does not prevent.
 - **Budgets.** `max_agent_runs_per_item`, `max_agent_runs_per_day`, loop limits, and timeouts cap cost and repeated attempts.
 - **Draft PRs.** Agent PRs open as drafts by default, so nothing is presented as ready without a human step.
+
+## Workflow files and vendor identities
+
+The factory app never has the `workflows` permission, so tokens mw mints cannot push workflow changes. That is not true of every agent. Cursor agents push through Cursor's GitHub App, which [requests Actions and workflows access](https://cursor.com/docs/integrations/github). Cursor documents that the token inside the agent VM is narrower than its app and cannot dispatch or re-run workflows. It does not document whether that token can push changes to `.github/workflows/`. Claude cloud tasks push through the Claude GitHub App, which mw also does not control. Treat both as able to push workflow files to a branch until shown otherwise.
+
+What a pushed workflow change can and cannot do:
+
+- It cannot run on the default branch without a merge. The human merge stage and CODEOWNERS (`MW-S010`) cover that.
+- It can run on the agent's own branch, for events that use the branch's copy of the workflow (`push`, `pull_request` from the same repository). Such a run gets that workflow's `GITHUB_TOKEN` and any secret the repository exposes to it. This is the real exposure.
+- mw-generated workflows do not trigger on `push` or `pull_request` for agent branches, but other workflows in the repository may.
+
+Controls, strongest first:
+
+1. **Push ruleset (recommended).** A repository push ruleset with "Restrict file paths" on `.github/workflows/**` blocks the push itself, for every identity not on the bypass list. Add the people who run `mw apply` to the bypass list, and no apps. [Push rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) are available for private and internal repositories on GitHub Team and above, not on public repositories. mw does not create the ruleset, because that needs `administration`. `mw doctor` checks for it where the API allows and prints the exact settings.
+2. **The mw diff check.** It stops the item and alerts a human, as described above. It runs after the push, so it cannot stop a workflow run that the push already started.
+3. **Lint `MW-S017`.** It warns when an agent stage uses a provider that pushes with its own GitHub identity and no push ruleset is confirmed.
+
+**OPEN (Q-VENDOR-WORKFLOWS):** whether Cursor's in-VM token and the Claude GitHub App can push workflow changes. Test it in the Cursor and Claude cloud slices. If one cannot, `MW-S017` stops firing for that provider.
 
 ## Workflow hardening
 
@@ -127,7 +146,7 @@ These are the known limits of this design. Read them before pointing a factory a
 - **Model judgment stays in the loop.** Structural limits bound what a steered agent can do, not whether its output is good. A wrong spec, a subtly broken PR, or a misleading review comment are all within a stage's permissions. The human merge stage is the control.
 - **Agents with network egress can leak what they can read.** A Cursor or Claude cloud agent working on a private repository can read that repository and has network access by default. If it is steered, it can send code elsewhere. mw cannot control vendor sandbox egress. The lint flags the combination; vendor-side network policies (where they exist) are the only fix.
 - **Branch rules depend on GitHub settings mw does not own.** Without branch protection or a ruleset on the default branch, a steered agent with push access through its vendor integration could push to it. mw warns (`MW-S009`) but cannot enforce it.
-- **Vendor GitHub integrations have their own scope.** Cursor's and Claude's GitHub apps are installed and scoped by the organization, outside mw. mw cannot narrow them per stage.
+- **Vendor GitHub integrations have their own scope.** Cursor's and Claude's GitHub apps are installed and scoped by the organization, outside mw. mw cannot narrow them per stage. Without a push ruleset, an agent on these integrations may be able to push a workflow change to its branch and have it run there before mw's diff check sees it.
 - **Concurrency limits are budgets, not controls.** Two items can race past `max_items_in_flight` by one.
 - **The inventory variable is writable by repository admins.** Someone with admin can edit `MW_INVENTORY` to make mw "own" a resource and then delete it with `destroy`. `destroy` therefore also requires the marker on the resource itself where one is possible, and lists every deletion for confirmation.
 - **Hidden-text stripping is best effort.** It removes known carriers, not every way to hide meaning in text.

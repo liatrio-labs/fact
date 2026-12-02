@@ -45,8 +45,8 @@ A small team can run `mw init`, `mw plan`, `mw apply` on a real repository, merg
 | # | Slice | Done when |
 | --- | --- | --- |
 | 15 | Item state: state comment format, read/write, author check, label projection, `mw run signal` intake path with labeler permission check, comment commands (`/mw retry`, `/mw pause`, `/mw resume`, `/mw cancel`). | Event-fixture tests: each GitHub event payload in, expected GitHub writes out (recorded effects). |
-| 16 | Stage runner: transition protocol (intent first, label last), deterministic and human stages, scoped token minting, job summary. | Event-fixture tests; a deterministic + human factory runs end to end on a scratch repo. |
-| 17 | Cursor adapter: prepare, branch creation, idempotent dispatch, completion from `pull_request.opened`, status polling, follow-up for review loops. | Unit tests against recorded API responses; one live run recorded. |
+| 16 | Stage runner: transition protocol (intent first, label last), deterministic and human stages, scoped token minting, job summary, factory-path diff check on agent PRs (pause the item). | Event-fixture tests, including a PR that touches `.github/workflows/`; a deterministic + human factory runs end to end on a scratch repo. |
+| 17 | Cursor adapter: prepare, branch creation, idempotent dispatch, completion from `pull_request.opened`, status polling, follow-up for review loops. Answer Q-VENDOR-WORKFLOWS for Cursor; `MW-S017` and the `doctor` push-ruleset check. | Unit tests against recorded API responses; one live run recorded; a recorded attempt by the agent to push a workflow change. |
 | 18 | claude-code-action adapter: `--phase prepare/finish`, outputs, `allowed_bots`, structured output validation, PR opening. | Generated-step snapshots; one live run recorded. |
 | 19 | `mw reconcile`: deadlines, provider polling, queue, drift issue, time budget. | Event-fixture tests with a fake clock. |
 | 20 | `mw status` and `mw status <item>`, `--watch`, `--json`. | Snapshots from recorded state. |
@@ -92,5 +92,6 @@ Every open question in the docs, in one place. Each links to where it is discuss
 | Q-HEADLESS-APP | App creation without a local browser redirect. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
 | Q-SHARED-APP | One org-wide factory app for many repositories. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
 | Q-DEVICE-FLOW-APP | Ship a millwright OAuth client id for `mw auth login`, or require `gh`. | [0006](specs/0006-identity-and-secrets.md#local-authentication-the-person-running-mw) |
+| Q-VENDOR-WORKFLOWS | Can Cursor's in-VM token and the Claude GitHub App push changes to `.github/workflows/`? Decides whether `MW-S017` fires for each provider. | [0007](specs/0007-security.md#workflow-files-and-vendor-identities) |
 | Q-SIGNING | Sigstore signing of releases and verification in the setup action. | [0007](specs/0007-security.md#supply-chain-of-mw-itself) |
 | Q-LICENSE | No license is chosen yet. Choose one before the first release or any external contribution. | This file |

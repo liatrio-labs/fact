@@ -27,7 +27,7 @@ mw computes the app's permissions from the factory, not from a fixed template:
 | `actions` | read | A stage uses the `ci_logs` context or the `ci-green` check. |
 | `checks` | read | `ci-green` check, or `check_suite` triggers. |
 | `organization_projects` | write | `stage_marker: project_field`. |
-| `workflows` | — | **Never.** Agents and the factory must not be able to change `.github/workflows/`. A push that touches workflows fails, which is the intent. |
+| `workflows` | — | **Never.** A push with a factory-app token that touches `.github/workflows/` fails, which is the intent. This covers only tokens mw mints (mw itself, claude-code-action). Agents that push with their own vendor integration (Cursor, Claude cloud tasks) are not bound by it; see [0007](0007-security.md#workflow-files-and-vendor-identities). |
 | `secrets`, `administration` | — | **Never.** Secrets are written by the person running `mw apply`, with their own credentials. |
 
 At run time each stage mints a token with only what that stage needs. The plan stage gets `issues: write` and `contents: read`; the code stage gets `contents: write` too; the review stage gets `pull_requests: write` and `contents: read`. The app holds the union; each token holds a subset.
