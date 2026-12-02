@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0417]: `_factory.md` does not start with frontmatter
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | version: 1
+  | ^^^^^^^^^^
+  |
+  = help: start the file with a line that is exactly `---`, then the settings, then another line that is exactly `---`
+  = help: for the long form, run `mw explain MW0417`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0417]: `_factory.md` does not start with frontmatter
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | version: 1
+  | ^^^^^^^^^^
+  |
+  = help: start the file with a line that is exactly `---`, then the settings, then another line that is exactly `---`
+  = help: for the long form, run `mw explain MW0417`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0417]: `_factory.md` does not start with frontmatter
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | version: 1
+  | ^^^^^^^^^^
+  |
+  = help: start the file with a line that is exactly `---`, then the settings, then another line that is exactly `---`
+  = help: for the long form, run `mw explain MW0417`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0417]: `_factory.md` does not start with frontmatter
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | version: 1
+  | ^^^^^^^^^^
+  |
+  = help: start the file with a line that is exactly `---`, then the settings, then another line that is exactly `---`
+  = help: for the long form, run `mw explain MW0417`

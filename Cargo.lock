@@ -505,7 +505,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "millwright-cli"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -514,6 +514,7 @@ dependencies = [
  "millwright-config",
  "millwright-diag",
  "predicates",
+ "proptest",
  "serde",
  "serde_json",
  "terminal_size",
@@ -522,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-config"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "insta",
  "millwright-diag",
@@ -536,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-diag"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -546,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-testkit"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "thiserror",
 ]

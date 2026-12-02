@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0409]: `Coder.md` is not a valid agent file name
+ --> .millwright/agents/Coder.md:1:1
+  |
+1 | ---
+  | ^
+  |
+  = help: use lowercase letters, digits, and `-`, start with a letter, and keep it to 24 characters
+  = help: for the long form, run `mw explain MW0409`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0409]: `Coder.md` is not a valid agent file name
+ --> .millwright/agents/Coder.md:1:1
+  |
+1 | ---
+  | ^
+  |
+  = help: use lowercase letters, digits, and `-`, start with a letter, and keep it to 24 characters
+  = help: for the long form, run `mw explain MW0409`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0409]: `Coder.md` is not a valid agent file name
+ --> .millwright/agents/Coder.md:1:1
+  |
+1 | ---
+  | ^
+  |
+  = help: use lowercase letters, digits, and `-`, start with a letter, and keep it to 24 characters
+  = help: for the long form, run `mw explain MW0409`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0409]: `Coder.md` is not a valid agent file name
+ --> .millwright/agents/Coder.md:1:1
+  |
+1 | ---
+  | ^
+  |
+  = help: use lowercase letters, digits, and `-`, start with a letter, and keep it to 24 characters
+  = help: for the long form, run `mw explain MW0409`

@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0414]: `open-pr` has `max: 2`, but mw opens one pull request per run in v1
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   open-pr: { max: 2 }
+  |                   ^
+  |
+  = help: set `max: 1`, or leave `max` out
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0414]: `open-pr` has `max: 2`, but mw opens one pull request per run in v1
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   open-pr: { max: 2 }
+  |                   ^
+  |
+  = help: set `max: 1`, or leave `max` out
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0414]: `open-pr` has `max: 2`, but mw opens one pull request per run in v1
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   open-pr: { max: 2 }
+  |                   ^
+  |
+  = help: set `max: 1`, or leave `max` out
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0414]: `open-pr` has `max: 2`, but mw opens one pull request per run in v1
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   open-pr: { max: 2 }
+  |                   ^
+  |
+  = help: set `max: 1`, or leave `max` out
+  = help: for the long form, run `mw explain MW0414`

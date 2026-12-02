@@ -67,7 +67,9 @@ impl Report {
 pub struct Resolved {
     /// The findings.
     pub report: Report,
-    /// The agents after inheritance, in file name order. Empty when a layer stopped the run.
+    /// The agents after inheritance, in file name order. Empty when a layer before inheritance
+    /// stopped the run. Kept when only the later layers report errors, so that a broken graph
+    /// can still be shown with the settings of each stage.
     pub agents: Vec<EffectiveAgent>,
     /// The flow graph, when the run got through layer 4. It is kept when the graph rules find
     /// errors, so that a broken graph can still be drawn.
@@ -148,11 +150,6 @@ fn resolved(
     agents: Vec<EffectiveAgent>,
     graph: Option<Graph>,
 ) -> Resolved {
-    let agents = if has_errors(&findings) {
-        Vec::new()
-    } else {
-        agents
-    };
     Resolved {
         report: Report {
             files: files.len(),

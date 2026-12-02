@@ -1,0 +1,104 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 0)
+1 agents in .millwright/agents
+
+coder: Implement the approved spec.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout none, max-turns 60, budget 0.50usd, cooldown 0s
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Implement the approved spec.  (.millwright/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/coder.md:4:1, agent file)
+    trigger = intake  (.millwright/agents/coder.md:5:1, agent file)
+    limits.timeout = none  (.millwright/agents/coder.md:3:11, agent file)
+    limits.max-turns = 60  (.millwright/agents/coder.md:3:57, agent file)
+    limits.budget = 0.50usd  (.millwright/agents/coder.md:3:40, agent file)
+    limits.cooldown = 0s  (.millwright/agents/coder.md:3:26, agent file)
+
+$ mw graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Implement the approved spec."]
+  t0(["intake"]) --> n_coder
+  classDef invalid stroke:#b00020,color:#b00020
+
+$ mw graph --format dot --settings  (exit 0)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Implement the approved spec."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+
+$ mw graph --format json --settings  (exit 0)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Implement the approved spec.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "0.50usd",
+        "cooldown": "0s",
+        "max-turns": "60",
+        "timeout": "none"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Implement the approved spec.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/coder.md:5:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "none",
+          "origin": ".millwright/agents/coder.md:3:11, agent file"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "60",
+          "origin": ".millwright/agents/coder.md:3:57, agent file"
+        },
+        {
+          "key": "limits.budget",
+          "value": "0.50usd",
+          "origin": ".millwright/agents/coder.md:3:40, agent file"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "0s",
+          "origin": ".millwright/agents/coder.md:3:26, agent file"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}

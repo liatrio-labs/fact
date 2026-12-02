@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .millwright/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .millwright/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .millwright/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .millwright/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `mw explain MW0410`

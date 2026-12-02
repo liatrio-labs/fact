@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0414]: `max` is 11, which is outside 1 to 10
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   comment: { max: 11 }
+  |                   ^^
+  |
+  = help: write a number of writes per run from 1 to 10, for example `max: 1`
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0414]: `max` is 11, which is outside 1 to 10
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   comment: { max: 11 }
+  |                   ^^
+  |
+  = help: write a number of writes per run from 1 to 10, for example `max: 1`
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0414]: `max` is 11, which is outside 1 to 10
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   comment: { max: 11 }
+  |                   ^^
+  |
+  = help: write a number of writes per run from 1 to 10, for example `max: 1`
+  = help: for the long form, run `mw explain MW0414`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0414]: `max` is 11, which is outside 1 to 10
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   comment: { max: 11 }
+  |                   ^^
+  |
+  = help: write a number of writes per run from 1 to 10, for example `max: 1`
+  = help: for the long form, run `mw explain MW0414`

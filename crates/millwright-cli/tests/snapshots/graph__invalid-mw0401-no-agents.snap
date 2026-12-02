@@ -1,0 +1,45 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+0 agents in .millwright/agents
+--- stderr
+error[MW0401]: no agent file has `trigger: intake`
+ |
+ = help: set `trigger: intake` on the first stage; a task enters the factory there
+ = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format mermaid --settings  (exit 3)
+flowchart LR
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+error[MW0401]: no agent file has `trigger: intake`
+ |
+ = help: set `trigger: intake` on the first stage; a task enters the factory there
+ = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format dot --settings  (exit 3)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+}
+--- stderr
+error[MW0401]: no agent file has `trigger: intake`
+ |
+ = help: set `trigger: intake` on the first stage; a task enters the factory there
+ = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format json --settings  (exit 3)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [],
+  "edges": []
+}
+--- stderr
+error[MW0401]: no agent file has `trigger: intake`
+ |
+ = help: set `trigger: intake` on the first stage; a task enters the factory there
+ = help: for the long form, run `mw explain MW0401`

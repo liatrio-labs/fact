@@ -1,0 +1,429 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 0)
+5 agents in .millwright/agents
+
+ci-watch: React to finished checks.
+  starts:    event check_suite.completed
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = React to finished checks.  (.millwright/agents/ci-watch.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/ci-watch.md:3:1, agent file)
+    trigger.event = check_suite.completed  (.millwright/agents/ci-watch.md:4:12, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Write a spec.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Write a spec.  (.millwright/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/planner.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+report: Report what triage found.
+  starts:    triage.done
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Report what triage found.  (.millwright/agents/report.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/report.md:3:1, agent file)
+    trigger = triage.done  (.millwright/agents/report.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+triage: Triage on request.
+  starts:    command /mw triage
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → report
+  failed → end
+  needs-info → end
+  settings:
+    description = Triage on request.  (.millwright/agents/triage.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/triage.md:3:1, agent file)
+    trigger.command = /mw triage  (.millwright/agents/triage.md:4:12, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+weekly: Weekly summary.
+  starts:    schedule 0 9 * * 1
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Weekly summary.  (.millwright/agents/weekly.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/weekly.md:3:1, agent file)
+    trigger.schedule = 0 9 * * 1  (.millwright/agents/weekly.md:4:12, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+$ mw graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_ci_watch["ci-watch<br/>React to finished checks."]
+  n_planner["planner<br/>Write a spec."]
+  n_report["report<br/>Report what triage found."]
+  n_triage["triage<br/>Triage on request."]
+  n_weekly["weekly<br/>Weekly summary."]
+  t0(["event check_suite.completed"]) --> n_ci_watch
+  t1(["intake"]) --> n_planner
+  t2(["command /mw triage"]) --> n_triage
+  t3(["schedule 0 9 * * 1"]) --> n_weekly
+  n_triage -->|"done"| n_report
+  classDef invalid stroke:#b00020,color:#b00020
+
+$ mw graph --format dot --settings  (exit 0)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:ci-watch" [label="ci-watch<br/>React to finished checks."];
+  "stage:planner" [label="planner<br/>Write a spec."];
+  "stage:report" [label="report<br/>Report what triage found."];
+  "stage:triage" [label="triage<br/>Triage on request."];
+  "stage:weekly" [label="weekly<br/>Weekly summary."];
+  "start:event check_suite.completed" [label="event check_suite.completed", shape=oval];
+  "start:event check_suite.completed" -> "stage:ci-watch";
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+  "start:command /mw triage" [label="command /mw triage", shape=oval];
+  "start:command /mw triage" -> "stage:triage";
+  "start:schedule 0 9 * * 1" [label="schedule 0 9 * * 1", shape=oval];
+  "start:schedule 0 9 * * 1" -> "stage:weekly";
+  "stage:triage" -> "stage:report" [label="done"];
+}
+
+$ mw graph --format json --settings  (exit 0)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "ci-watch",
+      "path": ".millwright/agents/ci-watch.md",
+      "intake": false,
+      "starts": [
+        "event check_suite.completed"
+      ],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "React to finished checks.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "React to finished checks.",
+          "origin": ".millwright/agents/ci-watch.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/ci-watch.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.event",
+          "value": "check_suite.completed",
+          "origin": ".millwright/agents/ci-watch.md:4:12, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".millwright/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Write a spec.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Write a spec.",
+          "origin": ".millwright/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "path": ".millwright/agents/report.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Report what triage found.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Report what triage found.",
+          "origin": ".millwright/agents/report.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/report.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "triage.done",
+          "origin": ".millwright/agents/report.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "triage",
+      "path": ".millwright/agents/triage.md",
+      "intake": false,
+      "starts": [
+        "command /mw triage"
+      ],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Triage on request.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Triage on request.",
+          "origin": ".millwright/agents/triage.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/triage.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.command",
+          "value": "/mw triage",
+          "origin": ".millwright/agents/triage.md:4:12, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "weekly",
+      "path": ".millwright/agents/weekly.md",
+      "intake": false,
+      "starts": [
+        "schedule 0 9 * * 1"
+      ],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Weekly summary.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Weekly summary.",
+          "origin": ".millwright/agents/weekly.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/weekly.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.schedule",
+          "value": "0 9 * * 1",
+          "origin": ".millwright/agents/weekly.md:4:12, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "triage",
+      "outcome": "done",
+      "to": "report",
+      "max_loops": null,
+      "state": "valid"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: the frontmatter must be `key: value` settings
+ --> .millwright/agents/coder.md:2:1
+  |
+2 | - Implement the approved spec.
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write each setting as `key: value` on its own line
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: the frontmatter must be `key: value` settings
+ --> .millwright/agents/coder.md:2:1
+  |
+2 | - Implement the approved spec.
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write each setting as `key: value` on its own line
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: the frontmatter must be `key: value` settings
+ --> .millwright/agents/coder.md:2:1
+  |
+2 | - Implement the approved spec.
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write each setting as `key: value` on its own line
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: the frontmatter must be `key: value` settings
+ --> .millwright/agents/coder.md:2:1
+  |
+2 | - Implement the approved spec.
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write each setting as `key: value` on its own line
+  = help: for the long form, run `mw explain MW0421`

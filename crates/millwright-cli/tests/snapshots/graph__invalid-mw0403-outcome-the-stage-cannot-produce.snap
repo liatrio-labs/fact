@@ -1,0 +1,229 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+2 agents in .millwright/agents
+
+coder: Code it.
+  starts:    planner.changes-requested (invalid: planner cannot end with changes-requested)
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Code it.  (.millwright/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/coder.md:3:1, agent file)
+    trigger = planner.changes-requested  (.millwright/agents/coder.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Plan it.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Plan it.  (.millwright/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/planner.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0403]: `planner` cannot end with `changes-requested`
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: planner.changes-requested
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: for the long form, run `mw explain MW0403`
+
+$ mw graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_coder["coder<br/>Code it."]
+  n_planner["planner<br/>Plan it."]
+  t0(["intake"]) --> n_planner
+  n_planner -.->|"changes-requested (invalid)"| n_coder
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+error[MW0403]: `planner` cannot end with `changes-requested`
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: planner.changes-requested
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: for the long form, run `mw explain MW0403`
+
+$ mw graph --format dot --settings  (exit 3)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Code it."];
+  "stage:planner" [label="planner<br/>Plan it."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+  "stage:planner" -> "stage:coder" [label="changes-requested (invalid)", style=dashed, color=red, fontcolor=red];
+}
+--- stderr
+error[MW0403]: `planner` cannot end with `changes-requested`
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: planner.changes-requested
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: for the long form, run `mw explain MW0403`
+
+$ mw graph --format json --settings  (exit 3)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Code it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Code it.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "planner.changes-requested",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".millwright/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Plan it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Plan it.",
+          "origin": ".millwright/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "planner",
+      "outcome": "changes-requested",
+      "to": "coder",
+      "max_loops": null,
+      "state": "unknown-outcome"
+    }
+  ]
+}
+--- stderr
+error[MW0403]: `planner` cannot end with `changes-requested`
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: planner.changes-requested
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: for the long form, run `mw explain MW0403`

@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: `labels` must be a list of label names
+ --> .millwright/agents/coder.md:6:25
+  |
+6 |   add-labels: { labels: mw }
+  |                         ^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: `labels` must be a list of label names
+ --> .millwright/agents/coder.md:6:25
+  |
+6 |   add-labels: { labels: mw }
+  |                         ^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: `labels` must be a list of label names
+ --> .millwright/agents/coder.md:6:25
+  |
+6 |   add-labels: { labels: mw }
+  |                         ^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: `labels` must be a list of label names
+ --> .millwright/agents/coder.md:6:25
+  |
+6 |   add-labels: { labels: mw }
+  |                         ^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
