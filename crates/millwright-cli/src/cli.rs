@@ -115,10 +115,10 @@ pub(crate) struct GlobalArgs {
 impl GlobalArgs {
     /// Whether mw may ask the user a question.
     ///
-    /// Prompts need a TTY, no `--no-input`, no `--json`, and no `CI` variable (spec 0003, rule 5).
-    /// The TTY check lives with the prompt code; this covers the flags and the environment.
+    /// Prompts need a TTY, and mw never prompts with `--no-input`, `--json`, or a `CI` variable
+    /// that is set, even when empty (spec 0003, rule 5). The TTY check lives with the prompt code.
     pub(crate) fn prompts_disabled(&self, ci: Option<&str>) -> bool {
-        self.no_input || self.json || ci.is_some_and(|value| !value.is_empty())
+        self.no_input || self.json || ci.is_some()
     }
 }
 
@@ -961,7 +961,7 @@ mod tests {
     #[test]
     fn prompts_are_disabled_by_flags_and_ci() {
         assert!(!globals(&[]).prompts_disabled(None));
-        assert!(!globals(&[]).prompts_disabled(Some("")));
+        assert!(globals(&[]).prompts_disabled(Some("")));
         assert!(globals(&["--no-input"]).prompts_disabled(None));
         assert!(globals(&["--json"]).prompts_disabled(None));
         assert!(globals(&[]).prompts_disabled(Some("true")));
