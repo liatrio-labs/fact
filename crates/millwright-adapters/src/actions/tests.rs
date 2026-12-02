@@ -7,6 +7,7 @@ fn spec() -> FactorySpec {
         runner: vec!["ubuntu-latest".to_owned()],
         reconcile_every_minutes: Some(30),
         digest: "sha256:aa".to_owned(),
+        directory: ".millwright/agents".to_owned(),
     }
 }
 
@@ -18,6 +19,12 @@ fn stage(id: &str) -> Stage {
         provider: Provider::ClaudeCodeAction,
         timeout_minutes: 45,
         secrets: vec!["MW_ANTHROPIC_API_KEY".to_owned()],
+        credentials: vec![(
+            "anthropic-api-key".to_owned(),
+            "MW_ANTHROPIC_API_KEY".to_owned(),
+        )],
+        prepare_secrets: Vec::new(),
+        finish_secrets: Vec::new(),
         label: Some(format!("mw:stage:{id}")),
         prepare: BTreeSet::from(["issues:write".to_owned()]),
         finish: BTreeSet::from(["issues:write".to_owned(), "contents:write".to_owned()]),
@@ -282,4 +289,87 @@ fn a_digest_is_sha256_and_sixty_four_hex_digits() {
     assert_eq!(digest.len(), 7 + 64);
     assert_eq!(factory_digest(&[("a", "1")]), factory_digest(&[("a", "1")]));
     assert_ne!(factory_digest(&[("a", "1")]), factory_digest(&[("a", "2")]));
+}
+
+fn cron_line(minutes: u32) -> String {
+    let mut wanted = spec();
+    wanted.reconcile_every_minutes = Some(minutes);
+    let workflows = generate(&wanted, &[]).expect("generates");
+    let reconcile = workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-reconcile")
+        .expect("reconcile exists");
+    reconcile
+        .text
+        .lines()
+        .find(|line| line.contains("- cron:"))
+        .expect("a schedule")
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn a_cadence_cron_cannot_say_runs_less_often_never_more_often() {
+    for (minutes, cron) in [
+        (5, "- cron: \"*/5 * * * *\""),
+        (30, "- cron: \"*/30 * * * *\""),
+        (60, "- cron: \"0 * * * *\""),
+        (240, "- cron: \"0 */4 * * *\""),
+        (1440, "- cron: \"0 0 * * *\""),
+    ] {
+        assert_eq!(cron_line(minutes), cron, "{minutes}m is exact");
+    }
+    for (minutes, cron, says) in [
+        (7, "*/10 * * * *", "every 10m"),
+        (45, "0 * * * *", "every 1h"),
+        (90, "0 */2 * * *", "every 2h"),
+        (300, "0 */6 * * *", "every 6h"),
+        (3000, "0 0 * * *", "every 24h"),
+    ] {
+        let line = cron_line(minutes);
+        assert!(line.contains(&format!("\"{cron}\"")), "{minutes}m: {line}");
+        assert!(line.contains(says), "{minutes}m: {line}");
+    }
+}
+
+#[test]
+fn the_claude_action_gets_the_secret_the_file_names() {
+    let mut named = stage("coder");
+    named.secrets = vec!["TEAM_LLM_KEY".to_owned(), "MCP_TOKEN".to_owned()];
+    named.credentials = vec![("anthropic-api-key".to_owned(), "TEAM_LLM_KEY".to_owned())];
+    let workflows = generate(&spec(), &[named]).expect("generates");
+    let text = &workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-stage-coder")
+        .expect("stage workflow")
+        .text;
+    assert!(text.contains("anthropic_api_key: ${{ secrets.TEAM_LLM_KEY }}"));
+    assert!(!text.contains("MW_ANTHROPIC_API_KEY"));
+    assert!(
+        text.contains("MCP_TOKEN: ${{ secrets.MCP_TOKEN }}"),
+        "a secret the action does not take directly reaches the mw step"
+    );
+    assert!(
+        !text.contains("TEAM_LLM_KEY: ${{"),
+        "the key goes to the action and not to the environment"
+    );
+}
+
+#[test]
+fn hook_secrets_reach_only_the_job_that_runs_the_hook() {
+    let mut hooked = stage("coder");
+    hooked.prepare_secrets = vec!["PREFLIGHT_TOKEN".to_owned()];
+    hooked.finish_secrets = vec!["NOTIFY_TOKEN".to_owned()];
+    let workflows = generate(&spec(), &[hooked]).expect("generates");
+    let text = &workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-stage-coder")
+        .expect("stage workflow")
+        .text;
+    let agent_at = text.find("\n  agent:").expect("agent job");
+    let finish_at = text.find("\n  finish:").expect("finish job");
+    let preflight = text.find("PREFLIGHT_TOKEN: ${{").expect("prepare secret");
+    let notify = text.find("NOTIFY_TOKEN: ${{").expect("finish secret");
+    assert!(preflight < agent_at, "the prepare secret is in prepare");
+    assert!(notify > finish_at, "the finish secret is in finish");
 }

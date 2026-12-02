@@ -142,8 +142,15 @@ pub struct AgentShape {
     pub provider: String,
     /// `limits.timeout` in whole minutes, rounded up. It is 30 when the file does not say.
     pub timeout_minutes: u32,
-    /// The names of the secrets that the agent's credentials come from.
+    /// The names of the secrets that the agent job reads: its credentials and, for example, the
+    /// headers of its MCP servers.
     pub secrets: Vec<String>,
+    /// The credentials under `auth`: the key, such as `anthropic-api-key`, and the secret's name.
+    pub credentials: Vec<(String, String)>,
+    /// The names of the secrets that the approval gate and the hooks before the agent read.
+    pub prepare_secrets: Vec<String>,
+    /// The names of the secrets that the hooks after the agent and its approval gate read.
+    pub finish_secrets: Vec<String>,
     /// What the prepare job needs to write: approval before and hooks before.
     pub prepare: BTreeSet<&'static str>,
     /// What the finish job needs to write: outputs, hooks after, and approval after.
@@ -478,7 +485,10 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         source: agent.path.clone(),
         provider: text_at(agent, &["provider"]).unwrap_or_default().to_owned(),
         timeout_minutes: timeout_minutes(agent),
-        secrets: secrets(agent),
+        secrets: secrets_outside(agent, &["hooks", "approval"]),
+        credentials: credentials(agent),
+        prepare_secrets: phase_secrets(agent, "before"),
+        finish_secrets: phase_secrets(agent, "after"),
         prepare: phase_permissions(agent, "before"),
         finish: finish_permissions(agent),
     }
@@ -496,7 +506,7 @@ fn timeout_minutes(agent: &EffectiveAgent) -> u32 {
         })
 }
 
-fn secrets(agent: &EffectiveAgent) -> Vec<String> {
+fn credentials(agent: &EffectiveAgent) -> Vec<(String, String)> {
     let Some(Setting {
         value: Value::Map(credentials),
         ..
@@ -504,19 +514,84 @@ fn secrets(agent: &EffectiveAgent) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let mut names: Vec<String> = credentials
+    let mut found: Vec<(String, String)> = credentials
         .iter()
         .filter_map(|credential| match &credential.value {
             Value::Map(inner) => inner
                 .iter()
                 .find(|setting| setting.key == "secret")
-                .and_then(scalar),
+                .and_then(scalar)
+                .map(|name| (credential.key.clone(), name)),
             Value::Plain(_) => None,
         })
         .collect();
-    names.sort();
-    names.dedup();
-    names
+    found.sort();
+    found
+}
+
+/// The names of the secrets that the settings of an agent refer to as `{ secret: NAME }`, from
+/// every key except `skipped`.
+fn secrets_outside(agent: &EffectiveAgent, skipped: &[&str]) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for setting in &agent.settings {
+        if !skipped.contains(&setting.key.as_str()) {
+            collect_secrets(setting, &mut names);
+        }
+    }
+    names.into_iter().collect()
+}
+
+fn phase_secrets(agent: &EffectiveAgent, phase: &str) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for key in ["hooks", "approval"] {
+        if let Some(Setting {
+            value: Value::Map(inner),
+            ..
+        }) = agent.get(key)
+            && let Some(setting) = inner.iter().find(|setting| setting.key == phase)
+        {
+            collect_secrets(setting, &mut names);
+        }
+    }
+    names.into_iter().collect()
+}
+
+fn collect_secrets(setting: &Setting, names: &mut BTreeSet<String>) {
+    match &setting.value {
+        Value::Map(inner) => {
+            for child in inner {
+                if child.key == "secret"
+                    && let Some(name) = scalar(child)
+                {
+                    names.insert(name);
+                } else {
+                    collect_secrets(child, names);
+                }
+            }
+        }
+        Value::Plain(plain) => collect_plain_secrets(plain, names),
+    }
+}
+
+fn collect_plain_secrets(plain: &Plain, names: &mut BTreeSet<String>) {
+    match plain {
+        Plain::Map(pairs) => {
+            for (key, inner) in pairs {
+                match inner {
+                    Plain::Text(name) if key == "secret" => {
+                        names.insert(name.clone());
+                    }
+                    other => collect_plain_secrets(other, names),
+                }
+            }
+        }
+        Plain::List(items) => {
+            for item in items {
+                collect_plain_secrets(item, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What the approval gate and the hooks of one phase need to write.

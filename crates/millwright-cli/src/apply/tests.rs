@@ -560,6 +560,19 @@ fn pr_opens_a_pull_request_with_the_files_and_leaves_the_working_tree_alone() {
 }
 
 #[test]
+fn running_pr_again_finds_the_open_pull_request_and_opens_no_second() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let args = ["--yes", "--pr", "--skip-remote"];
+    let first = apply_in(&directory, &args, &github, &mut Script::none());
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    let second = apply_in(&directory, &args, &github, &mut Script::none());
+    assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
+    assert_eq!(github.pulls().len(), 1, "no second pull request");
+    assert!(second.err.contains("already open"), "{}", second.err);
+}
+
+#[test]
 fn offline_blocks_everything_but_a_files_only_apply() {
     let github = fake();
     let blocked = apply_files(

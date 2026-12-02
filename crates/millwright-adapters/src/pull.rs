@@ -27,6 +27,8 @@ pub struct Opened {
     pub number: u64,
     /// The address of the pull request.
     pub url: String,
+    /// True when the pull request was already open for this branch and nothing was written.
+    pub already_open: bool,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +52,64 @@ struct Created {
     html_url: String,
 }
 
+/// Commits `files` to a new branch `branch` off the default branch and opens a pull request.
+///
+/// A branch that already exists is reused as it is, because its name says what it holds: a
+/// second run with the same files finds the first run's pull request and opens nothing.
+///
+/// # Errors
+///
+/// A GitHub error from any step.
+pub async fn open(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    branch: &str,
+    files: &[FileChange],
+    title: &str,
+    body: &str,
+) -> Result<Opened, GitHubError> {
+    let root = format!("/repos/{owner}/{repo}");
+    let info = client.repository(owner, repo).await?;
+    let base = info.default_branch;
+    let existing = client
+        .get_json::<Ref>(&format!("{root}/git/ref/heads/{branch}"))
+        .await;
+    match existing {
+        Ok(_) => {
+            let open: Vec<Created> = client
+                .get_json(&format!(
+                    "{root}/pulls?state=open&head={owner}:{branch}&base={base}"
+                ))
+                .await?;
+            if let Some(pull) = open.into_iter().next() {
+                return Ok(Opened {
+                    branch: branch.to_owned(),
+                    number: pull.number,
+                    url: pull.html_url,
+                    already_open: true,
+                });
+            }
+        }
+        Err(error) if error.status() == Some(404) => {
+            commit_branch(client, &root, &base, branch, files, title).await?;
+        }
+        Err(error) => return Err(error),
+    }
+    let pull: Created = post(
+        client,
+        &format!("{root}/pulls"),
+        &json!({ "title": title, "head": branch, "base": base, "body": body }),
+    )
+    .await?;
+    Ok(Opened {
+        branch: branch.to_owned(),
+        number: pull.number,
+        url: pull.html_url,
+        already_open: false,
+    })
+}
+
 async fn post<T: DeserializeOwned>(
     client: &GitHubClient,
     path: &str,
@@ -65,23 +125,14 @@ async fn post<T: DeserializeOwned>(
     })
 }
 
-/// Commits `files` to a new branch `branch` off the default branch and opens a pull request.
-///
-/// # Errors
-///
-/// A GitHub error from any step. A branch that already exists is a `422` from the ref write.
-pub async fn open(
+async fn commit_branch(
     client: &GitHubClient,
-    owner: &str,
-    repo: &str,
+    root: &str,
+    base: &str,
     branch: &str,
     files: &[FileChange],
     title: &str,
-    body: &str,
-) -> Result<Opened, GitHubError> {
-    let root = format!("/repos/{owner}/{repo}");
-    let info = client.repository(owner, repo).await?;
-    let base = info.default_branch;
+) -> Result<(), GitHubError> {
     let head: Ref = client
         .get_json(&format!("{root}/git/ref/heads/{base}"))
         .await?;
@@ -123,15 +174,5 @@ pub async fn open(
             Some(json!({ "ref": format!("refs/heads/{branch}"), "sha": commit.sha }).to_string()),
         )
         .await?;
-    let pull: Created = post(
-        client,
-        &format!("{root}/pulls"),
-        &json!({ "title": title, "head": branch, "base": base, "body": body }),
-    )
-    .await?;
-    Ok(Opened {
-        branch: branch.to_owned(),
-        number: pull.number,
-        url: pull.html_url,
-    })
+    Ok(())
 }

@@ -398,8 +398,30 @@ fn route(
             one_label(state, method, &decode(&other["/labels/".len()..]), body)
         }
         (Method::Get, other) if other.starts_with("/contents/") => not_found(),
+        (Method::Get, "/pulls") => open_pulls(state, query),
         _ => git(state, method, rest, body),
     }
+}
+
+/// The pull requests whose branch is the one in `head=<owner>:<branch>`.
+fn open_pulls(state: &State, query: &str) -> HttpResponse {
+    let wanted = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("head="))
+        .map(decode)
+        .and_then(|head| head.split_once(':').map(|(_, branch)| branch.to_owned()));
+    let listed: Vec<Value> = state
+        .pulls
+        .iter()
+        .filter(|pull| wanted.as_deref().is_none_or(|branch| pull.head == branch))
+        .map(|pull| {
+            json!({
+                "number": pull.number,
+                "html_url": format!("https://github.example/pull/{}", pull.number),
+            })
+        })
+        .collect();
+    reply(200, &Value::Array(listed))
 }
 
 fn labels_page(state: &State, query: &str) -> HttpResponse {

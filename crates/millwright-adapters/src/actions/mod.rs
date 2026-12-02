@@ -60,6 +60,8 @@ pub struct FactorySpec {
     pub reconcile_every_minutes: Option<u32>,
     /// The digest of every agent file, for the workflows that belong to no one agent.
     pub digest: String,
+    /// The directory of the agent files from the repository root.
+    pub directory: String,
 }
 
 /// One agent file, as the generator needs it.
@@ -75,8 +77,14 @@ pub struct Stage {
     pub provider: Provider,
     /// `limits.timeout` in minutes.
     pub timeout_minutes: u32,
-    /// The names of the secrets that the agent's credentials come from.
+    /// The names of the secrets that the agent job reads.
     pub secrets: Vec<String>,
+    /// The credentials under `auth`: the key and the name of the secret.
+    pub credentials: Vec<(String, String)>,
+    /// The names of the secrets that the prepare job reads.
+    pub prepare_secrets: Vec<String>,
+    /// The names of the secrets that the finish job reads.
+    pub finish_secrets: Vec<String>,
     /// The stage label that starts the workflow. `None` when the stage marker is not a label.
     pub label: Option<String>,
     /// What the prepare job needs to write, as `scope:level`.

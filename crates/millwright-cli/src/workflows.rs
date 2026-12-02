@@ -33,18 +33,51 @@ impl Local {
     }
 }
 
-fn root_of(found: &Discovered) -> PathBuf {
-    found
-        .dir
-        .parent()
-        .and_then(Path::parent)
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+/// The repository root: the nearest directory above the factory directory that holds `.git`,
+/// because GitHub reads workflows only from the top of a repository. Without one, the default
+/// layout `<root>/.millwright/agents` gives the root, and any other directory stands for itself.
+fn root_of(dir: &Path) -> PathBuf {
+    if let Some(root) = dir
+        .ancestors()
+        .skip(1)
+        .find(|directory| directory.join(".git").exists())
+    {
+        return root.to_path_buf();
+    }
+    if dir.ends_with(".millwright/agents")
+        && let Some(root) = dir.parent().and_then(Path::parent)
+    {
+        return root.to_path_buf();
+    }
+    dir.to_path_buf()
 }
 
-fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String) -> Stage {
+/// The directory from the repository root, with `/` between its parts.
+fn within(root: &Path, dir: &Path) -> String {
+    dir.strip_prefix(root)
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .ok()
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| ".".to_owned())
+}
+
+/// The path of an agent file from the repository root.
+fn source_of(directory: &str, agent: &AgentShape) -> String {
+    let file = Path::new(&agent.source).file_name().map_or_else(
+        || agent.source.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    if directory == "." {
+        file
+    } else {
+        format!("{directory}/{file}")
+    }
+}
+
+fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: String) -> Stage {
     Stage {
         id: agent.id.clone(),
-        source: agent.source.clone(),
+        source,
         source_digest: digest,
         provider: if agent.provider == CLAUDE_CODE_ACTION {
             Provider::ClaudeCodeAction
@@ -53,6 +86,9 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String) -> Stage {
         },
         timeout_minutes: agent.timeout_minutes,
         secrets: agent.secrets.clone(),
+        credentials: agent.credentials.clone(),
+        prepare_secrets: agent.prepare_secrets.clone(),
+        finish_secrets: agent.finish_secrets.clone(),
         label: (shape.stage_marker == millwright_config::plan::StageMarker::Label)
             .then(|| format!("{}stage:{}", shape.label_prefix, agent.id)),
         prepare: agent.prepare.iter().map(|p| (*p).to_owned()).collect(),
@@ -91,17 +127,28 @@ pub(crate) fn read(
         .name
         .clone()
         .unwrap_or_else(|| fallback_name.to_owned());
+    let dir = fs::canonicalize(&found.dir).unwrap_or_else(|_| found.dir.clone());
+    let root = root_of(&dir);
+    let directory = within(&root, &dir);
     let spec = FactorySpec {
         name: name.clone(),
         mw_version: env!("CARGO_PKG_VERSION").to_owned(),
         runner: shape.runner.clone(),
         reconcile_every_minutes: shape.reconcile_every_minutes,
         digest: actions::factory_digest(&parts),
+        directory: directory.clone(),
     };
     let stages: Vec<Stage> = shape
         .agents
         .iter()
-        .map(|agent| stage_of(shape, agent, digest_of(&agent.source)))
+        .map(|agent| {
+            stage_of(
+                shape,
+                agent,
+                digest_of(&agent.source),
+                source_of(&directory, agent),
+            )
+        })
         .collect();
     let workflows = actions::generate(&spec, &stages).map_err(|error| {
         vec![
@@ -129,7 +176,6 @@ pub(crate) fn read(
             })
             .collect());
     }
-    let root = root_of(found);
     let on_disk = read_files(&root).map_err(|error| {
         vec![
             Diagnostic::new(&codes::MW0003, "cannot read the generated workflows")

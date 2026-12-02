@@ -159,12 +159,13 @@ fn dispatch_item(lines: &mut String) {
 pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     let factory = Value(&spec.name).name("the factory name")?;
     let runner = runs_on(&spec.runner)?;
+    let directory = Value(&spec.directory).checked("the factory directory")?;
     let mut text = String::new();
     header(
         &mut text,
         &factory,
         "kind=signal",
-        ".millwright/agents",
+        &directory,
         &spec.digest,
         "the agent files",
     );
@@ -214,6 +215,59 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     })
 }
 
+/// The cron line for a cadence in minutes, and a comment when cron cannot say it. A cadence
+/// that cron cannot express runs less often, never more often: it is rounded up to the next
+/// interval that divides the hour or the day.
+fn schedule(minutes: u32) -> (String, String) {
+    const DIVIDES_HOUR: [u32; 8] = [5, 6, 10, 12, 15, 20, 30, 60];
+    const DIVIDES_DAY: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
+    let wanted = minutes.max(5);
+    let (cron, every) = if wanted <= 60 {
+        let step = DIVIDES_HOUR
+            .iter()
+            .copied()
+            .find(|step| *step >= wanted)
+            .unwrap_or(60);
+        let cron = if step == 60 {
+            "0 * * * *".to_owned()
+        } else {
+            format!("*/{step} * * * *")
+        };
+        (cron, step)
+    } else {
+        let hours = wanted.div_ceil(60);
+        let step = DIVIDES_DAY
+            .iter()
+            .copied()
+            .find(|step| *step >= hours)
+            .unwrap_or(24);
+        let cron = match step {
+            24 => "0 0 * * *".to_owned(),
+            1 => "0 * * * *".to_owned(),
+            _ => format!("0 */{step} * * *"),
+        };
+        (cron, step * 60)
+    };
+    let note = if every == minutes {
+        String::new()
+    } else {
+        format!(
+            "   # reconcile-every is {}; cron cannot say that, so it runs every {}",
+            span(minutes),
+            span(every)
+        )
+    };
+    (cron, note)
+}
+
+fn span(minutes: u32) -> String {
+    if minutes >= 60 && minutes.div_ceil(60) * 60 == minutes {
+        format!("{}h", minutes / 60)
+    } else {
+        format!("{minutes}m")
+    }
+}
+
 /// `mw-reconcile.yml`, or nothing when reconcile is off.
 pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     let Some(minutes) = spec.reconcile_every_minutes else {
@@ -221,27 +275,19 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     };
     let factory = Value(&spec.name).name("the factory name")?;
     let runner = runs_on(&spec.runner)?;
-    let cron = if minutes >= 60 {
-        let hours = (minutes / 60).min(24);
-        if hours >= 24 {
-            "0 0 * * *".to_owned()
-        } else {
-            format!("0 */{hours} * * *")
-        }
-    } else {
-        format!("*/{} * * * *", minutes.max(5))
-    };
+    let (cron, note) = schedule(minutes);
+    let directory = Value(&spec.directory).checked("the factory directory")?;
     let mut text = String::new();
     header(
         &mut text,
         &factory,
         "kind=reconcile",
-        ".millwright/agents",
+        &directory,
         &spec.digest,
         "the agent files",
     );
     text.push_str("name: \"mw · reconcile\"\n\non:\n  schedule:\n");
-    let _ = writeln!(text, "    - cron: \"{cron}\"");
+    let _ = writeln!(text, "    - cron: \"{cron}\"{note}");
     text.push_str("  workflow_dispatch:\n\npermissions: {}\n\nconcurrency:\n");
     let _ = writeln!(text, "  group: mw-{factory}-reconcile");
     text.push_str("  cancel-in-progress: false\n\njobs:\n  reconcile:\n");
@@ -262,9 +308,8 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     }))
 }
 
-fn secret_names(stage: &Stage) -> Result<BTreeSet<String>, Error> {
-    stage
-        .secrets
+fn secret_names(names: &[String]) -> Result<BTreeSet<String>, Error> {
+    names
         .iter()
         .map(|name| {
             let checked = Value(name).name("a secret name")?;
@@ -309,7 +354,15 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let id = Value(&stage.id).name("an agent id")?;
     let source = Value(&stage.source).checked("an agent file path")?;
     let runner = runs_on(&spec.runner)?;
-    let secrets = secret_names(stage)?;
+    let secrets = secret_names(&stage.secrets)?;
+    let prepare_secrets = secret_names(&stage.prepare_secrets)?;
+    let finish_secrets = secret_names(&stage.finish_secrets)?;
+    let credential_names: Vec<String> = stage
+        .credentials
+        .iter()
+        .map(|(_, name)| name.clone())
+        .collect();
+    secret_names(&credential_names)?;
     let mut text = String::new();
     header(
         &mut text,
@@ -338,7 +391,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         text,
         "      - id: mw\n        run: mw run stage {id} --phase prepare"
     );
-    app_env(&mut text, "        ");
+    app_env_with(&mut text, "        ", &prepare_secrets);
 
     agent_job(&mut text, spec, stage, &id, &runner, &secrets);
 
@@ -352,7 +405,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
     text.push_str("        continue-on-error: true\n");
     let _ = writeln!(text, "      - run: mw run stage {id} --phase finish");
-    app_env(&mut text, "        ");
+    app_env_with(&mut text, "        ", &finish_secrets);
 
     Ok(Workflow {
         name: format!("mw-stage-{id}"),
@@ -399,8 +452,13 @@ fn agent_job(
         text,
         "      - id: mw\n        run: mw run stage {id} --phase agent"
     );
-    let own = if stage.provider == Provider::ClaudeCodeAction {
-        BTreeSet::new()
+    let own: BTreeSet<String> = if stage.provider == Provider::ClaudeCodeAction {
+        let inputs = claude_inputs(stage);
+        secrets
+            .iter()
+            .filter(|name| !inputs.iter().any(|(_, used)| used == *name))
+            .cloned()
+            .collect()
     } else {
         secrets.clone()
     };
@@ -420,13 +478,25 @@ fn agent_job(
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
 }
 
+/// The action inputs that come from `auth`, as the input name and the secret's name. The
+/// secret that the file names is the one that is passed, whatever it is called.
+fn claude_inputs(stage: &Stage) -> Vec<(&'static str, String)> {
+    let mut inputs = Vec::new();
+    for (key, input) in [
+        ("anthropic-api-key", "anthropic_api_key"),
+        ("claude-code-oauth-token", "claude_code_oauth_token"),
+    ] {
+        if let Some((_, name)) = stage.credentials.iter().find(|(found, _)| found == key) {
+            inputs.push((input, name.clone()));
+        }
+    }
+    if inputs.is_empty() {
+        inputs.push(("anthropic_api_key", "MW_ANTHROPIC_API_KEY".to_owned()));
+    }
+    inputs
+}
+
 fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
-    let key = stage
-        .secrets
-        .iter()
-        .find(|name| name.to_ascii_uppercase().contains("ANTHROPIC"))
-        .cloned()
-        .unwrap_or_else(|| "MW_ANTHROPIC_API_KEY".to_owned());
     text.push_str("      - id: agent\n");
     let _ = writeln!(text, "        uses: {}", pins::CLAUDE_CODE_ACTION.uses());
     let _ = writeln!(
@@ -440,10 +510,9 @@ fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
     );
     text.push_str("          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}\n");
     text.push_str("          claude_args: ${{ steps.mw.outputs.claude_args }}\n");
-    let _ = writeln!(
-        text,
-        "          anthropic_api_key: ${{{{ secrets.{key} }}}}"
-    );
+    for (input, name) in claude_inputs(stage) {
+        let _ = writeln!(text, "          {input}: ${{{{ secrets.{name} }}}}");
+    }
 }
 
 /// The digest of a set of agent file digests, for the workflows that belong to no one agent.

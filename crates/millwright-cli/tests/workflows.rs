@@ -188,3 +188,42 @@ fn an_invalid_factory_writes_no_workflow() {
     assert!(!directory.join(".github").exists());
     fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn workflows_go_to_the_repository_root_when_the_factory_directory_is_elsewhere() {
+    let repository = scratch("custom");
+    copy(
+        &cli_fixtures().join("quiet/.millwright/agents"),
+        &repository.join("agents"),
+    )
+    .expect("the fixture is copied");
+    fs::create_dir_all(repository.join(".git")).expect("a repository");
+    fs::create_dir_all(repository.join("sub")).expect("a subdirectory");
+    let output = mw()
+        .current_dir(repository.join("sub"))
+        .args([
+            "--repo",
+            "acme/web",
+            "--dir",
+            "../agents",
+            "--yes",
+            "apply",
+            "--skip-remote",
+        ])
+        .output()
+        .expect("apply runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let files = workflow_files(&repository).expect("the workflows are at the root");
+    assert_eq!(files.len(), 3);
+    assert!(!repository.join("sub/.github").exists());
+    let stage = files
+        .iter()
+        .find(|(name, _)| name == "mw-stage-solo.yml")
+        .expect("the stage workflow");
+    assert!(stage.1.contains("source=agents/solo.md"), "{}", stage.1);
+    fs::remove_dir_all(&repository).ok();
+}
