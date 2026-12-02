@@ -1,6 +1,8 @@
 //! Snapshots of each renderer. Read every changed snapshot before you accept it.
 
-use millwright_diag::{Diagnostic, Location, SourceSpan, Style, codes, github, human, json};
+use millwright_diag::{
+    Diagnostic, Location, SourceSpan, Style, codes, github, human, human_wrapped, json,
+};
 
 const CODER_MD: &str = "---\ndescription: Writes the code.\nintent: Turn the spec into a change.\n---\n\nYou write code.\n\nTrigger:\n  - planer.done\n";
 
@@ -165,5 +167,69 @@ fn remote_locations_are_redacted() {
         to_pretty(&diagnostic),
     ] {
         assert!(!rendered.contains("FAKE"), "{rendered}");
+    }
+}
+
+const CURSOR_AGENT: &str = "---\ndescription: Writes the code.\nprovider: cursor\nlimits: { max-turns: 10 }\n---\n\nYou write code.\n";
+
+const LONG_HELP: &str = "remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit";
+
+fn long_lines() -> Diagnostic {
+    let start = CURSOR_AGENT.find("max-turns").unwrap_or_default();
+    Diagnostic::new(&codes::MW0415, "`cursor` cannot enforce `limits.max-turns`")
+        .at(Location::Source(SourceSpan::new(
+            ".millwright/agents/coder.md",
+            CURSOR_AGENT,
+            start..start + "max-turns".len(),
+        )))
+        .note("the limit comes from this agent file, so the team set it on purpose and expects it to hold")
+        .help(LONG_HELP)
+}
+
+#[test]
+fn human_wraps_notes_and_help_at_width_100() {
+    insta::assert_snapshot!(human_wrapped(&long_lines(), Style::Plain, Some(100)));
+}
+
+#[test]
+fn human_keeps_lines_whole_without_a_width() {
+    let rendered = human_wrapped(&long_lines(), Style::Plain, None);
+    assert!(rendered.contains(LONG_HELP), "{rendered}");
+    assert_eq!(rendered, human(&long_lines(), Style::Plain));
+}
+
+#[test]
+fn wrapped_text_never_breaks_inside_a_word_and_fits_the_width() {
+    let expected: Vec<String> = long_lines()
+        .notes()
+        .iter()
+        .map(String::to_owned)
+        .chain([
+            LONG_HELP.to_owned(),
+            "for the long form, run `mw explain MW0415`".to_owned(),
+        ])
+        .collect();
+    for width in 40..=120 {
+        let rendered = human_wrapped(&long_lines(), Style::Plain, Some(width));
+        let mut messages: Vec<String> = Vec::new();
+        for line in rendered
+            .lines()
+            .skip_while(|line| !line.contains("= note:"))
+        {
+            assert!(line.chars().count() <= width, "width {width}: {line:?}");
+            match line.split_once("= ") {
+                Some((_, rest)) if line.trim_start().starts_with("= ") => {
+                    let text = rest.split_once(": ").map_or(rest, |(_, text)| text);
+                    messages.push(text.to_owned());
+                }
+                _ => {
+                    if let Some(last) = messages.last_mut() {
+                        last.push(' ');
+                        last.push_str(line.trim());
+                    }
+                }
+            }
+        }
+        assert_eq!(messages, expected, "width {width}");
     }
 }

@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::code::Severity;
 use crate::diagnostic::{Diagnostic, Location};
 use crate::redact::redact;
+use crate::wrap::wrap;
 
 /// Whether the human renderer adds terminal styling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,20 +20,71 @@ pub enum Style {
 }
 
 /// Render for people, in the style of `rustc`: a title, a snippet with an underline, and
-/// `note:` and `help:` lines.
+/// `note:` and `help:` lines. Lines are never wrapped.
 #[must_use]
 pub fn human(diagnostic: &Diagnostic, style: Style) -> String {
+    human_wrapped(diagnostic, style, None)
+}
+
+/// The fewest columns that a wrapped `note:` or `help:` text gets, however narrow the terminal.
+const MIN_TEXT_WIDTH: usize = 20;
+
+/// Like [`human`], but wraps each `note:` and `help:` text on word boundaries so that no line
+/// is wider than `width` columns. A continuation line is indented under the text. `None` keeps
+/// every line whole, which is right for a pipe or a file.
+#[must_use]
+pub fn human_wrapped(diagnostic: &Diagnostic, style: Style, width: Option<usize>) -> String {
+    let mut notes = Vec::new();
+    if let Some(Location::Remote { resource, request }) = diagnostic.location() {
+        notes.push(redact(&format!("at {resource}: {request}")));
+    }
+    notes.extend(diagnostic.notes().iter().map(|text| redact(text)));
+    let mut help: Vec<String> = diagnostic
+        .help_lines()
+        .iter()
+        .map(|text| redact(text))
+        .collect();
+    help.push(format!(
+        "for the long form, run `mw explain {}`",
+        diagnostic.code().id
+    ));
+
+    let Some(width) = width else {
+        return render_human(diagnostic, style, &notes, &help);
+    };
+    let plain = render_human(diagnostic, Style::Plain, &notes, &help);
+    let limit = text_start(&plain).map_or(MIN_TEXT_WIDTH, |start| {
+        width.saturating_sub(start).max(MIN_TEXT_WIDTH)
+    });
+    let fits = |text: &String| text.split('\n').all(|line| line.chars().count() <= limit);
+    if notes.iter().all(fits) && help.iter().all(fits) {
+        return render_human(diagnostic, style, &notes, &help);
+    }
+    let wrapped =
+        |texts: &[String]| -> Vec<String> { texts.iter().map(|text| wrap(text, limit)).collect() };
+    render_human(diagnostic, style, &wrapped(&notes), &wrapped(&help))
+}
+
+/// The column where the text of a `help:` line starts in a plain rendering. It depends on the
+/// width of the line numbers in the snippet.
+fn text_start(plain: &str) -> Option<usize> {
+    plain.lines().find_map(|line| {
+        line.find("= help: ")
+            .map(|at| line[..at].chars().count() + "= help: ".len())
+    })
+}
+
+fn render_human(
+    diagnostic: &Diagnostic,
+    style: Style,
+    notes: &[String],
+    help: &[String],
+) -> String {
     let level = match diagnostic.severity() {
         Severity::Error => Level::ERROR,
         Severity::Warning => Level::WARNING,
     };
     let summary = redact(diagnostic.summary());
-    let notes: Vec<String> = diagnostic.notes().iter().map(|text| redact(text)).collect();
-    let help: Vec<String> = diagnostic
-        .help_lines()
-        .iter()
-        .map(|text| redact(text))
-        .collect();
     let snippet = diagnostic.location().and_then(|location| match location {
         Location::Source(span) => Some((
             redact(span.source()),
@@ -59,19 +111,12 @@ pub fn human(diagnostic: &Diagnostic, style: Style) -> String {
                 .annotation(annotation),
         );
     }
-    if let Some(Location::Remote { resource, request }) = diagnostic.location() {
-        group = group.element(Level::NOTE.message(redact(&format!("at {resource}: {request}"))));
-    }
-    for note in &notes {
+    for note in notes {
         group = group.element(Level::NOTE.message(note.as_str()));
     }
-    for line in &help {
+    for line in help {
         group = group.element(Level::HELP.message(line.as_str()));
     }
-    group = group.element(Level::HELP.message(format!(
-        "for the long form, run `mw explain {}`",
-        diagnostic.code().id
-    )));
 
     let renderer = match style {
         Style::Plain => Renderer::plain(),
