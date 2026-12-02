@@ -135,14 +135,21 @@ pub trait TokenStore: Send + Sync + fmt::Debug {
     fn delete(&self, service: &str, account: &str) -> Result<bool, TokenStoreError>;
 }
 
+fn unavailable(err: keyring::Error) -> TokenStoreError {
+    let detail = match err {
+        keyring::Error::NoDefaultStore => "no OS keychain is available on this system".to_owned(),
+        other => scrub_secrets(&other.to_string()),
+    };
+    TokenStoreError::Unavailable(detail)
+}
+
 /// OS keychain store backed by the `keyring` crate.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeyringTokenStore;
 
 impl TokenStore for KeyringTokenStore {
     fn get(&self, service: &str, account: &str) -> Result<Option<SecretString>, TokenStoreError> {
-        let entry = keyring::Entry::new(service, account)
-            .map_err(|err| TokenStoreError::Unavailable(scrub_secrets(&err.to_string())))?;
+        let entry = keyring::Entry::new(service, account).map_err(unavailable)?;
         match entry.get_password() {
             Ok(secret) => {
                 let trimmed = secret.trim();
@@ -153,9 +160,7 @@ impl TokenStore for KeyringTokenStore {
                 }
             }
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(TokenStoreError::Unavailable(scrub_secrets(
-                &err.to_string(),
-            ))),
+            Err(err) => Err(unavailable(err)),
         }
     }
 
@@ -165,23 +170,30 @@ impl TokenStore for KeyringTokenStore {
         account: &str,
         token: &SecretString,
     ) -> Result<(), TokenStoreError> {
-        let entry = keyring::Entry::new(service, account)
-            .map_err(|err| TokenStoreError::Unavailable(scrub_secrets(&err.to_string())))?;
+        let entry = keyring::Entry::new(service, account).map_err(unavailable)?;
         entry
             .set_password(token.expose())
             .map_err(|err| TokenStoreError::WriteFailed(scrub_secrets(&err.to_string())))
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<bool, TokenStoreError> {
-        let entry = keyring::Entry::new(service, account)
-            .map_err(|err| TokenStoreError::Unavailable(scrub_secrets(&err.to_string())))?;
-        match entry.delete_credential() {
-            Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
-            Err(err) => Err(TokenStoreError::WriteFailed(scrub_secrets(
-                &err.to_string(),
-            ))),
-        }
+        delete_entry(keyring::Entry::new(service, account))
+    }
+}
+
+fn delete_entry(entry: keyring::Result<keyring::Entry>) -> Result<bool, TokenStoreError> {
+    let entry = match entry {
+        Ok(entry) => entry,
+        // Without a keychain, `mw auth login` could not have stored anything.
+        Err(keyring::Error::NoDefaultStore) => return Ok(false),
+        Err(err) => return Err(unavailable(err)),
+    };
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(err) => Err(TokenStoreError::WriteFailed(scrub_secrets(
+            &err.to_string(),
+        ))),
     }
 }
 
@@ -913,6 +925,32 @@ mod tests {
                 Duration::from_secs(10),
             ]
         );
+    }
+
+    #[test]
+    fn deleting_without_a_keychain_removes_nothing_and_succeeds() {
+        assert!(matches!(
+            delete_entry(Err(keyring::Error::NoDefaultStore)),
+            Ok(false)
+        ));
+    }
+
+    #[test]
+    fn a_missing_keychain_is_described_without_the_keyring_crate_text() {
+        let err = unavailable(keyring::Error::NoDefaultStore).to_string();
+        assert_eq!(
+            err,
+            "OS keychain unavailable: no OS keychain is available on this system"
+        );
+    }
+
+    #[test]
+    fn other_keychain_errors_still_fail_a_delete() {
+        let invalid = keyring::Error::Invalid("service".to_owned(), "empty".to_owned());
+        assert!(matches!(
+            delete_entry(Err(invalid)),
+            Err(TokenStoreError::Unavailable(_))
+        ));
     }
 
     #[test]
