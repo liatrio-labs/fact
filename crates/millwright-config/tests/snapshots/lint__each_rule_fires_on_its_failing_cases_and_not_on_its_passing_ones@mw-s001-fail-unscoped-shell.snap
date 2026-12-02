@@ -1,0 +1,30 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
+ --> .millwright/agents/_factory.md:6:19
+  |
+6 |     include-from: anyone
+  |                   ^^^^^^
+  |
+  = note: untrusted input:
+            - comments from anyone are part of the task (.millwright/agents/_factory.md:6:19)
+  = note: private data:
+            - the repository is private, so its code is private data
+  = note: external communication:
+            - the agent can fetch URLs or run commands that reach the network (.millwright/agents/planner.md:4:1)
+  = help: remove one leg; for the untrusted input: set `coordination.comments.include-from: collaborators`
+  = help: or accept the risk under `security.accept` in `_factory.md`, with a reason and an expiry date
+  = help: for the long form, run `mw explain MW-S001`
+
+warning[MW-S011]: comments from anyone reach the agents
+ --> .millwright/agents/_factory.md:6:19
+  |
+6 |     include-from: anyone
+  |                   ^^^^^^
+  |
+  = note: anyone who can comment can write text that an agent reads as part of the task
+  = help: set `include-from: collaborators`
+  = help: or accept the risk under `security.accept`, with a reason and an expiry date
+  = help: for the long form, run `mw explain MW-S011`

@@ -167,7 +167,7 @@ fn seen(
 
 /// The range from a key to the end of its scalar value, so a finding underlines `budget: 12usd`
 /// rather than only `budget`.
-fn through_value(text: &str, key: &Range<usize>) -> Range<usize> {
+pub(crate) fn through_value(text: &str, key: &Range<usize>) -> Range<usize> {
     let rest = text.get(key.end..).unwrap_or_default();
     let Some(after_colon) = rest.strip_prefix(':') else {
         return key.clone();

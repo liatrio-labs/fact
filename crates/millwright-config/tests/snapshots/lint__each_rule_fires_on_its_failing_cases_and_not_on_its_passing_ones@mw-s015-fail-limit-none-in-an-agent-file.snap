@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+warning[MW-S015]: `limits.budget` is `none` for `planner`, so nothing bounds it
+ --> .millwright/agents/planner.md:6:11
+  |
+6 | limits: { budget: none }
+  |           ^^^^^^^^^^^^
+  |
+  = note: set in agent file
+  = help: set a value; a stage with no bound can spend without limit when it loops or is steered
+  = help: for the long form, run `mw explain MW-S015`

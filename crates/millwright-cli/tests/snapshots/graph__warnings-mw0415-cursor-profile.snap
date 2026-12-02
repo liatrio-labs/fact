@@ -10,9 +10,11 @@ coder: Do one job.
   provider:  cursor
   outputs:   open-pr ≤1
   limits:    timeout 10m, max-turns 15, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
   done → end
   failed → end
   needs-info → end
+  rejected → end
   settings:
     description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
     profile = fast  (.millwright/agents/coder.md:7:1, agent file)
@@ -23,6 +25,7 @@ coder: Do one job.
     limits.max-turns = 15  (.millwright/agents/_factory.md:6:15, profile `fast`)
     limits.budget = 5usd  (built-in)
     limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.millwright/agents/coder.md:9:12, agent file)
 --- stderr
 warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
  --> .millwright/agents/_factory.md:6:15
@@ -68,7 +71,7 @@ warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -79,7 +82,8 @@ $ mw graph --format json --settings  (exit 0)
       "outcomes": [
         "done",
         "failed",
-        "needs-info"
+        "needs-info",
+        "rejected"
       ],
       "description": "Do one job.",
       "provider": "cursor",
@@ -137,6 +141,11 @@ $ mw graph --format json --settings  (exit 0)
           "key": "limits.cooldown",
           "value": "1m",
           "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".millwright/agents/coder.md:9:12, agent file"
         }
       ]
     }

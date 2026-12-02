@@ -7,5 +7,7 @@ outputs:
   open-pr: { max: 1 }
 context: null
 limits: { cooldown: 5m }
+approval:
+  after: { wait-for: pr-merged }
 ---
 Implement the spec.

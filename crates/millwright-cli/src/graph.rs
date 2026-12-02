@@ -10,7 +10,7 @@ use std::io::Write;
 
 use millwright_config::graph::{Edge, Graph, State, Vertex};
 use millwright_config::inherit::{EffectiveAgent, Plain, Row, Value};
-use millwright_config::resolve;
+use millwright_config::resolve_with;
 use millwright_diag::{Diagnostic, codes};
 use serde::Serialize;
 
@@ -40,7 +40,7 @@ pub(crate) fn run<O: Write, E: Write>(
         }
     };
 
-    let resolved = resolve(&files);
+    let resolved = resolve_with(&files, &validate::lint_context(None));
     for finding in &resolved.report.findings {
         output.diagnostic(finding);
     }

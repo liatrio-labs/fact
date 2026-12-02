@@ -7,5 +7,7 @@ outputs:
   review: { max: 1, staged: true }
   open-pr: { max: 1, labels: [mw], draft: true, branch: "mw/{item.key}-{item.slug}" }
   add-labels: { max: 2, labels: [needs-design, needs-tests], staged: true }
+approval:
+  after: { wait-for: pr-merged }
 ---
 Do the work.

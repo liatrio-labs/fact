@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+warning[MW-S015]: `limits.max-runs-per-item` is `50`, which allows more than 20 runs for one task
+ --> .millwright/agents/_factory.md:5:22
+  |
+5 |   max-runs-per-item: 50
+  |                      ^^
+  |
+  = help: set a value of 20 or less
+  = help: for the long form, run `mw explain MW-S015`

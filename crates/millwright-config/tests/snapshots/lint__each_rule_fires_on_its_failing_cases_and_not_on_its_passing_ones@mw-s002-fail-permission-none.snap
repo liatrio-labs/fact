@@ -1,0 +1,14 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S002]: intake does not check who applied the label
+ --> .millwright/agents/_factory.md:6:25
+  |
+6 |     require-permission: none
+  |                         ^^^^
+  |
+  = note: anyone who can apply the intake label can start a task, and every stage then reads what that person wrote
+  = help: set `require-permission: triage`, so only people who can triage issues start a task
+  = help: or accept the risk under `security.accept`, with a reason and an expiry date
+  = help: for the long form, run `mw explain MW-S002`

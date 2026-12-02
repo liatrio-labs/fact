@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S008]: a path can end with `done` after `coder` opens a pull request, with no person to approve it
+ --> .millwright/agents/coder.md:7:3
+  |
+7 |   open-pr: { max: 1 }
+  |   ^^^^^^^
+  |
+  = note: no approval gate with `wait-for: pr-merged` or `wait-for: pr-approval` stands between the pull request and the end of the task
+  = help: add `approval.after: { wait-for: pr-merged }` to this agent, or to a stage that every path passes
+  = help: for the long form, run `mw explain MW-S008`

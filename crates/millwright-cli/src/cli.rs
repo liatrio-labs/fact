@@ -534,6 +534,31 @@ pub(crate) struct ValidateArgs {
     /// Run again when a file in the directory changes.
     #[arg(long)]
     pub(crate) watch: bool,
+
+    /// Who can see the repository, for the security lint. Unset is treated as private.
+    #[arg(long, value_enum, value_name = "VISIBILITY")]
+    pub(crate) visibility: Option<VisibilityArg>,
+}
+
+/// Values of `mw validate --visibility`.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum VisibilityArg {
+    /// Anyone can read the repository.
+    Public,
+    /// Only people it is shared with can read it.
+    Private,
+    /// Only members of the organization can read it.
+    Internal,
+}
+
+impl From<VisibilityArg> for millwright_config::lint::Visibility {
+    fn from(arg: VisibilityArg) -> Self {
+        match arg {
+            VisibilityArg::Public => Self::Public,
+            VisibilityArg::Private => Self::Private,
+            VisibilityArg::Internal => Self::Internal,
+        }
+    }
 }
 
 /// Values of `mw validate --format`.

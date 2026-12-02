@@ -15,6 +15,7 @@ use crate::factory::{self, FACTORY_FILE, FactoryFile};
 use crate::frontmatter::{self, Split, SplitError};
 use crate::graph::{self, Graph, Stage};
 use crate::inherit::{self, EffectiveAgent};
+use crate::lint::{self, AgentLegs, Context};
 use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
 use crate::policy::{self, Facts};
@@ -76,8 +77,12 @@ pub struct Resolved {
     /// The flow graph, when the run got through layer 4. It is kept when the graph rules find
     /// errors, so that a broken graph can still be drawn.
     pub graph: Option<Graph>,
-    /// The values that policy rules test, when the run got through layer 7.
+    /// The values that policy rules test, when the run got through layer 6.
     pub facts: Option<Facts>,
+    /// The risks that `security.accept` covers, when the security lint ran.
+    pub accepted: Vec<lint::Accepted>,
+    /// The legs of the lethal trifecta of each agent, when the security lint ran.
+    pub legs: Vec<AgentLegs>,
 }
 
 /// Validates the agent files and `_factory.md` of one factory directory.
@@ -89,14 +94,21 @@ pub fn validate(files: &[SourceFile]) -> Report {
 /// Validates the factory directory and resolves the settings of each agent.
 #[must_use]
 pub fn resolve(files: &[SourceFile]) -> Resolved {
-    let mut resolved = resolve_layers(files);
+    resolve_with(files, &Context::default())
+}
+
+/// Validates the factory directory with what the security lint needs to know about the
+/// repository and the date.
+#[must_use]
+pub fn resolve_with(files: &[SourceFile], context: &Context) -> Resolved {
+    let mut resolved = resolve_layers(files, *context);
     let mut findings = semantics::scan(files);
     findings.append(&mut resolved.report.findings);
     resolved.report.findings = findings;
     resolved
 }
 
-fn resolve_layers(files: &[SourceFile]) -> Resolved {
+fn resolve_layers(files: &[SourceFile], context: Context) -> Resolved {
     let mut findings = Vec::new();
     let candidates = files_and_fences(files, &mut findings);
     if has_errors(&findings) {
@@ -170,8 +182,18 @@ fn resolve_layers(files: &[SourceFile]) -> Resolved {
         .as_ref()
         .filter(|_| !has_errors(&findings))
         .map(|graph| policy::facts::collect(&agents, &effective, factory.as_ref(), graph));
+    let mut accepted = Vec::new();
+    let mut legs = Vec::new();
+    if let (Some(graph), Some(facts)) = (graph.as_ref(), facts.as_ref()) {
+        let outcome = lint::run(&agents, &effective, factory.as_ref(), graph, facts, context);
+        findings.extend(outcome.findings);
+        accepted = outcome.accepted;
+        legs = outcome.legs;
+    }
     Resolved {
         facts,
+        accepted,
+        legs,
         ..resolved(files, findings, effective, graph)
     }
 }
@@ -190,6 +212,8 @@ fn resolved(
         agents,
         graph,
         facts: None,
+        accepted: Vec::new(),
+        legs: Vec::new(),
     }
 }
 

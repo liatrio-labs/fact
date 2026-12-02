@@ -10,10 +10,12 @@ coder: Do one job.
   provider:  claude-code-action
   outputs:   comment ≤3, review ≤1, open-pr ≤1, add-labels ≤2
   limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
   done → end
   failed → end
   needs-info → end
   changes-requested → fixer (max 2 loops)
+  rejected → end
   settings:
     description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
     provider = claude-code-action  (.millwright/agents/coder.md:3:1, agent file)
@@ -32,6 +34,7 @@ coder: Do one job.
     limits.max-turns = 50  (built-in)
     limits.budget = 5usd  (built-in)
     limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.millwright/agents/coder.md:11:12, agent file)
 
 fixer: Fix what the review found.
   starts:    coder.changes-requested (max 2 loops)
@@ -71,7 +74,7 @@ digraph millwright {
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -83,7 +86,8 @@ $ mw graph --format json --settings  (exit 0)
         "done",
         "failed",
         "needs-info",
-        "changes-requested"
+        "changes-requested",
+        "rejected"
       ],
       "description": "Do one job.",
       "provider": "claude-code-action",
@@ -184,6 +188,11 @@ $ mw graph --format json --settings  (exit 0)
           "key": "limits.cooldown",
           "value": "1m",
           "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".millwright/agents/coder.md:11:12, agent file"
         }
       ]
     },

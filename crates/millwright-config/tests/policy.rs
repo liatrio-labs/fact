@@ -180,10 +180,17 @@ fn evaluate_case(case: &Fixture) -> Result<Vec<Diagnostic>, String> {
     let files = read_factory_dir(&case.path().join(FACTORY_DIR), FACTORY_DIR)
         .map_err(|error| error.to_string())?;
     let resolved = resolve(&files);
-    if resolved.report.errors() > 0 || !resolved.report.findings.is_empty() {
+    let others: Vec<String> = resolved
+        .report
+        .findings
+        .iter()
+        .filter(|finding| !finding.code().id.starts_with("MW-S"))
+        .map(|finding| human(finding, Style::Plain))
+        .collect();
+    if !others.is_empty() {
         return Err(format!(
             "the factory is not clean:\n{}",
-            render(&resolved.report.findings)
+            others.join("\n\n")
         ));
     }
     let facts = resolved.facts.ok_or("no facts")?;
