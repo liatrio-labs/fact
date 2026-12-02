@@ -49,7 +49,53 @@ impl fmt::Display for SecretString {
 pub fn scrub_secrets(text: &str) -> String {
     let pass1 = scrub_bearer_and_access_token(text);
     let pass2 = scrub_url_userinfo(&pass1);
-    millwright_diag::redact(&pass2)
+    let pass3 = scrub_oauth_codes(&pass2);
+    millwright_diag::redact(&pass3)
+}
+
+/// OAuth device-flow codes stay usable until the challenge expires: a leaked `device_code` can
+/// be polled for the approved token.
+const OAUTH_CODE_KEYS: [&str; 2] = ["device_code", "user_code"];
+
+fn scrub_oauth_codes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((idx, key)) = OAUTH_CODE_KEYS
+        .iter()
+        .filter_map(|key| rest.find(key).map(|idx| (idx, *key)))
+        .min_by_key(|(idx, _)| *idx)
+    {
+        let value_start = idx + key.len();
+        out.push_str(&rest[..value_start]);
+        let after_key = &rest[value_start..];
+        let Some(prefix_len) = oauth_value_prefix_len(after_key) else {
+            rest = after_key;
+            continue;
+        };
+        out.push_str(&after_key[..prefix_len]);
+        let value = &after_key[prefix_len..];
+        let value_len = value
+            .find(['"', '\\', '&', ' ', '\r', '\n', '\'', ','])
+            .unwrap_or(value.len());
+        out.push_str("[REDACTED]");
+        rest = &value[value_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Length of the text between a code key and its value: `=` in a form, or the closing quote,
+/// colon, and opening quote in JSON (each quote possibly backslash-escaped).
+fn oauth_value_prefix_len(after_key: &str) -> Option<usize> {
+    if after_key.starts_with('=') {
+        return Some(1);
+    }
+    let mut cursor = after_key;
+    for expected in ['"', ':', '"'] {
+        cursor = cursor.trim_start_matches(['\\', ' ', '\t']);
+        cursor = cursor.strip_prefix(expected)?;
+    }
+    Some(after_key.len() - cursor.len())
 }
 
 fn scrub_bearer_and_access_token(text: &str) -> String {
@@ -193,5 +239,29 @@ mod tests {
         assert!(!scrubbed.contains("x-access-token:secret"), "{scrubbed}");
         assert!(!scrubbed.contains("abc123"), "{scrubbed}");
         assert!(scrubbed.contains("ghp_"), "{scrubbed}");
+    }
+
+    #[test]
+    fn scrub_secrets_masks_device_flow_codes_in_json_escaped_json_and_forms() {
+        let json = r#"{"device_code":"3584d83530557fdd1f46af8289938c8ef79f9dc5","user_code":"WDJB-MJHT","interval":5}"#;
+        let escaped = r#"{\"device_code\": \"abc123\",\"x\":1}"#;
+        let form = "client_id=x&device_code=abc123&grant_type=y";
+        for (input, secrets) in [
+            (json, ["3584d835", "WDJB-MJHT"]),
+            (escaped, ["abc123", "abc123"]),
+            (form, ["abc123", "abc123"]),
+        ] {
+            let scrubbed = scrub_secrets(input);
+            for secret in secrets {
+                assert!(!scrubbed.contains(secret), "{scrubbed}");
+            }
+            assert!(scrubbed.contains("[REDACTED]"), "{scrubbed}");
+            assert_eq!(
+                scrub_secrets(&scrubbed),
+                scrubbed,
+                "scrubbing is idempotent"
+            );
+        }
+        assert!(scrub_secrets(json).contains(r#""interval":5"#));
     }
 }

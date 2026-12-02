@@ -16,7 +16,7 @@
         "headers": {
           "content-type": "application/json"
         },
-        "body": "{\"device_code\":\"dev_cassette_1\",\"user_code\":\"MILL-0042\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}"
+        "body": "{\"device_code\":\"[REDACTED]\",\"user_code\":\"[REDACTED]\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}"
       }
     },
     {
@@ -27,7 +27,7 @@
           "accept": "application/json",
           "content-type": "application/json"
         },
-        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"dev_cassette_1\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
       },
       "response": {
         "status": 200,
@@ -45,7 +45,7 @@
           "accept": "application/json",
           "content-type": "application/json"
         },
-        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"dev_cassette_1\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
       },
       "response": {
         "status": 200,
@@ -63,7 +63,7 @@
           "accept": "application/json",
           "content-type": "application/json"
         },
-        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"dev_cassette_1\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+        "body": "{\"client_id\":\"Ov23liMillwright0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
       },
       "response": {
         "status": 200,
