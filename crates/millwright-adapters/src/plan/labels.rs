@@ -66,6 +66,9 @@ pub struct Label {
     /// The description.
     #[serde(default)]
     pub description: Option<String>,
+    /// GitHub's global id, when it returned one.
+    #[serde(default)]
+    pub node_id: Option<String>,
 }
 
 /// The address of a label.
@@ -239,11 +242,13 @@ mod tests {
                 name: "mw:done".to_owned(),
                 color: "6F42C1".to_owned(),
                 description: Some("The pipeline finished (managed by millwright)".to_owned()),
+                node_id: None,
             },
             Label {
                 name: "bug".to_owned(),
                 color: "d73a4a".to_owned(),
                 description: None,
+                node_id: None,
             },
         ];
         let items = found(&labels);

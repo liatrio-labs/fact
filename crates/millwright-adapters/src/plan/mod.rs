@@ -3,6 +3,7 @@
 //! for labels. Reading never writes.
 
 pub mod address;
+pub mod apply;
 pub mod baseline;
 pub mod engine;
 pub mod inventory;

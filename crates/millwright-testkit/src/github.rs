@@ -1,0 +1,545 @@
+//! A stateful fake of the parts of the GitHub REST API that `mw plan` and `mw apply` use.
+//!
+//! Where [`ReplayTransport`](crate::http::ReplayTransport) plays back one recorded conversation,
+//! this fake keeps a repository: labels, and the git objects and refs that hold the inventory.
+//! It answers like GitHub does, including the answers that make apply interesting: a label that
+//! already exists is `422`, and moving a ref to a commit that does not descend from it is `422`.
+//! Tests can make writes fail from the n-th one on, and can run a closure just before a chosen
+//! request to play another person's apply.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use millwright_adapters::http::{
+    BoxFuture, HttpRequest, HttpResponse, HttpTransport, Method, TransportError,
+};
+use serde_json::{Value, json};
+
+const API: &str = "https://api.github.com";
+const INVENTORY_REF: &str = "refs/mw/inventory";
+
+/// A label of the fake repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeLabel {
+    /// The name.
+    pub name: String,
+    /// The color, six hex digits.
+    pub color: String,
+    /// The description.
+    pub description: String,
+}
+
+#[derive(Debug, Clone)]
+struct Commit {
+    tree: String,
+    parent: Option<String>,
+}
+
+type Race = Box<dyn FnMut(&FakeGitHub) + Send>;
+
+struct Trigger {
+    method: Method,
+    contains: String,
+    nth: usize,
+    seen: usize,
+    action: Option<Race>,
+}
+
+#[derive(Default)]
+struct State {
+    labels: Vec<FakeLabel>,
+    blobs: BTreeMap<String, String>,
+    trees: BTreeMap<String, Vec<(String, String)>>,
+    commits: BTreeMap<String, Commit>,
+    refs: BTreeMap<String, String>,
+    next: u64,
+    writes: usize,
+    fail_from: Option<usize>,
+    triggers: Vec<Trigger>,
+    requests: Vec<String>,
+    read_only: bool,
+}
+
+impl State {
+    fn sha(&mut self) -> String {
+        self.next += 1;
+        format!("{:040x}", self.next)
+    }
+}
+
+/// A fake GitHub with one repository. Cloning shares the repository, so two clients can act on
+/// the same one.
+#[derive(Clone)]
+pub struct FakeGitHub {
+    owner: String,
+    repo: String,
+    state: Arc<Mutex<State>>,
+}
+
+impl std::fmt::Debug for FakeGitHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FakeGitHub({}/{})", self.owner, self.repo)
+    }
+}
+
+impl FakeGitHub {
+    /// A repository `owner/repo` with no labels and no inventory.
+    #[must_use]
+    pub fn new(owner: &str, repo: &str) -> Self {
+        Self {
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            state: Arc::new(Mutex::new(State::default())),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Adds or replaces a label.
+    pub fn put_label(&self, name: &str, color: &str, description: &str) {
+        let mut state = self.lock();
+        let label = FakeLabel {
+            name: name.to_owned(),
+            color: color.to_owned(),
+            description: description.to_owned(),
+        };
+        match state.labels.iter_mut().find(|label| label.name == name) {
+            Some(existing) => *existing = label,
+            None => state.labels.push(label),
+        }
+    }
+
+    /// Removes a label.
+    pub fn remove_label(&self, name: &str) {
+        self.lock().labels.retain(|label| label.name != name);
+    }
+
+    /// Every label.
+    #[must_use]
+    pub fn labels(&self) -> Vec<FakeLabel> {
+        self.lock().labels.clone()
+    }
+
+    /// Writes the inventory as a commit on top of the current one, the way another apply would.
+    pub fn put_inventory(&self, text: &str) {
+        let mut state = self.lock();
+        let blob = state.sha();
+        state.blobs.insert(blob.clone(), text.to_owned());
+        let tree = state.sha();
+        state
+            .trees
+            .insert(tree.clone(), vec![("inventory.json".to_owned(), blob)]);
+        let commit = state.sha();
+        let parent = state.refs.get(INVENTORY_REF).cloned();
+        state
+            .commits
+            .insert(commit.clone(), Commit { tree, parent });
+        state.refs.insert(INVENTORY_REF.to_owned(), commit);
+    }
+
+    /// The text of `inventory.json` at the ref, if the ref exists.
+    #[must_use]
+    pub fn inventory_text(&self) -> Option<String> {
+        let state = self.lock();
+        let commit = state.commits.get(state.refs.get(INVENTORY_REF)?)?;
+        let tree = state.trees.get(&commit.tree)?;
+        let (_, blob) = tree.iter().find(|(path, _)| path == "inventory.json")?;
+        state.blobs.get(blob).cloned()
+    }
+
+    /// How many commits the inventory ref has.
+    #[must_use]
+    pub fn inventory_commits(&self) -> usize {
+        let state = self.lock();
+        let mut count = 0;
+        let mut at = state.refs.get(INVENTORY_REF).cloned();
+        while let Some(sha) = at {
+            count += 1;
+            at = state
+                .commits
+                .get(&sha)
+                .and_then(|commit| commit.parent.clone());
+        }
+        count
+    }
+
+    /// Makes the credential read-only (triage access) or lets it write again.
+    pub fn set_read_only(&self, read_only: bool) {
+        self.lock().read_only = read_only;
+    }
+
+    /// Makes the n-th write request (counting from zero) and every one after it fail with
+    /// `400`. `None` makes writes work again.
+    pub fn fail_writes_from(&self, nth: Option<usize>) {
+        self.lock().fail_from = nth;
+    }
+
+    /// How many write requests have been made, counting the ones that failed.
+    #[must_use]
+    pub fn writes(&self) -> usize {
+        self.lock().writes
+    }
+
+    /// Forgets the count of write requests.
+    pub fn reset_writes(&self) {
+        self.lock().writes = 0;
+    }
+
+    /// Every request so far, as `METHOD /path`.
+    #[must_use]
+    pub fn requests(&self) -> Vec<String> {
+        self.lock().requests.clone()
+    }
+
+    /// Runs `action` once, just before the `nth` (from zero) request whose method is `method`
+    /// and whose path contains `contains`. The action may change the repository, as if another
+    /// person had acted in between.
+    pub fn before_request(
+        &self,
+        method: Method,
+        contains: &str,
+        nth: usize,
+        action: impl FnMut(&FakeGitHub) + Send + 'static,
+    ) {
+        self.lock().triggers.push(Trigger {
+            method,
+            contains: contains.to_owned(),
+            nth,
+            seen: 0,
+            action: Some(Box::new(action)),
+        });
+    }
+
+    fn fire(&self, method: Method, path: &str) {
+        let due: Vec<Race> = {
+            let mut state = self.lock();
+            let mut due = Vec::new();
+            for trigger in &mut state.triggers {
+                if trigger.method == method && path.contains(&trigger.contains) {
+                    if trigger.seen == trigger.nth
+                        && let Some(action) = trigger.action.take()
+                    {
+                        due.push(action);
+                    }
+                    trigger.seen += 1;
+                }
+            }
+            due
+        };
+        for mut action in due {
+            action(self);
+        }
+    }
+
+    fn answer(&self, request: &HttpRequest) -> HttpResponse {
+        let path = request.url.strip_prefix(API).unwrap_or(&request.url);
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        self.fire(request.method, path);
+        let body: Value = request
+            .body
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or(Value::Null);
+        let mut state = self.lock();
+        state.requests.push(format!("{} {path}", request.method));
+        if path == "/user" {
+            return reply(200, &json!({ "id": 1, "login": "alice", "name": "Alice" }));
+        }
+        let write = !matches!(request.method, Method::Get);
+        if write {
+            let nth = state.writes;
+            state.writes += 1;
+            if state.fail_from.is_some_and(|from| nth >= from) {
+                return reply(400, &json!({ "message": "the test stopped this write" }));
+            }
+        }
+        let prefix = format!("/repos/{}/{}", self.owner, self.repo);
+        let Some(rest) = path.strip_prefix(&prefix) else {
+            return not_found();
+        };
+        route(
+            &mut state,
+            request.method,
+            rest,
+            query,
+            &body,
+            (&self.owner, &self.repo),
+        )
+    }
+}
+
+fn reply(status: u16, body: &Value) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: BTreeMap::new(),
+        body: body.to_string(),
+    }
+}
+
+fn not_found() -> HttpResponse {
+    reply(404, &json!({ "message": "Not Found" }))
+}
+
+fn decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes.get(at), hex) {
+            (Some(b'%'), Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (Some(byte), _) => {
+                out.push(*byte);
+                at += 1;
+            }
+            (None, _) => break,
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn label_json(label: &FakeLabel) -> Value {
+    json!({
+        "name": label.name,
+        "color": label.color,
+        "description": label.description,
+        "node_id": format!("LA_{}", label.name),
+    })
+}
+
+fn text(body: &Value, key: &str) -> Option<String> {
+    body.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn route(
+    state: &mut State,
+    method: Method,
+    rest: &str,
+    query: &str,
+    body: &Value,
+    (owner, repo): (&str, &str),
+) -> HttpResponse {
+    match (method, rest) {
+        (Method::Get, "") => {
+            let write = !state.read_only;
+            reply(
+                200,
+                &json!({
+                    "id": 77,
+                    "full_name": format!("{owner}/{repo}"),
+                    "default_branch": "main",
+                    "private": true,
+                    "visibility": "private",
+                    "archived": false,
+                    "permissions": {
+                        "admin": write, "maintain": write, "push": write, "triage": true, "pull": true
+                    }
+                }),
+            )
+        }
+        (Method::Get, "/labels") => labels_page(state, query),
+        (Method::Post, "/labels") => create_label(state, body),
+        (Method::Get | Method::Patch | Method::Delete, other) if other.starts_with("/labels/") => {
+            one_label(state, method, &decode(&other["/labels/".len()..]), body)
+        }
+        (Method::Get, other) if other.starts_with("/contents/") => not_found(),
+        _ => git(state, method, rest, body),
+    }
+}
+
+fn labels_page(state: &State, query: &str) -> HttpResponse {
+    let number = |key: &str, default: usize| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    let per_page = number("per_page", 30).max(1);
+    let page = number("page", 1).max(1);
+    let labels: Vec<Value> = state
+        .labels
+        .iter()
+        .skip((page - 1) * per_page)
+        .take(per_page)
+        .map(label_json)
+        .collect();
+    reply(200, &Value::Array(labels))
+}
+
+fn create_label(state: &mut State, body: &Value) -> HttpResponse {
+    let Some(name) = text(body, "name") else {
+        return reply(422, &json!({ "message": "Validation Failed" }));
+    };
+    if state
+        .labels
+        .iter()
+        .any(|label| label.name.eq_ignore_ascii_case(&name))
+    {
+        return reply(
+            422,
+            &json!({
+                "message": "Validation Failed",
+                "errors": [{ "resource": "Label", "code": "already_exists", "field": "name" }]
+            }),
+        );
+    }
+    let label = FakeLabel {
+        name,
+        color: text(body, "color").unwrap_or_else(|| "ededed".to_owned()),
+        description: text(body, "description").unwrap_or_default(),
+    };
+    let answer = label_json(&label);
+    state.labels.push(label);
+    reply(201, &answer)
+}
+
+fn one_label(state: &mut State, method: Method, name: &str, body: &Value) -> HttpResponse {
+    let Some(at) = state.labels.iter().position(|label| label.name == name) else {
+        return not_found();
+    };
+    match method {
+        Method::Get => reply(200, &label_json(&state.labels[at])),
+        Method::Delete => {
+            state.labels.remove(at);
+            HttpResponse {
+                status: 204,
+                headers: BTreeMap::new(),
+                body: String::new(),
+            }
+        }
+        _ => {
+            let label = &mut state.labels[at];
+            if let Some(color) = text(body, "color") {
+                label.color = color;
+            }
+            if let Some(description) = text(body, "description") {
+                label.description = description;
+            }
+            reply(200, &label_json(label))
+        }
+    }
+}
+
+fn git(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
+    match (method, rest) {
+        (Method::Get, "/git/ref/mw/inventory") => match state.refs.get(INVENTORY_REF) {
+            Some(sha) => reply(
+                200,
+                &json!({ "ref": INVENTORY_REF, "object": { "sha": sha, "type": "commit" } }),
+            ),
+            None => not_found(),
+        },
+        (Method::Get, other) if other.starts_with("/git/commits/") => {
+            match state.commits.get(&other["/git/commits/".len()..]) {
+                Some(commit) => reply(200, &json!({ "tree": { "sha": commit.tree } })),
+                None => not_found(),
+            }
+        }
+        (Method::Get, other) if other.starts_with("/git/trees/") => {
+            match state.trees.get(&other["/git/trees/".len()..]) {
+                Some(entries) => reply(
+                    200,
+                    &json!({ "tree": entries
+                        .iter()
+                        .map(|(path, sha)| json!({ "path": path, "sha": sha, "type": "blob" }))
+                        .collect::<Vec<_>>() }),
+                ),
+                None => not_found(),
+            }
+        }
+        (Method::Get, other) if other.starts_with("/git/blobs/") => {
+            match state.blobs.get(&other["/git/blobs/".len()..]) {
+                Some(content) => reply(
+                    200,
+                    &json!({ "encoding": "base64", "content": base64_of(content) }),
+                ),
+                None => not_found(),
+            }
+        }
+        (Method::Post, "/git/blobs") => {
+            let sha = state.sha();
+            state
+                .blobs
+                .insert(sha.clone(), text(body, "content").unwrap_or_default());
+            reply(201, &json!({ "sha": sha }))
+        }
+        (Method::Post, "/git/trees") => {
+            let entries = body
+                .get("tree")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|entry| Some((text(entry, "path")?, text(entry, "sha")?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let sha = state.sha();
+            state.trees.insert(sha.clone(), entries);
+            reply(201, &json!({ "sha": sha }))
+        }
+        (Method::Post, "/git/commits") => {
+            let sha = state.sha();
+            let commit = Commit {
+                tree: text(body, "tree").unwrap_or_default(),
+                parent: body
+                    .get("parents")
+                    .and_then(Value::as_array)
+                    .and_then(|list| list.first())
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            };
+            state.commits.insert(sha.clone(), commit);
+            reply(201, &json!({ "sha": sha }))
+        }
+        (Method::Post, "/git/refs") => {
+            let name = text(body, "ref").unwrap_or_default();
+            if state.refs.contains_key(&name) {
+                return reply(422, &json!({ "message": "Reference already exists" }));
+            }
+            let sha = text(body, "sha").unwrap_or_default();
+            state.refs.insert(name, sha.clone());
+            reply(201, &json!({ "object": { "sha": sha } }))
+        }
+        (Method::Patch, other) if other.starts_with("/git/refs/") => {
+            let name = format!("refs/{}", &other["/git/refs/".len()..]);
+            let Some(current) = state.refs.get(&name).cloned() else {
+                return not_found();
+            };
+            let sha = text(body, "sha").unwrap_or_default();
+            let forced = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let descends = state
+                .commits
+                .get(&sha)
+                .is_some_and(|commit| commit.parent.as_deref() == Some(current.as_str()));
+            if !forced && !descends {
+                return reply(422, &json!({ "message": "Update is not a fast forward" }));
+            }
+            state.refs.insert(name, sha.clone());
+            reply(200, &json!({ "object": { "sha": sha } }))
+        }
+        _ => not_found(),
+    }
+}
+
+fn base64_of(text: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(text)
+}
+
+impl HttpTransport for FakeGitHub {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        let response = self.answer(&request);
+        Box::pin(async move { Ok(response) })
+    }
+}

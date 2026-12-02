@@ -141,6 +141,18 @@ registry! {
     MW0601 = "MW0601", Error, "inventory cannot be read",
         "mw keeps a list of what it manages in a JSON document on the `refs/mw/inventory` ref of the repository. `mw plan` read the ref and could not use the document: it is not valid JSON, it is not inventory version 1, an address is not `adapter.kind.name`, or an ownership is not `owned`, `adopted`, or `referenced`. mw never guesses what it owns, so it stops. Look at the document with `git fetch origin refs/mw/inventory && git show FETCH_HEAD:inventory.json`. If the ref was changed by hand, restore the last good commit of the ref.";
 
+    MW0602 = "MW0602", Error, "a resource exists that mw did not create",
+        "`mw apply` went to create a resource and found one with that name that does not carry mw's marker and is not in the inventory. mw never changes or deletes a resource it did not create, so it stopped. Run `mw plan` to see it as `? adopt`, then run `mw apply --adopt <address>` to let mw manage it, or change the name in the agent files.";
+
+    MW0603 = "MW0603", Error, "the saved plan is out of date",
+        "`mw apply --plan <file>` applies only the plan that you reviewed. Since `mw plan --out` saved it, GitHub or the factory files changed, so the plan no longer says what apply would do. Nothing was written. Run `mw plan --out <file>` again, review it, and apply the new file.";
+
+    MW0604 = "MW0604", Error, "the credential cannot write to the repository",
+        "`mw apply` creates labels and writes the inventory ref, and that needs write access to the repository. The credential that mw found can only read it or triage it. Use a token for a person with write access (`mw auth login github`), or ask an owner of the repository to apply.";
+
+    MW0605 = "MW0605", Error, "apply needs a person to confirm",
+        "`mw apply` shows the plan and asks once before it writes. It cannot ask here: there is no terminal, or `--no-input`, `--json`, or `CI` is set. Review the plan with `mw plan`, then run `mw apply --yes`. `--yes` does not adopt a resource that mw did not create; name each one with `--adopt <address>`.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

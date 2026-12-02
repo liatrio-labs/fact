@@ -7,6 +7,7 @@ pub mod clock;
 pub mod conformance;
 pub mod fake;
 pub mod fixture;
+pub mod github;
 pub mod http;
 pub mod ids;
 
