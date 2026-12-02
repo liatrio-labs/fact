@@ -1,1 +1,5 @@
-Shared settings are read in a later slice; for now this file is skipped.
+---
+version: 1
+name: fixture-factory
+---
+Shared settings for the agents in this directory.

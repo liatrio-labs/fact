@@ -10,6 +10,7 @@ use crate::grammar::{GrammarError, parse_amount, parse_duration};
 use crate::keys::{self, AGENT_KEYS, FACTORY_KEYS, RENAMED_KEYS};
 use crate::node::{Entry, Node};
 use crate::parse::position;
+use crate::source::Source;
 
 /// The longest `description`, in characters.
 pub const DESCRIPTION_LIMIT: usize = 120;
@@ -29,7 +30,8 @@ pub fn check(agent: &AgentFile) -> Vec<Diagnostic> {
                 check_description(agent, entry, &mut findings);
             }
             "intent" => check_intent(agent, entry, &mut findings),
-            "limits" => check_limits(agent, entry, &mut findings),
+            "limits" => check_limits(&agent.source, entry, &mut findings),
+            "profile" => check_text(&agent.source, entry, &mut findings),
             key if keys::is_agent_key(key) || keys::is_ignored(key) => {}
             _ => check_unknown(agent, entry, &mut findings),
         }
@@ -50,7 +52,7 @@ pub fn check(agent: &AgentFile) -> Vec<Diagnostic> {
 }
 
 fn check_name(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) {
-    let range = value_range(agent, entry);
+    let range = value_range(&agent.source, entry);
     match text(&entry.value.value) {
         Some(name) if name == agent.id => {}
         Some(name) => findings.push(
@@ -64,7 +66,7 @@ fn check_name(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) 
                 .help("set `name` to the file name without `.md`, or remove `name`"),
         ),
         None => findings.push(wrong_type(
-            agent,
+            &agent.source,
             "name",
             range,
             "text",
@@ -74,7 +76,7 @@ fn check_name(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) 
 }
 
 fn check_description(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) {
-    let range = value_range(agent, entry);
+    let range = value_range(&agent.source, entry);
     match text(&entry.value.value) {
         Some(description) if description.trim_end().contains('\n') => findings.push(
             agent
@@ -96,12 +98,13 @@ fn check_description(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagno
                 .help("shorten it; `intent` holds the longer explanation"),
         ),
         Some(_) => {}
-        None => findings.push(wrong_type(agent, "description", range, "text", entry.value.value.kind())),
+        None => findings.push(wrong_type(
+            &agent.source, "description", range, "text", entry.value.value.kind())),
     }
 }
 
 fn check_intent(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) {
-    let range = value_range(agent, entry);
+    let range = value_range(&agent.source, entry);
     match text(&entry.value.value) {
         Some(intent) if intent.trim_end().chars().count() > INTENT_LIMIT => findings.push(
             agent
@@ -120,7 +123,7 @@ fn check_intent(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>
         ),
         Some(_) => {}
         None => findings.push(wrong_type(
-            agent,
+            &agent.source,
             "intent",
             range,
             "text",
@@ -129,21 +132,21 @@ fn check_intent(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>
     }
 }
 
-fn check_limits(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) {
+pub(crate) fn check_limits(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
     match &entry.value.value {
         Node::Map(limits) => {
             for limit in limits {
                 match limit.key.value.as_str() {
-                    "timeout" | "cooldown" => check_form(agent, limit, Form::Duration, findings),
-                    "budget" => check_form(agent, limit, Form::Amount, findings),
+                    "timeout" | "cooldown" => check_form(source, limit, Form::Duration, findings),
+                    "budget" => check_form(source, limit, Form::Amount, findings),
                     _ => {}
                 }
             }
         }
         other => findings.push(wrong_type(
-            agent,
+            source,
             "limits",
-            value_range(agent, entry),
+            value_range(source, entry),
             "a map of limit settings",
             other.kind(),
         )),
@@ -152,7 +155,7 @@ fn check_limits(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>
 
 /// The two value forms that `limits` uses.
 #[derive(Clone, Copy)]
-enum Form {
+pub(crate) enum Form {
     Duration,
     Amount,
 }
@@ -180,9 +183,14 @@ impl Form {
     }
 }
 
-fn check_form(agent: &AgentFile, entry: &Entry, form: Form, findings: &mut Vec<Diagnostic>) {
+pub(crate) fn check_form(
+    source: &Source,
+    entry: &Entry,
+    form: Form,
+    findings: &mut Vec<Diagnostic>,
+) {
     let key = entry.key.value.as_str();
-    let range = value_range(agent, entry);
+    let range = value_range(source, entry);
     match &entry.value.value {
         Node::Text(value) if value == "none" => {}
         Node::Text(value) => {
@@ -199,21 +207,22 @@ fn check_form(agent: &AgentFile, entry: &Entry, form: Form, findings: &mut Vec<D
                         form.example().to_owned()
                     }
                 };
-                findings.push(
-                    agent
-                        .source
-                        .finding(&codes::MW0422, summary, range)
-                        .help(help),
-                );
+                findings.push(source.finding(&codes::MW0422, summary, range).help(help));
             }
         }
-        other => findings.push(wrong_type(agent, key, range, form.expected(), other.kind())),
+        other => findings.push(wrong_type(
+            source,
+            key,
+            range,
+            form.expected(),
+            other.kind(),
+        )),
     }
 }
 
 fn check_unknown(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>) {
     let key = entry.key.value.as_str();
-    let range = key_range(agent, entry);
+    let range = key_range(&agent.source, entry);
     if FACTORY_KEYS.contains(&key) {
         findings.push(
             agent
@@ -252,30 +261,42 @@ fn check_unknown(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic
     );
 }
 
-fn wrong_type(
-    agent: &AgentFile,
+/// A setting that must be text.
+pub(crate) fn check_text(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
+    if text(&entry.value.value).is_none() {
+        findings.push(wrong_type(
+            source,
+            entry.key.value.as_str(),
+            value_range(source, entry),
+            "text",
+            entry.value.value.kind(),
+        ));
+    }
+}
+
+pub(crate) fn wrong_type(
+    source: &Source,
     key: &str,
     range: Range<usize>,
     expected: &str,
     found: &str,
 ) -> Diagnostic {
-    agent
-        .source
+    source
         .finding(&codes::MW0421, format!("`{key}` must be {expected}"), range)
         .note(format!("found {found}"))
 }
 
-fn text(node: &Node) -> Option<&str> {
+pub(crate) fn text(node: &Node) -> Option<&str> {
     match node {
         Node::Text(text) => Some(text),
         _ => None,
     }
 }
 
-fn key_range(agent: &AgentFile, entry: &Entry) -> Range<usize> {
-    agent.source.key_range(position(&entry.key.referenced))
+pub(crate) fn key_range(source: &Source, entry: &Entry) -> Range<usize> {
+    source.key_range(position(&entry.key.referenced))
 }
 
-fn value_range(agent: &AgentFile, entry: &Entry) -> Range<usize> {
-    agent.source.value_range(position(&entry.value.referenced))
+pub(crate) fn value_range(source: &Source, entry: &Entry) -> Range<usize> {
+    source.value_range(position(&entry.value.referenced))
 }

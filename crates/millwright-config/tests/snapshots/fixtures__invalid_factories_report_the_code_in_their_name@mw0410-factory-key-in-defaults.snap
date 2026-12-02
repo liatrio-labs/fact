@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: `repository` is a factory key, not an agent setting
+ --> .millwright/agents/_factory.md:4:3
+  |
+4 |   repository: {}
+  |   ^^^^^^^^^^
+  |
+  = help: move `repository` to the top level of `_factory.md`, outside `defaults`
+  = help: for the long form, run `mw explain MW0410`

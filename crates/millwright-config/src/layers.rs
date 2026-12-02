@@ -10,14 +10,15 @@ use millwright_diag::{Diagnostic, Severity, codes};
 
 use crate::agent::AgentFile;
 use crate::discover::is_markdown;
-use crate::frontmatter::{self, SplitError};
+use crate::factory::{self, FACTORY_FILE, FactoryFile};
+use crate::frontmatter::{self, Split, SplitError};
+use crate::inherit::{self, EffectiveAgent};
+use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
 use crate::shape;
 use crate::source::Source;
 
 const README: &str = "README.md";
-/// `_factory.md` is read by layer 4 (inheritance), which lands in a later slice.
-const FACTORY_FILE: &str = "_factory.md";
 const MAX_ID_LENGTH: usize = 24;
 
 /// One file of a factory directory: its display path and its text.
@@ -59,36 +60,83 @@ impl Report {
     }
 }
 
-/// Validates the agent files of one factory directory.
+/// A report, and the effective settings of every agent when the run got through layer 4.
+#[derive(Debug)]
+pub struct Resolved {
+    /// The findings.
+    pub report: Report,
+    /// The agents after inheritance, in file name order. Empty when a layer stopped the run.
+    pub agents: Vec<EffectiveAgent>,
+}
+
+/// Validates the agent files and `_factory.md` of one factory directory.
 #[must_use]
 pub fn validate(files: &[SourceFile]) -> Report {
+    resolve(files).report
+}
+
+/// Validates the factory directory and resolves the settings of each agent.
+#[must_use]
+pub fn resolve(files: &[SourceFile]) -> Resolved {
     let mut findings = Vec::new();
     let candidates = files_and_fences(files, &mut findings);
     if has_errors(&findings) {
-        return report(files, findings);
+        return resolved(files, findings, Vec::new());
     }
 
+    let factory = candidates
+        .factory
+        .and_then(|source| parse_factory(source, &mut findings));
     let mut agents = Vec::new();
-    for candidate in candidates {
-        match parse_agent(candidate) {
-            Ok(agent) => agents.push(agent),
-            Err(found) => findings.extend(found),
+    for candidate in candidates.agents {
+        match parse_entries(&candidate.source) {
+            Ok(entries) => agents.push(AgentFile {
+                id: candidate.id,
+                source: candidate.source,
+                entries,
+            }),
+            Err(found) => findings.push(*found),
         }
     }
     if has_errors(&findings) {
-        return report(files, findings);
+        return resolved(files, findings, Vec::new());
     }
 
+    if let Some(factory) = &factory {
+        findings.extend(factory::check(factory));
+    }
     for agent in &agents {
         findings.extend(shape::check(agent));
     }
-    report(files, findings)
+    if has_errors(&findings) {
+        return resolved(files, findings, Vec::new());
+    }
+
+    let mut effective = Vec::new();
+    for agent in &agents {
+        let settings = inherit::effective(agent, factory.as_ref());
+        findings.extend(required(agent, &settings));
+        effective.push(settings);
+    }
+    resolved(files, findings, effective)
 }
 
-fn report(files: &[SourceFile], findings: Vec<Diagnostic>) -> Report {
-    Report {
-        files: files.len(),
-        findings,
+fn resolved(
+    files: &[SourceFile],
+    findings: Vec<Diagnostic>,
+    agents: Vec<EffectiveAgent>,
+) -> Resolved {
+    let agents = if has_errors(&findings) {
+        Vec::new()
+    } else {
+        agents
+    };
+    Resolved {
+        report: Report {
+            files: files.len(),
+            findings,
+        },
+        agents,
     }
 }
 
@@ -104,22 +152,54 @@ struct Candidate {
     source: Source,
 }
 
+/// The files that passed layer 1.
+struct Candidates {
+    agents: Vec<Candidate>,
+    factory: Option<Source>,
+}
+
+fn source_of(file: &SourceFile, split: &Split<'_>) -> Source {
+    Source {
+        path: file.path.clone(),
+        text: file.text.clone(),
+        frontmatter: split.frontmatter_offset..split.frontmatter_offset + split.frontmatter.len(),
+        opening: split.opening.clone(),
+        body: file.text.len() - split.body.len()..file.text.len(),
+    }
+}
+
+fn plain_source(file: &SourceFile) -> Source {
+    Source {
+        path: file.path.clone(),
+        text: file.text.clone(),
+        frontmatter: 0..0,
+        opening: 0..0,
+        body: 0..0,
+    }
+}
+
 /// Layer 1: file names and fences.
-fn files_and_fences(files: &[SourceFile], findings: &mut Vec<Diagnostic>) -> Vec<Candidate> {
+fn files_and_fences(files: &[SourceFile], findings: &mut Vec<Diagnostic>) -> Candidates {
+    let mut factory = None;
+    if let Some(file) = files
+        .iter()
+        .find(|file| file_name(&file.path) == FACTORY_FILE)
+    {
+        match frontmatter::split(&file.text) {
+            Ok(split) => factory = Some(source_of(file, &split)),
+            Err(error) => findings.push(fence_finding(&plain_source(file), FACTORY_FILE, &error)),
+        }
+    }
+
     let agent_files: Vec<&SourceFile> = files
         .iter()
         .filter(|file| is_agent_file(&file.path))
         .collect();
-    let mut candidates = Vec::new();
+    let mut agents = Vec::new();
     for (index, file) in agent_files.iter().enumerate() {
         let name = file_name(&file.path);
         let stem = strip_markdown(name);
-        let plain = Source {
-            path: file.path.clone(),
-            text: file.text.clone(),
-            frontmatter: 0..0,
-            opening: 0..0,
-        };
+        let plain = plain_source(file);
         if let Some((summary, help)) = name_problem(stem, name) {
             findings.push(plain.finding(&codes::MW0409, summary, 0..0).help(help));
         }
@@ -139,32 +219,101 @@ fn files_and_fences(files: &[SourceFile], findings: &mut Vec<Diagnostic>) -> Vec
             );
         }
         match frontmatter::split(&file.text) {
-            Ok(split) => candidates.push(Candidate {
+            Ok(split) => agents.push(Candidate {
                 id: stem.to_owned(),
-                source: Source {
-                    path: file.path.clone(),
-                    text: file.text.clone(),
-                    frontmatter: split.frontmatter_offset
-                        ..split.frontmatter_offset + split.frontmatter.len(),
-                    opening: split.opening,
-                },
+                source: source_of(file, &split),
             }),
             Err(error) => findings.push(fence_finding(&plain, name, &error)),
         }
     }
-    candidates
+    Candidates { agents, factory }
 }
 
-/// Layer 2: the YAML of each frontmatter.
-fn parse_agent(candidate: Candidate) -> Result<AgentFile, Vec<Diagnostic>> {
-    match parse::parse_entries(candidate.source.frontmatter_text()) {
-        Ok(entries) => Ok(AgentFile {
-            id: candidate.id,
-            source: candidate.source,
-            entries,
-        }),
-        Err(error) => Err(vec![parse_finding(&candidate.source, &error)]),
+/// Layer 2: the YAML of `_factory.md`.
+fn parse_factory(source: Source, findings: &mut Vec<Diagnostic>) -> Option<FactoryFile> {
+    match parse_entries(&source) {
+        Ok(entries) => Some(FactoryFile { source, entries }),
+        Err(found) => {
+            findings.push(*found);
+            None
+        }
     }
+}
+
+/// Layer 2: the YAML of one frontmatter.
+fn parse_entries(source: &Source) -> Result<Vec<Entry>, Box<Diagnostic>> {
+    parse::parse_entries(source.frontmatter_text())
+        .map_err(|error| Box::new(parse_finding(source, &error)))
+}
+
+/// Layer 4, required settings: `provider`, `trigger`, and a prompt, after inheritance.
+/// `description` is not inheritable, so layer 3 already requires it.
+fn required(agent: &AgentFile, effective: &EffectiveAgent) -> Vec<Diagnostic> {
+    let source = &agent.source;
+    let file = file_name(&source.path);
+    let checked = format!("checked, in order: {}", effective.chain.join(", "));
+    let mut findings = Vec::new();
+    for (key, help) in [
+        (
+            "provider",
+            format!("set `provider` in `{file}`, or in a profile that `defaults.profile` selects"),
+        ),
+        (
+            "trigger",
+            format!("set `trigger` in `{file}`; it is not inherited"),
+        ),
+    ] {
+        if effective.get(key).is_none() {
+            findings.push(
+                source
+                    .finding(
+                        &codes::MW0407,
+                        format!("`{}` has no `{key}` after inheritance", agent.id),
+                        source.opening.clone(),
+                    )
+                    .note(checked.clone())
+                    .help(help),
+            );
+        }
+    }
+    if source.body_is_empty() {
+        findings.push(
+            source
+                .finding(
+                    &codes::MW0407,
+                    format!("`{file}` has no prompt"),
+                    source.opening.clone(),
+                )
+                .help("write the agent's prompt after the closing `---`"),
+        );
+    }
+    findings
+}
+
+/// The parser counts lines from the first line of the frontmatter. This rewrites `line N` in its
+/// message to the line in the file.
+fn file_lines(source: &Source, message: &str) -> String {
+    let skipped = source
+        .file_position(Position { line: 1, column: 1 })
+        .line
+        .saturating_sub(1);
+    let mut text = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(found) = rest.find("line ") {
+        let (head, tail) = rest.split_at(found + "line ".len());
+        text.push_str(head);
+        let digits = tail.chars().take_while(char::is_ascii_digit).count();
+        match tail
+            .get(..digits)
+            .and_then(|number| number.parse::<u64>().ok())
+        {
+            Some(number) => text.push_str(&(number + skipped).to_string()),
+            None => text.push_str(tail.get(..digits).unwrap_or_default()),
+        }
+        rest = tail.get(digits..).unwrap_or_default();
+    }
+    text.push_str(rest);
+    text
 }
 
 fn parse_finding(source: &Source, error: &ParseError) -> Diagnostic {
@@ -189,7 +338,7 @@ fn parse_finding(source: &Source, error: &ParseError) -> Diagnostic {
                 "the frontmatter is not valid YAML",
                 at.map_or_else(|| source.opening.clone(), |at| value_at(source, at)),
             )
-            .note(message.clone())
+            .note(file_lines(source, message))
             .help("fix the syntax where the parser stopped"),
         ParseError::NotAMapping { at } => source
             .finding(

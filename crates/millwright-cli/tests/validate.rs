@@ -165,3 +165,40 @@ fn flags_for_later_layers_exit_one_as_not_yet_implemented() {
             .stderr(predicate::str::contains("is not yet implemented"));
     }
 }
+
+#[test]
+fn a_factory_with_shared_settings_counts_every_file() {
+    mw().current_dir(fixture("valid", "inheritance"))
+        .arg("validate")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 0 warnings in 3 files (",
+        ))
+        .stderr("");
+}
+
+#[test]
+fn a_missing_required_setting_names_the_inheritance_chain() {
+    mw().current_dir(fixture("invalid", "mw0407-no-provider"))
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "error[MW0407]: `coder` has no `provider` after inheritance",
+        ))
+        .stderr(predicate::str::contains(
+            "checked, in order: built-in defaults, `defaults` in `_factory.md`, `coder.md`",
+        ));
+}
+
+#[test]
+fn a_problem_in_the_shared_file_points_at_that_file() {
+    mw().current_dir(fixture("invalid", "mw0414-outputs-in-defaults"))
+        .args(["validate", "--format", "github"])
+        .assert()
+        .code(3)
+        .stdout(predicate::str::contains(
+            "file=.millwright/agents/_factory.md,line=4,col=3",
+        ));
+}

@@ -6,8 +6,10 @@
 
 pub mod agent;
 pub mod discover;
+pub mod factory;
 pub mod frontmatter;
 pub mod grammar;
+pub mod inherit;
 pub mod keys;
 pub mod layers;
 pub mod node;
@@ -15,4 +17,4 @@ pub mod parse;
 pub mod shape;
 pub mod source;
 
-pub use layers::{Report, SourceFile, validate};
+pub use layers::{Report, Resolved, SourceFile, resolve, validate};
