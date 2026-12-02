@@ -359,7 +359,9 @@ impl FakeGitHub {
         }
         let org_secrets = format!("/orgs/{}/actions/secrets", self.owner);
         if let Some(rest) = path.strip_prefix(&org_secrets) {
-            return state.secrets.organization(request.method, rest, &body);
+            return state
+                .secrets
+                .organization(request.method, rest, query, &body);
         }
         let prefix = format!("/repos/{}/{}", self.owner, self.repo);
         let Some(rest) = path.strip_prefix(&prefix) else {

@@ -366,7 +366,9 @@ fn set<O: Write, E: Write>(
         );
         return USAGE;
     }
-    let scope = scope_of(shape, name, output);
+    let Some(scope) = scope_of(shape, name, output) else {
+        return USAGE;
+    };
     let prompt = format!("Value for {name} (input hidden)");
     let value = match source.read(&prompt) {
         Ok(value) => strip_newline(value),
@@ -439,26 +441,51 @@ fn how(scope: Scope) -> &'static str {
     }
 }
 
-/// The scope that the files give `name`, and a note when no file refers to it.
+/// The scope that the files give `name`, and a note when no file refers to it. It is `None`
+/// after an error when the files give the name different scopes.
 fn scope_of<O: Write, E: Write>(
     shape: &FactoryShape,
     name: &str,
     output: &mut Output<O, E>,
-) -> Scope {
-    let Some(found) = shape.secrets.iter().find(|secret| secret.name == name) else {
-        let names: Vec<&str> = shape.secrets.iter().map(|s| s.name.as_str()).collect();
-        let near = millwright_config::keys::closest(name, &names)
-            .map(|near| format!(" Did you mean `{near}`?"))
-            .unwrap_or_default();
-        output.hint(&format!(
-            "  Note: no agent file refers to {name}; setting it as a repository secret.{near}"
-        ));
-        return Scope::Repo;
-    };
-    match found.scope {
-        RefScope::Unspecified | RefScope::Repo => Scope::Repo,
-        RefScope::Org => Scope::Org,
-        RefScope::OrgAll => Scope::OrgAll,
+) -> Option<Scope> {
+    let mut scopes: Vec<Scope> = Vec::new();
+    for secret in shape.secrets.iter().filter(|secret| secret.name == name) {
+        let scope = match secret.scope {
+            RefScope::Unspecified | RefScope::Repo => Scope::Repo,
+            RefScope::Org => Scope::Org,
+            RefScope::OrgAll => Scope::OrgAll,
+        };
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    match scopes.as_slice() {
+        [] => {
+            let names: Vec<&str> = shape.secrets.iter().map(|s| s.name.as_str()).collect();
+            let near = millwright_config::keys::closest(name, &names)
+                .map(|near| format!(" Did you mean `{near}`?"))
+                .unwrap_or_default();
+            output.hint(&format!(
+                "  Note: no agent file refers to {name}; setting it as a repository secret.{near}"
+            ));
+            Some(Scope::Repo)
+        }
+        [only] => Some(*only),
+        several => {
+            let used: Vec<&str> = several
+                .iter()
+                .map(|scope| scope_name(Some(*scope)))
+                .collect();
+            output.diagnostic(
+                &Diagnostic::new(
+                    &codes::MW0610,
+                    format!("`{name}` is referenced with different scopes"),
+                )
+                .note(format!("the files use: {}", used.join(", ")))
+                .help("give every reference the same `scope`, then run `mw secrets set` again"),
+            );
+            None
+        }
     }
 }
 

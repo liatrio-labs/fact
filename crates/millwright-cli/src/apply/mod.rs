@@ -785,10 +785,15 @@ fn finish<O: Write, E: Write>(
     let skipped = count(|outcome| matches!(outcome, Outcome::Skipped(_)));
     let blocked = count(|outcome| matches!(outcome, Outcome::Blocked(_)));
     if global.json {
-        return print_json(
+        let printed = print_json(
             &ApplyDocument::new(repository, apply_id, reports.to_vec()),
             output,
         );
+        return if printed == 0 && blocked > 0 {
+            BLOCKED
+        } else {
+            printed
+        };
     }
     let mut text = format!(
         "\nApplied {done} {} in {:.1} s.",

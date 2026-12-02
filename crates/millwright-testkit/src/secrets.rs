@@ -56,6 +56,19 @@ impl Default for Store {
     }
 }
 
+/// The `per_page` and `page` of a query, with GitHub's defaults of 30 and 1.
+fn paging(query: &str) -> (usize, usize) {
+    let number = |key: &str, default: usize| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+            .and_then(|text| text.parse().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(default)
+    };
+    (number("per_page", 30), number("page", 1))
+}
+
 fn reply(status: u16, body: &Value) -> HttpResponse {
     HttpResponse {
         status,
@@ -152,6 +165,7 @@ impl Store {
         &mut self,
         method: Method,
         rest: &str,
+        query: &str,
         body: &Value,
     ) -> HttpResponse {
         match (method, rest) {
@@ -161,12 +175,21 @@ impl Store {
                     .trim_start_matches('/')
                     .trim_end_matches("/repositories");
                 self.org.get(name).map_or_else(not_found, |secret| {
+                    let (per_page, page) = paging(query);
                     let repositories: Vec<Value> = secret
                         .repositories
                         .iter()
+                        .skip((page - 1) * per_page)
+                        .take(per_page)
                         .map(|id| json!({ "id": id }))
                         .collect();
-                    reply(200, &json!({ "repositories": repositories }))
+                    reply(
+                        200,
+                        &json!({
+                            "total_count": secret.repositories.len(),
+                            "repositories": repositories,
+                        }),
+                    )
                 })
             }
             (Method::Get, other) => {

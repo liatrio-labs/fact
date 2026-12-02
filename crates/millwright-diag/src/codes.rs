@@ -165,6 +165,9 @@ registry! {
     MW0609 = "MW0609", Error, "not a valid secret name",
         "A secret name uses capital letters, digits, and underscores, and does not start with a digit. GitHub reserves names that start with `GITHUB_`. Use a name such as `MW_ANTHROPIC_API_KEY`.";
 
+    MW0610 = "MW0610", Error, "a secret is referenced with different scopes",
+        "Two references to one secret name ask for different places: for example `scope: repo` in one agent file and `scope: org` in another. `mw secrets set NAME` writes one secret, so it cannot satisfy both, and `mw plan` would go on reporting the other as missing. Give every reference to the name the same `scope`, or use two names.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

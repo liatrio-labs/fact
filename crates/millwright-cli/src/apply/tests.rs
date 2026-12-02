@@ -683,6 +683,15 @@ fn a_missing_secret_blocks_its_step_and_names_the_command_but_the_rest_is_applie
 }
 
 #[test]
+fn a_missing_secret_still_exits_7_with_json_output() {
+    let github = bare();
+    let run = yes(&["--json"], "factory", &github);
+    assert_eq!(run.code, 7, "{}\n{}", run.out, run.err);
+    let document: serde_json::Value = serde_json::from_str(&run.out).expect("stdout is JSON");
+    assert_eq!(document["summary"]["blocked"], 1);
+}
+
+#[test]
 fn only_a_missing_secret_left_needs_no_confirmation_and_still_blocks() {
     let github = bare();
     assert_eq!(yes(&[], "factory", &github).code, 7);

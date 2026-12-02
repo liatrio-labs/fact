@@ -341,6 +341,30 @@ fn an_organization_secret_is_shared_with_this_repository_only() {
 }
 
 #[test]
+fn one_name_with_two_scopes_is_refused_before_anything_is_read_or_written() {
+    let directory = with_reference("{ secret: MW_ANTHROPIC_API_KEY, scope: org }");
+    let agents = std::path::Path::new(&directory).join(".millwright/agents");
+    let solo = std::fs::read_to_string(agents.join("solo.md")).expect("the agent file exists");
+    let other = solo
+        .replace("scope: org }", "scope: repo }")
+        .replace("trigger: intake", "trigger: solo.done");
+    assert_ne!(solo, other);
+    std::fs::write(agents.join("other.md"), other).expect("the second file is written");
+    let github = fake();
+    let run = run(
+        &["set", "MW_ANTHROPIC_API_KEY"],
+        &directory,
+        &github,
+        &mut Script::typing("new"),
+    );
+    assert_eq!(run.code, 2, "{}\n{}", run.out, run.err);
+    assert!(run.err.contains("MW0610"), "{}", run.err);
+    assert!(run.err.contains("repo, org"), "{}", run.err);
+    assert!(github.secret_value("MW_ANTHROPIC_API_KEY").is_none());
+    assert!(github.org_secret("MW_ANTHROPIC_API_KEY").is_none());
+}
+
+#[test]
 fn updating_an_organization_secret_keeps_the_repositories_it_was_shared_with() {
     let directory = with_reference("{ secret: MW_ANTHROPIC_API_KEY, scope: org }");
     let github = fake();
@@ -357,6 +381,27 @@ fn updating_an_organization_secret_keeps_the_repositories_it_was_shared_with() {
         .expect("it exists");
     assert_eq!(secret.value, "new");
     assert_eq!(secret.repositories, [5, 6, FakeGitHub::repository_id()]);
+}
+
+#[test]
+fn updating_an_organization_secret_shared_with_many_repositories_keeps_all_of_them() {
+    let directory = with_reference("{ secret: MW_ANTHROPIC_API_KEY, scope: org }");
+    let github = fake();
+    let shared: Vec<u64> = (1000..1120).collect();
+    github.put_org_secret("MW_ANTHROPIC_API_KEY", "old", "selected", &shared);
+    let run = run(
+        &["set", "MW_ANTHROPIC_API_KEY"],
+        &directory,
+        &github,
+        &mut Script::typing("new"),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    let secret = github
+        .org_secret("MW_ANTHROPIC_API_KEY")
+        .expect("it exists");
+    let mut expected = shared;
+    expected.push(FakeGitHub::repository_id());
+    assert_eq!(secret.repositories, expected);
 }
 
 #[test]

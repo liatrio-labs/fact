@@ -173,6 +173,8 @@ struct RawSecret {
 #[derive(Deserialize)]
 struct RawRepositories {
     #[serde(default)]
+    total_count: usize,
+    #[serde(default)]
     repositories: Vec<RawRepository>,
 }
 
@@ -304,10 +306,19 @@ async fn access(
             repositories: None,
         });
     }
-    let listed: RawRepositories = client
-        .get_json(&format!("{base}/{name}/repositories"))
-        .await?;
-    let mut ids: Vec<u64> = listed.repositories.into_iter().map(|r| r.id).collect();
+    let mut ids = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let listed: RawRepositories = client
+            .get_json(&format!(
+                "{base}/{name}/repositories?per_page=100&page={page}"
+            ))
+            .await?;
+        let empty = listed.repositories.is_empty();
+        ids.extend(listed.repositories.into_iter().map(|r| r.id));
+        if empty || ids.len() >= listed.total_count {
+            break;
+        }
+    }
     if !ids.contains(&repo_id) {
         ids.push(repo_id);
     }
