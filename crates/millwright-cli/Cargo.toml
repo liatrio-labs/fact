@@ -1,0 +1,18 @@
+[package]
+name = "millwright-cli"
+description = "Define your software factory as code. Plan and apply it with mw."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["cli", "github-actions", "agents", "automation", "devops"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "mw"
+path = "src/main.rs"
+
+[lints]
+workspace = true
