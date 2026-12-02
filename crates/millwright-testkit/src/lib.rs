@@ -1,0 +1,14 @@
+//! Test kit for millwright. Used only by tests.
+//!
+//! It provides fixture directories, an injected clock and ID source so that tests do not
+//! depend on time or randomness, and fakes for each provider kind (`docs/specs/0004-providers.md`).
+
+pub mod clock;
+pub mod fake;
+pub mod fixture;
+pub mod ids;
+
+pub use clock::{Clock, FixedClock};
+pub use fake::{Fake, ProviderKind};
+pub use fixture::{Fixture, FixtureError, cases, run_cases};
+pub use ids::{IdSource, SequentialIds};

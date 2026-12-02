@@ -1,0 +1,17 @@
+[package]
+name = "millwright-testkit"
+description = "Test kit for millwright: fixture directories, an injected clock and IDs, and fakes for each provider kind. Used only by tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
+publish = false
+
+[dependencies]
+thiserror = "2.0.18"
+
+[lints]
+workspace = true
