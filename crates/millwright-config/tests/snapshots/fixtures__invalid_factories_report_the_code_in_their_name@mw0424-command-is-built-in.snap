@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `command: /mw approve` is not valid
+ --> .millwright/agents/coder.md:4:21
+  |
+4 | trigger: { command: "/mw approve" }
+  |                     ^^^^^^^^^^^^^
+  |
+  = help: `/mw approve` is built in; choose another word for this command
+  = help: for the long form, run `mw explain MW0424`

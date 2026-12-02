@@ -46,10 +46,10 @@ registry! {
         "A stage can finish only with the outcomes that its outputs and gates allow. A trigger on any other outcome would never fire. Use an outcome that the source stage can produce, or add the output that produces it.";
 
     MW0404 = "MW0404", Error, "two agents triggered by the same outcome",
-        "Two agent files are triggered by the same `<id>.<outcome>`, or both by `intake`. Version 1 has no parallel stages, so both would start on one task and race. Give one of them a different trigger.";
+        "Two agent files are triggered by the same `<id>.<outcome>`. Version 1 has no parallel stages, so both would start on one task and race. Give one of them a different trigger. Two files with `trigger: intake` are reported as `MW0401`.";
 
     MW0405 = "MW0405", Error, "orphan agent file",
-        "An agent file cannot be reached from `intake`, and it has no `command`, `event`, or `schedule` trigger, so nothing starts it. Connect it to the flow, give it a trigger that starts it, or remove the file.";
+        "An agent file is not reached by any path of triggers from a stage that starts on its own (`intake`, or a `command`, `event`, or `schedule` trigger), and it does not start on its own, so nothing starts it. Connect it to the flow, give it a trigger that starts it, or remove the file. A trigger that was already reported as `MW0402` or `MW0403` is not reported again as an orphan.";
 
     MW0406 = "MW0406", Error, "trigger cycle without max-loops",
         "A cycle of triggers can run forever. Each cycle needs at least one edge with `max-loops`, which bounds how many times the cycle runs. Add `max-loops` to one edge of the cycle.";
@@ -67,7 +67,7 @@ registry! {
         "mw rejects every key that it does not know, so a typo cannot silently do nothing. The message suggests the closest key. A factory key in an agent file belongs in `_factory.md`, and an agent key at the top level of `_factory.md` belongs in an agent file. Keys that start with `x-` are ignored, so teams can attach their own metadata.";
 
     MW0411 = "MW0411", Error, "capability not supported by the adapter",
-        "The agent needs something that its provider cannot do. Examples are a hook action, a tool, an approval `wait-for`, an output kind, or a completion mode. Change the provider, or remove the feature.";
+        "The agent needs something that its provider cannot do. Examples are a Cursor agent without an `open-pr` output, because Cursor can always push its branch, and a `tools` list on Cursor, which cannot restrict tools. Later slices add hook actions, approval `wait-for` values, and completion modes. Change the provider, or remove the feature.";
 
     MW0412 = "MW0412", Warning, "trigger cycle without team-set limits",
         "A trigger cycle runs agents again and again. The team did not set limits for an agent in the cycle, either in its file or in `_factory.md` `defaults.limits`, or a limit is set to `none`. Built-in defaults then apply. Set explicit `limits` in the agent file or in `defaults.limits`.";
@@ -106,7 +106,7 @@ registry! {
         "mw looks for `.millwright/agents/` in the current directory, then in each parent up to the version-control root. Run `mw` inside the repository, pass `--dir <path>` (or `MW_DIR`) to name the directory, or create the directory with `mw init`.";
 
     MW0424 = "MW0424", Error, "setting has a value that is not allowed",
-        "The key has the right type, but the value is not one that mw accepts. Examples are a `version` other than `1`, which this mw cannot read, a factory `name` that is not lowercase letters, digits, and `-`, starting with a letter, in at most 32 characters, and a `provider` that is not an adapter in this mw. The message says what is allowed.";
+        "The key has the right type, but the value is not one that mw accepts. Examples are a `version` other than `1`, which this mw cannot read, a factory `name` that is not lowercase letters, digits, and `-`, starting with a letter, in at most 32 characters, a `provider` that is not an adapter in this mw, and a `trigger` that is not `intake` or `<agent>.<outcome>`, a `max-loops` below 1, a `command` that mw already uses, an `event` that v1 does not accept, or a `schedule` that is not five fields. The message says what is allowed.";
 
     MW0500 = "MW0500", Error, "org policy rule violated",
         "The factory breaks a rule of the org policy, such as an allowed provider or model, the required human merge, or a budget cap. The platform team owns the policy file. Change the factory to comply, or ask the platform team for a waiver.";

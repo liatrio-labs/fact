@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `max-loops` must be at least 1
+ --> .millwright/agents/coder.md:4:41
+  |
+4 | trigger: { on: planner.done, max-loops: 0 }
+  |                                         ^
+  |
+  = help: write the number of times the edge may fire, such as `max-loops: 3`
+  = help: for the long form, run `mw explain MW0424`

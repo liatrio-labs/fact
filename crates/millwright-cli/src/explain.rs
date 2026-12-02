@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use millwright_diag::{CodeInfo, Diagnostic, Severity, code, codes};
+use millwright_diag::{CodeInfo, Diagnostic, Severity, code, codes, wrap};
 use serde::Serialize;
 
 use crate::cli::ExplainArgs;
@@ -47,26 +47,6 @@ pub(crate) fn run<O: Write, E: Write>(
         body
     ));
     0
-}
-
-/// Wraps each paragraph of `text` to `width` columns, at word boundaries. A word longer than
-/// `width` stays on a line of its own.
-fn wrap(text: &str, width: usize) -> String {
-    let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
-                lines.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        lines.push(line);
-    }
-    lines.join("\n")
 }
 
 fn print_json<O: Write, E: Write>(info: &CodeInfo, output: &mut Output<O, E>) -> u8 {
@@ -147,25 +127,6 @@ mod tests {
         assert_eq!(value["mw_version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(value["code"], "MW-S009");
         assert_eq!(value["severity"], "warning");
-    }
-
-    #[test]
-    fn wrap_breaks_only_between_words() {
-        let text = "one two three four five six seven eight nine ten";
-        let wrapped = wrap(text, 16);
-        assert_eq!(
-            wrapped,
-            "one two three\nfour five six\nseven eight nine\nten"
-        );
-        assert!(wrapped.lines().all(|line| line.chars().count() <= 16));
-    }
-
-    #[test]
-    fn wrap_keeps_a_long_word_whole_and_paragraphs_apart() {
-        assert_eq!(
-            wrap("a verylongwordhere b\n\nc", 8),
-            "a\nverylongwordhere\nb\n\nc"
-        );
     }
 
     #[test]

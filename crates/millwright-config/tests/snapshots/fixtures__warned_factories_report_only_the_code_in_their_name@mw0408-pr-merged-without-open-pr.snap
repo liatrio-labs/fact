@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr` output
+ --> .millwright/agents/coder.md:6:12
+  |
+6 |   after: { wait-for: pr-merged }
+  |            ^^^^^^^^
+  |
+  = help: add an `open-pr` output to the stage that writes the change, or choose another `wait-for`
+  = help: for the long form, run `mw explain MW0408`

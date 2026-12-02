@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0411]: `cursor` cannot restrict `tools`
+ --> .millwright/agents/coder.md:7:1
+  |
+7 | tools: [Read]
+  | ^^^^^
+  |
+  = note: the Cloud Agents API has no tool allowlist
+  = help: remove `tools`, or choose `claude-code-action`, which can restrict tools
+  = help: for the long form, run `mw explain MW0411`

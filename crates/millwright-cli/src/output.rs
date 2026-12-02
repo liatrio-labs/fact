@@ -8,7 +8,7 @@
 use std::io::{self, IsTerminal, Stderr, Stdout, Write};
 
 use anstream::AutoStream;
-use millwright_diag::{Diagnostic, Style, human};
+use millwright_diag::{Diagnostic, Style, human_wrapped};
 
 use crate::cli::ColorWhen;
 
@@ -18,6 +18,7 @@ pub(crate) struct Output<O: Write, E: Write> {
     out: O,
     err: E,
     width: Option<usize>,
+    err_width: Option<usize>,
 }
 
 /// Output on the real stdout and stderr.
@@ -27,16 +28,23 @@ impl StdOutput {
     /// Streams on the process stdout and stderr with the chosen color mode.
     pub(crate) fn std(color: ColorWhen) -> Self {
         let choice = anstream_choice(color);
-        let width = io::stdout()
-            .is_terminal()
-            .then(terminal_size::terminal_size)
-            .flatten()
-            .map(|(terminal_size::Width(columns), _)| usize::from(columns));
+        let columns = |is_terminal: bool, size: Option<(terminal_size::Width, _)>| {
+            size.filter(|_| is_terminal)
+                .map(|(terminal_size::Width(columns), _)| usize::from(columns))
+        };
+        let width = columns(
+            io::stdout().is_terminal(),
+            terminal_size::terminal_size_of(io::stdout()),
+        );
+        let err_width = columns(
+            io::stderr().is_terminal(),
+            terminal_size::terminal_size_of(io::stderr()),
+        );
         Self::new(
             AutoStream::new(io::stdout(), choice),
             AutoStream::new(io::stderr(), choice),
         )
-        .with_width(width)
+        .with_widths(width, err_width)
     }
 }
 
@@ -46,11 +54,13 @@ impl<O: Write, E: Write> Output<O, E> {
             out,
             err,
             width: None,
+            err_width: None,
         }
     }
 
-    fn with_width(mut self, width: Option<usize>) -> Self {
+    fn with_widths(mut self, width: Option<usize>, err_width: Option<usize>) -> Self {
         self.width = width;
+        self.err_width = err_width;
         self
     }
 
@@ -72,9 +82,15 @@ impl<O: Write, E: Write> Output<O, E> {
     }
 
     /// Print a diagnostic on stderr. It is always rendered with styling; `anstream` strips
-    /// the styling when the stream is not a terminal or color is off.
+    /// the styling when the stream is not a terminal or color is off. Notes and help wrap to
+    /// the width of stderr when it is a terminal, and stay whole otherwise.
     pub(crate) fn diagnostic(&mut self, diagnostic: &Diagnostic) {
-        writeln!(self.err, "{}", human(diagnostic, Style::Styled)).ok();
+        writeln!(
+            self.err,
+            "{}",
+            human_wrapped(diagnostic, Style::Styled, self.err_width)
+        )
+        .ok();
     }
 }
 
@@ -142,5 +158,30 @@ mod tests {
         let rendered = text(output.err);
         assert!(rendered.contains('\u{1b}'));
         assert!(rendered.contains("error"));
+    }
+
+    #[test]
+    fn a_diagnostic_wraps_to_the_width_of_stderr_and_stays_whole_otherwise() {
+        let long = Diagnostic::new(&codes::MW0002, "`mw plan` is not yet implemented").help(
+            "see docs/roadmap.md for the slice that builds this command and the order of the slices",
+        );
+        let mut narrow = captured(ColorWhen::Never).with_widths(None, Some(60));
+        narrow.diagnostic(&long);
+        let wrapped = text(narrow.err);
+        assert!(
+            wrapped.lines().all(|line| line.chars().count() <= 60),
+            "{wrapped}"
+        );
+        assert!(
+            wrapped.contains("\n         command and the order of the slices\n"),
+            "{wrapped}"
+        );
+
+        let mut piped = captured(ColorWhen::Never);
+        piped.diagnostic(&long);
+        assert!(
+            text(piped.err)
+                .contains("slice that builds this command and the order of the slices\n")
+        );
     }
 }

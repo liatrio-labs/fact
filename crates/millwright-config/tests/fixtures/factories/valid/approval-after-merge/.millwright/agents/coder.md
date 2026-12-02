@@ -1,0 +1,10 @@
+---
+description: Implement and open a pull request.
+provider: claude-code-action
+trigger: intake
+outputs:
+  open-pr: { max: 1 }
+approval:
+  after: { wait-for: pr-merged }
+---
+Do the work.

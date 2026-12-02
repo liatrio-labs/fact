@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0402]: unknown agent `designer` in trigger
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: designer.done
+  |          ^^^^^^^^^^^^^
+  |
+  = help: the agents are: coder, planner
+  = help: for the long form, run `mw explain MW0402`

@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0403]: `planner` cannot end with `changes-requested`
+ --> .millwright/agents/coder.md:4:10
+  |
+4 | trigger: planner.changes-requested
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: for the long form, run `mw explain MW0403`
