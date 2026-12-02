@@ -1,0 +1,574 @@
+//! `mw apply`: make GitHub match the plan (`docs/specs/0003-cli-ux.md`, "`mw apply`").
+//!
+//! It computes a fresh plan, prints it, and asks once. It then runs the steps in order, one line
+//! each, and updates the inventory after every step so that an interrupted apply resumes by
+//! running again. This slice applies labels. Files, secrets, and the app come in later slices.
+
+mod clock;
+mod document;
+mod prompt;
+
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write;
+use std::time::{Duration, Instant, SystemTime};
+
+use millwright_adapters::github::RepoRole;
+use millwright_adapters::http::block_on;
+use millwright_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
+use millwright_adapters::plan::{Action, Desired, labels};
+use millwright_config::plan::FactoryShape;
+use millwright_diag::{Diagnostic, codes};
+
+use self::document::ApplyDocument;
+pub(crate) use self::prompt::{LivePrompter, Prompter};
+use crate::auth::AuthDeps;
+use crate::cli::{ApplyArgs, GlobalArgs};
+use crate::commands;
+use crate::output::Output;
+use crate::plan::document::{PlanDocument, rfc3339};
+use crate::plan::{self, Computed, Remote, remote_failure};
+use crate::policy::home_repo;
+
+const USAGE: u8 = 2;
+const AUTH_ERROR: u8 = 4;
+/// A prerequisite is missing: no network, or a step that cannot run yet.
+const BLOCKED: u8 = 7;
+const STALE_PLAN: u8 = 9;
+const RUNTIME: u8 = 1;
+const INCOMPLETE: u8 = 6;
+/// A journal this young may belong to an apply that is still running.
+const FRESH_JOURNAL_SECONDS: u64 = 15 * 60;
+
+/// Run `mw apply` and return the process exit code.
+pub(crate) fn run<O: Write, E: Write>(
+    args: &ApplyArgs,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let mut prompter = LivePrompter::new(global);
+    run_with_deps(args, global, &AuthDeps::live(), &mut prompter, output)
+}
+
+pub(crate) fn run_with_deps<O: Write, E: Write>(
+    args: &ApplyArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    prompter: &mut dyn Prompter,
+    output: &mut Output<O, E>,
+) -> u8 {
+    if args.pr {
+        return commands::not_implemented("mw apply --pr", output);
+    }
+    plan::with_factory(global, output, |found, resolved, shape, graph, output| {
+        if args.skip_remote {
+            output.hint("  Nothing to write: this mw applies labels, which are remote.");
+            return 0;
+        }
+        if global.offline {
+            output.diagnostic(
+                &Diagnostic::new(
+                    &codes::MW0707,
+                    "`mw apply` changes GitHub and cannot run offline",
+                )
+                .help("run it without --offline; `mw plan --staged` works offline"),
+            );
+            return BLOCKED;
+        }
+        let Some(repo) = home_repo(&found.dir, global.repo.as_deref()) else {
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0003, "cannot tell which repository to apply to").help(
+                    "pass --repo owner/name, or run mw in a checkout that has an `origin` remote",
+                ),
+            );
+            return RUNTIME;
+        };
+        let session = Session {
+            args,
+            global,
+            deps,
+            repo: &repo,
+            shape,
+            graph,
+            findings: &resolved.report.findings,
+        };
+        session.run(prompter, output)
+    })
+}
+
+struct Session<'a> {
+    args: &'a ApplyArgs,
+    global: &'a GlobalArgs,
+    deps: &'a AuthDeps,
+    repo: &'a millwright_config::policy::RepoName,
+    shape: &'a FactoryShape,
+    graph: &'a millwright_config::graph::Graph,
+    findings: &'a [Diagnostic],
+}
+
+impl Session<'_> {
+    fn run<O: Write, E: Write>(
+        &self,
+        prompter: &mut dyn Prompter,
+        output: &mut Output<O, E>,
+    ) -> u8 {
+        let client = match plan::client(self.global, self.deps) {
+            Ok(client) => client,
+            Err((diagnostic, exit)) => {
+                output.diagnostic(&diagnostic);
+                return exit;
+            }
+        };
+        let read_started = Instant::now();
+        let remote = plan::read_remote(&client.client, self.repo, false);
+        for line in client.traces() {
+            output.hint(&line);
+        }
+        let remote = match remote {
+            Ok(remote) => remote,
+            Err((diagnostic, exit)) => {
+                output.diagnostic(&diagnostic);
+                return exit;
+            }
+        };
+        output.hint(&plan::read_line(self.repo, read_started, &client.client));
+
+        let computed = Computed::new(self.shape, &remote, &self.args.target, false);
+        let repository = self.repo.to_string();
+        let model = computed.model(&repository, self.shape, false, self.global.verbose);
+        let json = self.global.json;
+        if !json {
+            plan::print_lines(&plan::render::human_before_apply(&model), true, output);
+        }
+        if !computed.plan.has_changes() {
+            self.tidy_journal(&client.client, &remote);
+            if json {
+                return print_json(&ApplyDocument::new(&repository, "", Vec::new()), output);
+            }
+            return 0;
+        }
+        if let Some(path) = &self.args.plan
+            && let Some(code) = self.check_saved_plan(path, &model, output)
+        {
+            return code;
+        }
+        if remote.role.is_some_and(|role| role < RepoRole::Write) {
+            output.diagnostic(
+                &Diagnostic::new(
+                    &codes::MW0604,
+                    "the credential cannot write to the repository",
+                )
+                .note(format!(
+                    "{repository} gives it {} access",
+                    remote.role.map_or("no", RepoRole::as_str)
+                ))
+                .help("use a token with write access, or ask an owner of the repository to apply"),
+            );
+            return AUTH_ERROR;
+        }
+
+        let now = self.deps.clock.now();
+        if let Some(code) = self.check_journal(&remote, now, prompter, output) {
+            return code;
+        }
+        let steps = self.steps(&computed, &remote);
+        let count = steps
+            .iter()
+            .filter(|step| step.change.action != Action::Blocked)
+            .count();
+        if !self.global.yes {
+            if !prompter.interactive() {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0605, "apply needs a person to confirm")
+                        .note("there is no terminal to ask on, or prompts are turned off")
+                        .help("review the plan with `mw plan`, then run `mw apply --yes`"),
+                );
+                return USAGE;
+            }
+            let question = format!(
+                "Apply {count} {} to {repository}?",
+                if count == 1 { "change" } else { "changes" }
+            );
+            if !prompter.confirm(&question) {
+                output.hint("  Cancelled. Nothing was written.");
+                return RUNTIME;
+            }
+        }
+        let steps = Self::agree_to_adoptions(steps, prompter);
+        self.write(&client.client, &remote, &steps, now, output)
+    }
+
+    /// With nothing to do, a journal from a stopped apply no longer says anything true. This
+    /// removes it, quietly, when it is old enough that no other apply can still be using it.
+    fn tidy_journal(&self, client: &millwright_adapters::github::GitHubClient, remote: &Remote) {
+        let Some(journal) = remote
+            .inventory
+            .as_ref()
+            .and_then(|found| found.journal.as_ref())
+        else {
+            return;
+        };
+        let now = self.deps.clock.now();
+        let fresh = clock::age(&journal.started_at, now)
+            .is_none_or(|seconds| seconds < FRESH_JOURNAL_SECONDS);
+        if fresh || remote.role.is_some_and(|role| role < RepoRole::Write) {
+            return;
+        }
+        let Ok(Ok(user)) = block_on(client.authenticated_user()) else {
+            return;
+        };
+        let apply_id = clock::apply_id(now, &self.repo.to_string());
+        let factory = self.shape.name.clone().unwrap_or_default();
+        let context = Context {
+            owner: self.repo.owner(),
+            repo: self.repo.name(),
+            factory: &factory,
+            by: &user.login,
+            apply_id: &apply_id,
+            mw_version: env!("CARGO_PKG_VERSION"),
+        };
+        let clock = self.deps.clock.clone();
+        let stamp = move || rfc3339(clock.now());
+        block_on(apply::clear_journal(client, &context, &stamp)).ok();
+    }
+
+    fn steps(&self, computed: &Computed, remote: &Remote) -> Vec<Step> {
+        let wanted: Vec<_> = self.shape.labels.iter().map(plan::wanted).collect();
+        let desired: Vec<Desired> = labels::desired(&wanted);
+        computed
+            .plan
+            .changes
+            .iter()
+            .map(|change| Step {
+                want: desired
+                    .iter()
+                    .find(|want| want.address.key() == change.address.key())
+                    .cloned(),
+                adopt: change.action == Action::Adopt
+                    && self
+                        .args
+                        .adopt
+                        .iter()
+                        .any(|pattern| change.address.matches(pattern)),
+                id: remote
+                    .labels
+                    .iter()
+                    .find(|label| label.name == change.address.name())
+                    .and_then(|label| label.node_id.clone()),
+                change: change.clone(),
+            })
+            .collect()
+    }
+
+    /// `--yes` does not adopt. A person adopts each resource with `--adopt`, or says yes to it.
+    fn agree_to_adoptions(mut steps: Vec<Step>, prompter: &mut dyn Prompter) -> Vec<Step> {
+        if !prompter.interactive() {
+            return steps;
+        }
+        for step in &mut steps {
+            if step.change.action == Action::Adopt && !step.adopt {
+                let question = format!(
+                    "Adopt {}? mw adds its marker to it and manages it from now on.",
+                    step.change.address.short()
+                );
+                step.adopt = prompter.confirm(&question);
+            }
+        }
+        steps
+    }
+
+    fn check_saved_plan<O: Write, E: Write>(
+        &self,
+        path: &std::path::Path,
+        model: &crate::plan::document::Model<'_>,
+        output: &mut Output<O, E>,
+    ) -> Option<u8> {
+        let saved: serde_json::Value = match fs::read_to_string(path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+        {
+            Ok(saved) => saved,
+            Err(error) => {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0003, "cannot read the saved plan")
+                        .note(format!("{}: {error}", path.display()))
+                        .help("save one with `mw plan --out <file>`"),
+                );
+                return Some(USAGE);
+            }
+        };
+        let fresh = serde_json::to_value(PlanDocument::new(
+            model,
+            self.graph,
+            self.deps.clock.now(),
+            self.findings,
+        ))
+        .unwrap_or(serde_json::Value::Null);
+        let same = [
+            "schema",
+            "repository",
+            "graph_digest",
+            "changes",
+            "observed",
+        ]
+        .iter()
+        .all(|key| saved.get(key) == fresh.get(key));
+        if same {
+            return None;
+        }
+        output.diagnostic(
+            &Diagnostic::new(&codes::MW0603, "the saved plan is out of date")
+                .note(format!(
+                    "{} no longer says what apply would do to {}",
+                    path.display(),
+                    model.repository
+                ))
+                .help("run `mw plan --out <file>` again, review it, and apply the new file"),
+        );
+        Some(STALE_PLAN)
+    }
+
+    fn check_journal<O: Write, E: Write>(
+        &self,
+        remote: &Remote,
+        now: SystemTime,
+        prompter: &mut dyn Prompter,
+        output: &mut Output<O, E>,
+    ) -> Option<u8> {
+        let journal = remote.inventory.as_ref()?.journal.as_ref()?;
+        let age = clock::age(&journal.started_at, now);
+        let progress = format!("{} of {} steps", journal.done.len(), journal.planned.len());
+        let fresh = age.is_some_and(|seconds| seconds < FRESH_JOURNAL_SECONDS);
+        let when = age.map_or_else(|| "an unknown time ago".to_owned(), clock::ago);
+        if !fresh {
+            output.hint(&format!(
+                "  The previous apply by {} stopped after {progress}, {when}. Finished steps are not repeated.",
+                journal.by
+            ));
+            return None;
+        }
+        output.hint(&format!(
+            "  Another apply may be running: {} by {} started {when} and has done {progress}.",
+            journal.apply_id, journal.by
+        ));
+        if self.global.yes {
+            return None;
+        }
+        if prompter.interactive() && prompter.confirm("Continue anyway?") {
+            return None;
+        }
+        output.hint("  Stopped. Run mw apply again when the other apply is done.");
+        Some(RUNTIME)
+    }
+
+    fn write<O: Write, E: Write>(
+        &self,
+        client: &millwright_adapters::github::GitHubClient,
+        remote: &Remote,
+        steps: &[Step],
+        now: SystemTime,
+        output: &mut Output<O, E>,
+    ) -> u8 {
+        let started = self.deps.clock.now();
+        let by = match block_on(client.authenticated_user()) {
+            Ok(Ok(user)) => user.login,
+            Ok(Err(error)) => return fail(&remote_failure(&error), output),
+            Err(error) => {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
+                        .note(error.to_string()),
+                );
+                return RUNTIME;
+            }
+        };
+        let apply_id = clock::apply_id(now, &self.repo.to_string());
+        let factory = self.shape.name.clone().unwrap_or_default();
+        let context = Context {
+            owner: self.repo.owner(),
+            repo: self.repo.name(),
+            factory: &factory,
+            by: &by,
+            apply_id: &apply_id,
+            mw_version: env!("CARGO_PKG_VERSION"),
+        };
+        let entries = remote
+            .inventory
+            .as_ref()
+            .map(|inventory| inventory.entries.clone())
+            .unwrap_or_default();
+        let width = steps
+            .iter()
+            .map(|step| step.change.address.short().len())
+            .max()
+            .unwrap_or(0);
+        output.hint("");
+        let clock = self.deps.clock.clone();
+        let stamp = move || rfc3339(clock.now());
+        let json = self.global.json;
+        let mut shown = |report: &StepReport| {
+            let text = line(report, width);
+            if json {
+                output.hint(&text);
+            } else {
+                output.result(&text);
+            }
+        };
+        let outcome = block_on(apply::run(
+            client, &context, steps, &entries, &stamp, &mut shown,
+        ));
+        let repository = self.repo.to_string();
+        match outcome {
+            Ok(Ok(reports)) => {
+                let took = self
+                    .deps
+                    .clock
+                    .now()
+                    .duration_since(started)
+                    .unwrap_or(Duration::ZERO);
+                finish(&repository, &apply_id, &reports, took, self.global, output)
+            }
+            Ok(Err((error, reports))) => {
+                Self::stopped(&error, &reports, steps, output);
+                INCOMPLETE
+            }
+            Err(error) => {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
+                        .note(error.to_string()),
+                );
+                RUNTIME
+            }
+        }
+    }
+
+    fn stopped<O: Write, E: Write>(
+        error: &ApplyError,
+        reports: &[StepReport],
+        steps: &[Step],
+        output: &mut Output<O, E>,
+    ) {
+        let diagnostic = match error {
+            ApplyError::GitHub(error) => *remote_failure(error).0,
+            ApplyError::NotOwned(name) => Diagnostic::new(
+                &codes::MW0602,
+                format!("label `{name}` exists and mw did not create it"),
+            )
+            .help("run `mw apply --adopt` with its address to let mw manage it, or rename it in the agent files"),
+            other => Diagnostic::new(&codes::MW0003, "apply stopped").note(other.to_string()),
+        };
+        output.diagnostic(&diagnostic);
+        let done = reports
+            .iter()
+            .filter(|report| matches!(report.outcome, Outcome::Done(_)))
+            .count();
+        let total = steps
+            .iter()
+            .filter(|step| !matches!(step.change.action, Action::Blocked | Action::Manual))
+            .count();
+        output.hint(&format!(
+            "  Apply stopped after {done} of {total} steps. Run `mw apply` again to continue; finished steps are not repeated."
+        ));
+    }
+}
+
+fn fail<O: Write, E: Write>(failure: &(Box<Diagnostic>, u8), output: &mut Output<O, E>) -> u8 {
+    output.diagnostic(&failure.0);
+    failure.1
+}
+
+fn line(report: &StepReport, width: usize) -> String {
+    let (mark, verb, detail) = match (&report.outcome, report.action) {
+        (Outcome::Done(note), action) => ("✓", verb(action), note.as_str()),
+        (Outcome::Skipped(why), action) => ("–", skipped_verb(action), why.as_str()),
+        (Outcome::Blocked(why), _) => ("!", "blocked", why.as_str()),
+    };
+    let name = format!("{} {}", report.address.kind(), report.address.name());
+    if detail.is_empty() {
+        format!("  {mark} {verb:<8} {name}")
+    } else {
+        format!("  {mark} {verb:<8} {name:<width$}   {detail}")
+    }
+}
+
+fn verb(action: Action) -> &'static str {
+    match action {
+        Action::Create => "create",
+        Action::Update => "update",
+        Action::Delete => "delete",
+        Action::Adopt => "adopt",
+        Action::Release => "release",
+        Action::Reclaim => "reclaim",
+        Action::Blocked => "blocked",
+        Action::Manual => "manual",
+    }
+}
+
+fn skipped_verb(action: Action) -> &'static str {
+    match action {
+        Action::Adopt => "adopt",
+        Action::Manual => "manual",
+        _ => "skip",
+    }
+}
+
+fn finish<O: Write, E: Write>(
+    repository: &str,
+    apply_id: &str,
+    reports: &[StepReport],
+    took: Duration,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let count = |wanted: fn(&Outcome) -> bool| {
+        reports
+            .iter()
+            .filter(|report| wanted(&report.outcome))
+            .count()
+    };
+    let done = count(|outcome| matches!(outcome, Outcome::Done(_)));
+    let skipped = count(|outcome| matches!(outcome, Outcome::Skipped(_)));
+    let blocked = count(|outcome| matches!(outcome, Outcome::Blocked(_)));
+    if global.json {
+        return print_json(
+            &ApplyDocument::new(repository, apply_id, reports.to_vec()),
+            output,
+        );
+    }
+    let mut text = format!(
+        "\nApplied {done} {} in {:.1} s.",
+        if done == 1 { "change" } else { "changes" },
+        took.as_secs_f64()
+    );
+    if skipped > 0 {
+        let _ = write!(text, " {skipped} skipped.");
+    }
+    if blocked > 0 {
+        let _ = write!(text, " {blocked} blocked.");
+    }
+    output.result(&text);
+    if blocked > 0 {
+        output.hint("  Fix what blocks them, then run `mw apply` again.");
+        return BLOCKED;
+    }
+    output.hint("  Next: `mw plan` should now show no changes.");
+    0
+}
+
+fn print_json<O: Write, E: Write>(document: &ApplyDocument, output: &mut Output<O, E>) -> u8 {
+    match serde_json::to_string_pretty(document) {
+        Ok(text) => {
+            output.result(&text);
+            0
+        }
+        Err(error) => {
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0003, "could not write the result as JSON")
+                    .note(error.to_string()),
+            );
+            RUNTIME
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

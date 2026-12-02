@@ -1,3 +1,3 @@
 bin.name = "mw"
-args = ["--json", "apply"]
+args = ["--json", "apply", "--pr"]
 status.code = 1

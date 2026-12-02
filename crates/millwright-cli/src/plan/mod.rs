@@ -5,8 +5,8 @@
 //! repository, the inventory, the labels, and the factory files on the default branch with
 //! `GET` requests, and prints the difference. `--staged` and `--explain` read nothing remote.
 
-mod document;
-mod render;
+pub(crate) mod document;
+pub(crate) mod render;
 
 use std::fs;
 use std::io::Write;
@@ -34,7 +34,7 @@ use crate::cli::{GlobalArgs, PlanArgs, PlanFormat};
 use crate::commands;
 use crate::output::Output;
 use crate::policy::home_repo;
-use crate::validate;
+use crate::validate::{self, Discovered};
 
 /// Exit code for a usage mistake, such as an agent that does not exist.
 const USAGE: u8 = 2;
@@ -69,6 +69,18 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     if args.item.is_some() {
         return commands::not_implemented("mw plan --staged --item", output);
     }
+    with_factory(global, output, |found, resolved, shape, graph, output| {
+        plan_factory(args, global, deps, (found, resolved, shape, graph), output)
+    })
+}
+
+/// Finds and validates the factory, and runs `then` with what it found when the files have no
+/// errors and a flow. Prints the findings and returns the exit code when they do not.
+pub(crate) fn with_factory<O: Write, E: Write>(
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+    then: impl FnOnce(&Discovered, &Resolved, &FactoryShape, &Graph, &mut Output<O, E>) -> u8,
+) -> u8 {
     let started = Instant::now();
     let found = match validate::find(global) {
         Ok(found) => found,
@@ -106,6 +118,16 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         plural(found.files.len(), "file", "files"),
         started.elapsed().as_millis()
     ));
+    then(&found, &resolved, shape, graph, output)
+}
+
+fn plan_factory<O: Write, E: Write>(
+    args: &PlanArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    (found, resolved, shape, graph): (&Discovered, &Resolved, &FactoryShape, &Graph),
+    output: &mut Output<O, E>,
+) -> u8 {
     let format = if global.json {
         PlanFormat::Json
     } else {
@@ -116,7 +138,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         return staged(shape, format, output);
     }
     if let Some(agent) = &args.explain {
-        return explain(agent, &resolved, format, output);
+        return explain(agent, resolved, format, output);
     }
     if global.offline {
         output.diagnostic(
@@ -147,6 +169,62 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         format,
     };
     session.run(output)
+}
+
+/// The plan and what it was compared with.
+pub(crate) struct Computed {
+    pub(crate) baseline: Baseline,
+    pub(crate) plan: Plan,
+    authority: Vec<millwright_config::plan::AuthorityChange>,
+    permissions: Vec<document::PermissionChange>,
+}
+
+impl Computed {
+    pub(crate) fn new(
+        shape: &FactoryShape,
+        remote: &Remote,
+        targets: &[String],
+        refresh_only: bool,
+    ) -> Self {
+        let baseline = baseline_of(remote, refresh_only);
+        let plan = plan_of(shape, remote, targets, refresh_only);
+        let (authority, permissions) = match &baseline {
+            Baseline::Known(before) => (
+                authority_changes(before, shape),
+                permission_changes(Some(before), shape),
+            ),
+            Baseline::New => (
+                authority_changes(&empty(shape), shape),
+                permission_changes(None, shape),
+            ),
+            Baseline::Unknown { .. } | Baseline::Skipped => (Vec::new(), Vec::new()),
+        };
+        Self {
+            baseline,
+            plan,
+            authority,
+            permissions,
+        }
+    }
+
+    pub(crate) fn model<'a>(
+        &'a self,
+        repository: &'a str,
+        shape: &'a FactoryShape,
+        refresh_only: bool,
+        verbose: u8,
+    ) -> Model<'a> {
+        Model {
+            repository,
+            shape,
+            baseline: &self.baseline,
+            authority: self.authority.clone(),
+            permissions: self.permissions.clone(),
+            plan: &self.plan,
+            refresh_only,
+            verbose,
+        }
+    }
 }
 
 /// What a plan against GitHub needs, once the files are valid.
@@ -184,30 +262,20 @@ impl Session<'_> {
         };
         output.hint(&read_line(self.repo, read_started, &client.client));
 
-        let baseline = baseline_of(&remote, self.args.refresh_only);
-        let plan = plan_of(self.shape, &remote, self.args);
-        let (authority, permissions) = match &baseline {
-            Baseline::Known(before) => (
-                authority_changes(before, self.shape),
-                permission_changes(Some(before), self.shape),
-            ),
-            Baseline::New => (
-                authority_changes(&empty(self.shape), self.shape),
-                permission_changes(None, self.shape),
-            ),
-            Baseline::Unknown { .. } | Baseline::Skipped => (Vec::new(), Vec::new()),
-        };
+        let computed = Computed::new(
+            self.shape,
+            &remote,
+            &self.args.target,
+            self.args.refresh_only,
+        );
         let repository = self.repo.to_string();
-        let model = Model {
-            repository: &repository,
-            shape: self.shape,
-            baseline: &baseline,
-            authority,
-            permissions,
-            plan: &plan,
-            refresh_only: self.args.refresh_only,
-            verbose: self.global.verbose,
-        };
+        let model = computed.model(
+            &repository,
+            self.shape,
+            self.args.refresh_only,
+            self.global.verbose,
+        );
+        let plan = &computed.plan;
         let document = PlanDocument::new(&model, self.graph, self.deps.clock.now(), self.findings);
         if let Some(path) = &self.args.out
             && let Err(code) = save(path, &document, output)
@@ -219,8 +287,8 @@ impl Session<'_> {
                 Ok(text) => output.result(&text),
                 Err(error) => return json_failure(&error, output),
             },
-            PlanFormat::Human => print(&render::human(&model), true, output),
-            PlanFormat::Markdown => print(&render::markdown(&model), false, output),
+            PlanFormat::Human => print_lines(&render::human(&model), true, output),
+            PlanFormat::Markdown => print_lines(&render::markdown(&model), false, output),
         }
         if self.args.exit_code && plan.has_changes() {
             CHANGES
@@ -234,7 +302,11 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
 }
 
-fn print<O: Write, E: Write>(lines: &[String], fit: bool, output: &mut Output<O, E>) {
+pub(crate) fn print_lines<O: Write, E: Write>(
+    lines: &[String],
+    fit: bool,
+    output: &mut Output<O, E>,
+) {
     let end = lines
         .iter()
         .rposition(|line| !line.is_empty())
@@ -292,11 +364,11 @@ fn staged<O: Write, E: Write>(
             Err(error) => json_failure(&error, output),
         },
         PlanFormat::Human => {
-            print(&render::staged_human(shape), true, output);
+            print_lines(&render::staged_human(shape), true, output);
             0
         }
         PlanFormat::Markdown => {
-            print(&render::staged_markdown(shape), false, output);
+            print_lines(&render::staged_markdown(shape), false, output);
             0
         }
     }
@@ -378,13 +450,13 @@ fn settings_of(agent: &EffectiveAgent) -> Vec<ExplainSetting> {
 }
 
 /// A GitHub client and the lines it traced.
-struct Client {
-    client: GitHubClient,
+pub(crate) struct Client {
+    pub(crate) client: GitHubClient,
     traces: Arc<Mutex<Vec<String>>>,
 }
 
 impl Client {
-    fn traces(&self) -> Vec<String> {
+    pub(crate) fn traces(&self) -> Vec<String> {
         self.traces
             .lock()
             .map(|guard| guard.clone())
@@ -392,7 +464,10 @@ impl Client {
     }
 }
 
-fn client(global: &GlobalArgs, deps: &AuthDeps) -> Result<Client, (Box<Diagnostic>, u8)> {
+pub(crate) fn client(
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+) -> Result<Client, (Box<Diagnostic>, u8)> {
     let resolved = resolve_github_token(deps.env.as_ref(), deps.store.as_ref(), deps.gh.as_ref())
         .map_err(|error| (Box::new(error.to_diagnostic()), AUTH_ERROR))?;
     let transport = deps
@@ -416,14 +491,15 @@ fn client(global: &GlobalArgs, deps: &AuthDeps) -> Result<Client, (Box<Diagnosti
 }
 
 /// What was read from GitHub.
-struct Remote {
+pub(crate) struct Remote {
     default_branch: String,
-    inventory: Option<Inventory>,
-    labels: Vec<Label>,
+    pub(crate) role: Option<millwright_adapters::github::RepoRole>,
+    pub(crate) inventory: Option<Inventory>,
+    pub(crate) labels: Vec<Label>,
     files: Vec<baseline::File>,
 }
 
-fn read_remote(
+pub(crate) fn read_remote(
     client: &GitHubClient,
     repo: &RepoName,
     refresh_only: bool,
@@ -446,6 +522,7 @@ fn read_remote(
         };
         Ok::<_, InventoryError>(Remote {
             default_branch: info.default_branch,
+            role: info.permissions,
             inventory,
             labels,
             files,
@@ -454,8 +531,11 @@ fn read_remote(
     match outcome {
         Ok(Ok(remote)) => Ok(remote),
         Ok(Err(InventoryError::GitHub(error))) => Err(remote_failure(&error)),
-        Ok(Err(InventoryError::Malformed(message))) => Err((
-            Box::new(Diagnostic::new(&codes::MW0601, "the inventory cannot be read").note(message)),
+        Ok(Err(other)) => Err((
+            Box::new(
+                Diagnostic::new(&codes::MW0601, "the inventory cannot be read")
+                    .note(other.to_string()),
+            ),
             RUNTIME,
         )),
         Err(error) => Err((
@@ -468,7 +548,7 @@ fn read_remote(
     }
 }
 
-fn remote_failure(error: &GitHubError) -> (Box<Diagnostic>, u8) {
+pub(crate) fn remote_failure(error: &GitHubError) -> (Box<Diagnostic>, u8) {
     let mut diagnostic = error.to_diagnostic();
     if error.status() == Some(404) {
         diagnostic = diagnostic
@@ -482,7 +562,7 @@ fn remote_failure(error: &GitHubError) -> (Box<Diagnostic>, u8) {
     (Box::new(diagnostic), exit)
 }
 
-fn read_line(repo: &RepoName, started: Instant, client: &GitHubClient) -> String {
+pub(crate) fn read_line(repo: &RepoName, started: Instant, client: &GitHubClient) -> String {
     let stats = client.stats();
     let seconds = started.elapsed().as_secs_f64();
     let remaining = stats
@@ -544,7 +624,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
     }
 }
 
-fn plan_of(shape: &FactoryShape, remote: &Remote, args: &PlanArgs) -> Plan {
+fn plan_of(shape: &FactoryShape, remote: &Remote, targets: &[String], refresh_only: bool) -> Plan {
     let wanted: Vec<Wanted> = shape.labels.iter().map(wanted).collect();
     let entries = remote
         .inventory
@@ -556,14 +636,14 @@ fn plan_of(shape: &FactoryShape, remote: &Remote, args: &PlanArgs) -> Plan {
         &labels::found(&remote.labels),
         &entries,
     );
-    plan.retain_targets(&args.target);
-    if args.refresh_only {
+    plan.retain_targets(targets);
+    if refresh_only {
         plan.retain_drift();
     }
     plan
 }
 
-fn wanted(label: &LabelWant) -> Wanted {
+pub(crate) fn wanted(label: &LabelWant) -> Wanted {
     Wanted {
         name: label.name.clone(),
         purpose: match &label.role {

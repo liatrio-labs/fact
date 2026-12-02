@@ -1,107 +1,21 @@
 //! `mw plan` end to end: real factory files, a replayed GitHub, and the printed result.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
 
 use anstream::{AutoStream, ColorChoice};
 use clap::Parser;
-use millwright_adapters::auth::{
-    BrowserOpener, DEFAULT_GITHUB_WEB_URL, EnvLookup, GhCli, TokenStore, TokenStoreError,
-};
-use millwright_adapters::github::DEFAULT_GITHUB_API_URL;
-use millwright_adapters::http::{HttpTransport, ZeroJitter};
-use millwright_adapters::secret::SecretString;
-use millwright_testkit::SyncClock;
+use millwright_adapters::http::HttpTransport;
 use millwright_testkit::http::ReplayTransport;
 
 use super::*;
 use crate::cli::{Cli, Command};
-
-#[derive(Debug, Default)]
-struct Env(BTreeMap<String, String>);
-
-impl EnvLookup for Env {
-    fn var(&self, name: &str) -> Option<String> {
-        self.0.get(name).cloned()
-    }
-}
-
-#[derive(Debug)]
-struct EmptyStore;
-
-impl TokenStore for EmptyStore {
-    fn get(&self, _: &str, _: &str) -> Result<Option<SecretString>, TokenStoreError> {
-        Ok(None)
-    }
-
-    fn set(&self, _: &str, _: &str, _: &SecretString) -> Result<(), TokenStoreError> {
-        Ok(())
-    }
-
-    fn delete(&self, _: &str, _: &str) -> Result<bool, TokenStoreError> {
-        Ok(false)
-    }
-}
-
-#[derive(Debug)]
-struct NoGh;
-
-impl GhCli for NoGh {
-    fn auth_token(&self) -> Result<Option<SecretString>, String> {
-        Ok(None)
-    }
-}
-
-#[derive(Debug)]
-struct NoBrowser;
-
-impl BrowserOpener for NoBrowser {
-    fn open(&self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-fn fake_token() -> String {
-    format!("{}{}", "ghp_", "FAKE0000000000000000000000000000000")
-}
-
-fn cassette_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../millwright-testkit/tests/cassettes")
-        .join(format!("{name}.json"))
-}
-
-fn factory_path(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/plan")
-        .join(name)
-        .display()
-        .to_string()
-}
+use crate::testing::{cassette_path, factory_path, fake_token};
 
 fn deps(token: bool, transport: Option<Arc<ReplayTransport>>) -> AuthDeps {
-    let clock = Arc::new(SyncClock::new(
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_172_012),
-    ));
-    let env = if token {
-        Env(BTreeMap::from([("GH_TOKEN".to_owned(), fake_token())]))
-    } else {
-        Env::default()
-    };
-    AuthDeps {
-        env: Arc::new(env),
-        store: Arc::new(EmptyStore),
-        gh: Arc::new(NoGh),
-        browser: Arc::new(NoBrowser),
-        transport: transport.map(|replay| replay as Arc<dyn HttpTransport>),
-        clock: clock.clone(),
-        sleeper: clock,
-        jitter: Arc::new(ZeroJitter),
-        api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
-        web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
-    }
+    crate::testing::deps(
+        token,
+        transport.map(|replay| replay as Arc<dyn HttpTransport>),
+    )
 }
 
 fn replay(name: &str) -> Arc<ReplayTransport> {

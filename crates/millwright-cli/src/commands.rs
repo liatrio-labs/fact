@@ -1,5 +1,6 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
+use crate::apply;
 use crate::auth;
 use crate::cli::{Command, GlobalArgs};
 use crate::doctor;
@@ -32,6 +33,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Graph(args) => graph::run(args, global, output),
         Command::Schema(args) => schema::run(args, output),
         Command::Plan(args) => plan::run(args, global, output),
+        Command::Apply(args) => apply::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -69,7 +71,7 @@ mod tests {
     #[test]
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
-            ("apply", "apply"),
+            ("apply --pr", "apply --pr"),
             ("status", "status"),
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),

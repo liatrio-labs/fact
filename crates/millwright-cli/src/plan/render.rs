@@ -415,6 +415,15 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     lines
 }
 
+/// The plan as `mw apply` prints it before asking: the same lines, without the hint to run apply.
+pub(crate) fn human_before_apply(model: &Model<'_>) -> Vec<String> {
+    let mut lines = human(model);
+    if lines.last().is_some_and(|last| last == "Next: mw apply") {
+        lines.truncate(lines.len().saturating_sub(2));
+    }
+    lines
+}
+
 /// The plan as Markdown, for a pull request comment.
 pub(crate) fn markdown(model: &Model<'_>) -> Vec<String> {
     let mut lines = vec![

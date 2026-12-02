@@ -1682,7 +1682,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "millwright-adapters"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "base64",
  "keyring",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-cli"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-config"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "insta",
  "jsonschema",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-diag"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -1746,8 +1746,9 @@ dependencies = [
 
 [[package]]
 name = "millwright-testkit"
-version = "0.0.13"
+version = "0.0.14"
 dependencies = [
+ "base64",
  "millwright-adapters",
  "millwright-diag",
  "serde",

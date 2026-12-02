@@ -1,0 +1,41 @@
+---
+source: crates/millwright-cli/src/apply/tests.rs
+expression: first.out
+---
+Flow:  intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done
+
+Authority (new factory: what each agent may write and spend)
+  planner   writes  comment ≤1
+            limits  30m · 50 turns · 5usd · cooldown 1m
+  coder     writes  open-pr ≤1 [mw, draft] · comment ≤1
+            limits  45m · 60 turns · 8usd · cooldown 5m
+            gates   approval before by @acme/web-maintainers
+  reviewer  writes  review ≤1 · comment ≤2
+            limits  20m · 40 turns · 5usd · cooldown 1m
+            gates   approval after: pull request merged
+
+mw will make these changes to acme/web:
+
+  Labels
+  + create   label factory
+  + create   label mw:stage:planner    #5319E7
+  + create   label mw:stage:coder      #1D76DB
+  + create   label mw:stage:reviewer   #FBCA04
+  + create   label mw:stage:queued     #C5DEF5
+  + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
+  + create   label mw                  (coder: open-pr labels)
+
+Plan: 11 to create, 0 to change, 0 to delete.
+  ✓ create   label factory             created
+  ✓ create   label mw:stage:planner    created
+  ✓ create   label mw:stage:coder      created
+  ✓ create   label mw:stage:reviewer   created
+  ✓ create   label mw:stage:queued     created
+  ✓ create   label mw:running          created
+  ✓ create   label mw:waiting          created
+  ✓ create   label mw:failed           created
+  ✓ create   label mw:done             created
+  ✓ create   label mw:paused           created
+  ✓ create   label mw                  created
+
+Applied 11 changes in 0.0 s.

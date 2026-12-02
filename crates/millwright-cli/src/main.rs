@@ -2,6 +2,7 @@
 //!
 //! Pre-alpha. The design lives in `docs/specs/`; see `docs/roadmap.md` for the build order.
 
+mod apply;
 mod auth;
 mod cli;
 mod color;
@@ -14,6 +15,8 @@ mod output;
 mod plan;
 mod policy;
 mod schema;
+#[cfg(test)]
+mod testing;
 mod validate;
 
 use std::process::ExitCode;

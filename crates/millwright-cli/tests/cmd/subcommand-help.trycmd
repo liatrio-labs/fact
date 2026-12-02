@@ -315,13 +315,17 @@ Options:
           Limit the apply to one resource address or prefix. Repeatable
 
       --policy <REPO//PATH[@REF]|FILE>
-          Use this org policy instead of the owner's default
+          Use this org policy instead of the owner's default. Accepted; labels do not depend on it
 
       --ignore-policy
-          Apply despite policy errors. The lock records it
+          Apply despite policy errors. Accepted; labels do not depend on it
+
+      --adopt <ADDRESS>
+          Let mw manage an existing resource that it did not create. Repeatable. `--yes` never
+          adopts
 
       --pr
-          Commit generated files to a new branch and open a pull request
+          Commit generated files to a new branch and open a pull request. Not built yet
 
       --skip-local
           Change remote systems only; write no local files
@@ -382,7 +386,7 @@ Global options:
 Examples:
   mw apply
   mw apply --plan plan.json --yes
-  mw apply --pr
+  mw apply --yes --adopt github-issues.label.factory
 
 ```
 
