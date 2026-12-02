@@ -872,8 +872,10 @@ dependencies = [
  "clap",
  "cliclack",
  "insta",
+ "millwright-adapters",
  "millwright-config",
  "millwright-diag",
+ "millwright-testkit",
  "predicates",
  "proptest",
  "serde",
@@ -913,6 +915,10 @@ dependencies = [
 name = "millwright-testkit"
 version = "0.0.9"
 dependencies = [
+ "millwright-adapters",
+ "millwright-diag",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
