@@ -238,3 +238,27 @@ fn environment_supplies_flag_values() {
         .assert()
         .code(1);
 }
+
+#[test]
+fn offline_blocks_auth_login_and_status_with_exit_seven() {
+    for sub in ["login", "status"] {
+        mw().args(["--offline", "auth", sub, "github"])
+            .assert()
+            .code(7)
+            .stdout("")
+            .stderr(predicate::str::contains("MW0707"));
+    }
+}
+
+#[test]
+fn auth_status_without_credentials_exits_four() {
+    mw().env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("PATH", "")
+        .args(["auth", "status", "github"])
+        .assert()
+        .code(4)
+        .stdout("")
+        .stderr(predicate::str::contains("MW0701"));
+}

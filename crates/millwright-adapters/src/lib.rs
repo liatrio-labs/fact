@@ -1,0 +1,25 @@
+//! Provider adapters and GitHub HTTP/authentication client for millwright.
+
+pub mod auth;
+pub mod github;
+pub mod http;
+pub mod secret;
+
+pub use auth::{
+    AuthError, BrowserOpener, DEFAULT_DEVICE_SCOPES, DEFAULT_GITHUB_CLIENT_ID,
+    DEFAULT_GITHUB_WEB_URL, DeviceCodeChallenge, DeviceFlowLogin, EnvLookup,
+    GITHUB_AUTHORIZE_APPS_URL, GITHUB_CLIENT_ID_ENV, GhCli, KEYRING_GITHUB_ACCOUNT,
+    KEYRING_SERVICE, KeyringTokenStore, LogoutOutcome, ResolvedToken, SystemBrowser, SystemEnv,
+    SystemGhCli, TokenSource, TokenStore, TokenStoreError, github_client_id, logout_github,
+    poll_device_flow, resolve_github_token, start_device_flow,
+};
+pub use github::{
+    AuthIdentity, ClientStats, DEFAULT_GITHUB_API_URL, GitHubClient, GitHubError, RateLimit,
+    RateLimitBucket, RateLimitOverview, RateLimitResources, RepoRole, RepositoryInfo, RetryPolicy,
+    TraceFn, parse_retry_after,
+};
+pub use http::{
+    BoxFuture, Clock, ClockJitter, HttpRequest, HttpResponse, HttpTransport, Jitter, Method,
+    ReqwestTransport, Sleeper, SystemClock, TokioSleeper, TransportError, ZeroJitter, block_on,
+};
+pub use secret::{SecretString, scrub_secrets};
