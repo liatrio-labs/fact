@@ -2,6 +2,7 @@
 //!
 //! Pre-alpha. The design lives in `docs/specs/`; see `docs/roadmap.md` for the build order.
 
+mod auth;
 mod cli;
 mod color;
 mod commands;
