@@ -1,0 +1,91 @@
+Define your software factory as code.
+
+A factory is a directory of Markdown files, one per agent (default: .millwright/agents/).
+mw validates the files, infers the flow graph from their triggers, shows a plan, and
+applies it to your systems. Jobs on your event source call mw to run each stage.
+
+Docs: https://github.com/liatrio-labs/millwright
+
+Usage: mw [OPTIONS] <COMMAND>
+
+Commands:
+  init         Set up a factory directory with starter agent files
+  validate     Check the agent files, the flow graph, and the org policy
+  plan         Show what apply would change, without changing anything
+  apply        Make the real systems match the factory directory
+  status       Show what is in flight
+  graph        Print the flow graph inferred from the triggers
+  doctor       Check the environment, credentials, and permissions
+  retry        Restart the failed stage of a task
+  cancel       Stop a task and cancel provider runs where supported
+  destroy      Remove everything mw owns, and nothing else
+  secrets      Manage the secrets that agent files reference
+  app          Manage the GitHub App of the factory
+  auth         Manage local credentials
+  explain      Explain an error or lint code at length
+  schema       Print the JSON Schema for agent files or _factory.md
+  completions  Print shell completions
+  run          Run a stage or route a signal. Used by generated jobs
+  reconcile    Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job
+  self         Update mw itself
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw init                 Write a starter factory directory
+  mw validate             Check the agent files
+  mw plan                 Show what apply would change
+
+Run `mw <command> --help` for the flags and examples of one command.
