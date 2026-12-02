@@ -1,8 +1,11 @@
 //! Provider adapters and GitHub HTTP/authentication client for millwright.
 
 pub mod auth;
+pub mod capability;
 pub mod github;
 pub mod http;
+pub mod model;
+pub mod provider;
 pub mod secret;
 
 pub use auth::{
@@ -13,6 +16,7 @@ pub use auth::{
     SystemGhCli, TokenSource, TokenStore, TokenStoreError, github_client_id, logout_github,
     poll_device_flow, resolve_github_token, start_device_flow,
 };
+pub use capability::{Capability, CapabilityError, CapabilityLevel, CapabilitySet, ProviderKind};
 pub use github::{
     AuthIdentity, ClientStats, DEFAULT_GITHUB_API_URL, GitHubClient, GitHubError, RateLimit,
     RateLimitBucket, RateLimitOverview, RateLimitResources, RepoRole, RepositoryInfo, RetryPolicy,
@@ -21,5 +25,9 @@ pub use github::{
 pub use http::{
     BoxFuture, Clock, ClockJitter, HttpRequest, HttpResponse, HttpTransport, Jitter, Method,
     ReqwestTransport, Sleeper, SystemClock, TokioSleeper, TransportError, ZeroJitter, block_on,
+};
+pub use model::*;
+pub use provider::{
+    AgentProvider, CoordinationProvider, EventProvider, Provider, Reconcile, RepositoryProvider,
 };
 pub use secret::{SecretString, scrub_secrets};
