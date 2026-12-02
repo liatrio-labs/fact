@@ -93,7 +93,7 @@ One suite per provider kind, written once against the trait and run against ever
 
 The suites live in `millwright_testkit::conformance`: `coordination`, `repository`, `events`, `agents`, and `reconcile`. Each takes the adapter and a fixtures value that names the facts the suite needs (an existing task, branch, pull request, or run). A check does not depend on the adapter's other capabilities when it can avoid that. Each suite returns a `Report` with one result for each capability.
 
-The table drives each check. The check expects `native` and `emulated` capabilities to work, `manual` ones to return `ProviderError::Manual`, and `unsupported` ones to return `ProviderError::Unsupported`. A check is `Skipped` when the adapter refuses a different capability that the check needs first, for example `run.schedule` when `run.on_event` is `manual`. An adapter that does more or less than its table says fails.
+The table drives each check. The check expects `native` and `emulated` capabilities to work, `manual` ones to return `ProviderError::Manual`, and `unsupported` ones to return `ProviderError::Unsupported`. A check is `Skipped` when the adapter refuses a different capability that the check needs first, for example `run.schedule` when `run.on_event` is `manual`. An adapter that does more or less than its table says fails. Tests with faulty adapters check that a suite names each fault: a task record by an outsider that is returned, a `pr.open` that cannot open a pull request on a new branch, and stage jobs in different concurrency groups.
 
 The fakes in `millwright_testkit` (`FakeCoordination`, `FakeRepository`, `FakeEvents`, `FakeAgents`) keep real state and pass every suite with every capability at every level.
 
