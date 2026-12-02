@@ -546,6 +546,15 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0414` | `outputs` is invalid: unknown kind (with did-you-mean), `max` outside 1 to 10, `labels` on a kind that has none, `add-labels` without `labels`, or `outputs` in `defaults` or a profile. |
 | `MW0415` | Warning: a limit the agent's adapter cannot enforce. |
 | `MW0416` | The factory needs something its identity kind or layout cannot provide: token-only mode (`kind: actions-token`) with more than one target, a Projects field or `set-status` hook, a `ci-green` check or `ci-logs` context, or a factory repository whose agent adapter lacks `repository.remote`. |
+| `MW0417` | An agent file has no frontmatter, or its frontmatter is not closed by a line that is exactly `---`. |
+| `MW0418` | The frontmatter is not valid YAML. The message names where the parser stopped. |
+| `MW0419` | A key is set twice in the same frontmatter. |
+| `MW0420` | The frontmatter is over 64 KiB, or nested deeper than the parser budget allows. |
+| `MW0421` | A setting has the wrong type, such as a number where text is expected, or a frontmatter that is not a map of settings. |
+| `MW0422` | A duration or an amount does not match its grammar. Durations take one unit (`90m`, not `1h30m`); amounts take `usd` (`5usd`, `0.50usd`). |
+| `MW0423` | No factory directory was found from the working directory up to the repository root, or the directory cannot be read. |
+
+The codes `MW0417` to `MW0423` cover the file and parse checks of layers 1 and 2, and the value checks of layer 3, which the frontmatter splitter, the YAML parser, and the grammars need before the rules above can run.
 
 ## Adapter settings
 
