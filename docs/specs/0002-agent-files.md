@@ -461,6 +461,8 @@ security:
       expires: 2027-03-31
 ```
 
+`rule` is a security rule id (`MW-S016` cannot be accepted). `agent` is optional: without it the acceptance covers the finding in every agent file and the factory-wide findings; with it, only that agent's. `expires` is `YYYY-MM-DD` and the acceptance holds through that day. An acceptance with no reason, no expiry, or an expired one is `MW-S016`, and it does not hide the finding it names. `mw validate` lists the acceptances it honored as `accepted risk` lines. An unknown key is `MW0410`, a malformed entry or an unknown rule is `MW0424`, and an `agent` that does not exist is `MW0204`.
+
 ## Secret references
 
 A secret reference names where a value lives. It never contains the value. References can appear in `auth`, `mcp-servers`, hook `env`, and `adapter` settings, in any file.
@@ -703,7 +705,7 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 4. **Inheritance.** Merge `_factory.md` defaults and profiles into each agent file; then required fields (`MW0407`).
 5. **Graph.** Build the flow graph and apply the [graph rules](#graph-rules-mw-validate).
 6. **Semantics.** References resolve (profiles, `MW0204`; identities, secret names, `MW0201`, `MW0203`), adapters are compatible, capabilities are supported (`MW0411`, `MW0415`), prompt bodies and hook templates compile in strict mode against the context for that stage (`MW0205`). Layer 6 runs when the layers before it find no errors.
-7. **Security lint.** Rules in [0007](0007-security.md), evaluated per agent file on its effective settings and its place in the graph.
+7. **Security lint.** Rules in [0007](0007-security.md), evaluated per agent file on its effective settings and its place in the graph. Layer 7 runs when the graph and the facts exist, which means layers 1 to 6 found no errors; its findings never stop layer 8, so the policy still sees a factory with lint errors.
 8. **Policy.** The org policy, if one applies ([0008](0008-guardrails.md#evaluation)).
 
 ## Schema generation
