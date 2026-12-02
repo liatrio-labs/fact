@@ -365,6 +365,19 @@ fn a_label_no_file_wants_is_deleted_when_owned_and_kept_when_adopted() {
     );
     let names: Vec<String> = fake.labels().into_iter().map(|label| label.name).collect();
     assert_eq!(names, ["legacy"], "the adopted label stays on GitHub");
+    let kept = &fake.labels()[0];
+    assert!(
+        !kept.description.contains("managed by millwright"),
+        "released without mw's marker: {}",
+        kept.description
+    );
+    let again = plan_now(&fake, &[want("legacy", Purpose::Intake)]);
+    let again: Vec<Action> = again.changes.iter().map(|change| change.action).collect();
+    assert_eq!(
+        again,
+        [Action::Adopt],
+        "wanting it again asks to adopt it, not to reclaim it"
+    );
     let stored = Stored::from_text(&fake.inventory_text().expect("an inventory")).expect("valid");
     assert_eq!(stored.inventory().entries.len(), 0);
 }

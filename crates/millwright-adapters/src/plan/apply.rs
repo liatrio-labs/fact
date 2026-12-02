@@ -349,10 +349,13 @@ async fn carry_out(
                 entry: None,
             })
         }
-        Action::Release => Ok(Done {
-            note: "stays on GitHub; mw stops managing it".to_owned(),
-            entry: None,
-        }),
+        Action::Release => {
+            unmark(client, context, change.address.name()).await?;
+            Ok(Done {
+                note: "stays on GitHub without mw's marker".to_owned(),
+                entry: None,
+            })
+        }
         Action::Blocked | Action::Manual => Ok(Done {
             note: String::new(),
             entry: known.cloned(),
@@ -516,6 +519,39 @@ async fn update(
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// Takes mw's marker off a label it is letting go of, so that a later plan does not mistake the
+/// label for one mw created and delete it. A label that is gone or already unmarked needs nothing.
+async fn unmark(
+    client: &GitHubClient,
+    context: &Context<'_>,
+    name: &str,
+) -> Result<(), ApplyError> {
+    let label = match read_label(client, context, name).await {
+        Ok(label) => label,
+        Err(ApplyError::GitHub(error)) if error.status() == Some(404) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !is_marked(&label) {
+        return Ok(());
+    }
+    let description = label.description.as_deref().unwrap_or_default().trim_end();
+    let kept = description
+        .strip_suffix(MARKER)
+        .unwrap_or(description)
+        .trim_end();
+    let path = format!(
+        "/repos/{}/{}/labels/{}",
+        context.owner,
+        context.repo,
+        segment(name)
+    );
+    let body = json!({ "description": kept });
+    client
+        .request(Method::Patch, &path, Some(body.to_string()))
+        .await?;
+    Ok(())
 }
 
 async fn delete(
