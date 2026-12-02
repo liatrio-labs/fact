@@ -211,7 +211,11 @@ pub(crate) enum Command {
     Explain(ExplainArgs),
 
     /// Print the JSON Schema for agent files or _factory.md.
-    #[command(display_order = 31, after_help = SCHEMA_EXAMPLES)]
+    #[command(
+        display_order = 31,
+        after_help = SCHEMA_EXAMPLES,
+        override_usage = "mw schema <KIND>\n       mw schema --out <DIR>"
+    )]
     Schema(SchemaArgs),
 
     /// Print shell completions.
