@@ -69,7 +69,7 @@ error[MW0201]: `mcp-servers[0].headers.Authorization` is a plain string, not a s
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {

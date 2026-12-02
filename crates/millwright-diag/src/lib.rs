@@ -35,6 +35,23 @@ mod tests {
     }
 
     #[test]
+    fn the_security_rules_explain_the_attack_an_example_and_the_fix() {
+        let rules = [
+            "MW-S001", "MW-S002", "MW-S003", "MW-S004", "MW-S005", "MW-S006", "MW-S007", "MW-S008",
+            "MW-S011", "MW-S013", "MW-S015", "MW-S016", "MW-S018", "MW-S019",
+        ];
+        for id in rules {
+            let info = lookup(id).expect("the rule is registered");
+            for part in ["Attack. ", "Example. ", "Fix. "] {
+                assert!(
+                    info.explain.contains(part),
+                    "{id} has no `{part}` paragraph"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_id_is_unique_and_well_formed() {
         let mut seen = HashSet::new();
         for info in all() {

@@ -70,7 +70,7 @@ error[MW0203]: `auth.anthropic-api-key` must have exactly one of `secret`, `vari
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {

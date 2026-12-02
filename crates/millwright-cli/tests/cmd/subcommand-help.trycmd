@@ -137,6 +137,14 @@ Options:
       --watch
           Run again when a file in the directory changes
 
+      --visibility <VISIBILITY>
+          Who can see the repository, for the security lint. Unset is treated as private
+
+          Possible values:
+          - public:   Anyone can read the repository
+          - private:  Only people it is shared with can read it
+          - internal: Only members of the organization can read it
+
   -h, --help
           Print help (see a summary with '-h')
 

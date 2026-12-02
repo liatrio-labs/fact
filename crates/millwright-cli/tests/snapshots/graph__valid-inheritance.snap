@@ -10,9 +10,11 @@ coder: Implement the approved spec and open a draft pull request.
   provider:  cursor
   outputs:   open-pr ≤1
   limits:    timeout 20m, max-turns 50, budget 5usd, cooldown 5m
+  gate:      approval.after.wait-for = pr-merged
   done → end
   failed → end
   needs-info → end
+  rejected → end
   settings:
     description = Implement the approved spec and open a draft pull request.  (.millwright/agents/coder.md:2:1, agent file)
     model = composer-2  (.millwright/agents/coder.md:5:1, agent file)
@@ -25,6 +27,7 @@ coder: Implement the approved spec and open a draft pull request.
     limits.max-turns = 50  (built-in)
     limits.budget = 5usd  (built-in)
     limits.cooldown = 5m  (.millwright/agents/coder.md:9:11, agent file)
+    approval.after.wait-for = pr-merged  (.millwright/agents/coder.md:11:12, agent file)
 
 planner: Write a spec with acceptance criteria on the task.
   starts:    intake
@@ -70,7 +73,7 @@ digraph millwright {
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -81,7 +84,8 @@ $ mw graph --format json --settings  (exit 0)
       "outcomes": [
         "done",
         "failed",
-        "needs-info"
+        "needs-info",
+        "rejected"
       ],
       "description": "Implement the approved spec and open a draft pull request.",
       "provider": "cursor",
@@ -149,6 +153,11 @@ $ mw graph --format json --settings  (exit 0)
           "key": "limits.cooldown",
           "value": "5m",
           "origin": ".millwright/agents/coder.md:9:11, agent file"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".millwright/agents/coder.md:11:12, agent file"
         }
       ]
     },

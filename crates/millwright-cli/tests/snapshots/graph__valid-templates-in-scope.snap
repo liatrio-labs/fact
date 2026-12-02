@@ -48,11 +48,13 @@ reviewer: Review the pull request.
   provider:  claude-code-action
   outputs:   review ≤1
   limits:    timeout 20m, max-turns 40, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
   hook:      hooks.after = [{comment: "Reviewed #{{ pr.number }} ({{ pr.head }} into {{ pr.base }}): {{ stage.outcome }}"}]
   done → end
   failed → end
   needs-info → end
   changes-requested → coder (max 2 loops)
+  rejected → end
   settings:
     description = Review the pull request.  (.millwright/agents/reviewer.md:2:1, agent file)
     provider = claude-code-action  (.millwright/agents/reviewer.md:3:1, agent file)
@@ -62,6 +64,7 @@ reviewer: Review the pull request.
     limits.max-turns = 40  (.millwright/agents/_factory.md:5:27, defaults)
     limits.budget = 5usd  (.millwright/agents/_factory.md:5:42, defaults)
     limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.millwright/agents/reviewer.md:11:12, agent file)
     hooks.after = [{comment: "Reviewed #{{ pr.number }} ({{ pr.head }} into {{ pr.base }}): {{ stage.outcome }}"}]  (.millwright/agents/reviewer.md:8:3, agent file)
 
 $ mw graph --format mermaid --settings  (exit 0)
@@ -91,7 +94,7 @@ digraph millwright {
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.10",
+  "mw_version": "0.0.11",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -234,7 +237,8 @@ $ mw graph --format json --settings  (exit 0)
         "done",
         "failed",
         "needs-info",
-        "changes-requested"
+        "changes-requested",
+        "rejected"
       ],
       "description": "Review the pull request.",
       "provider": "claude-code-action",
@@ -287,6 +291,11 @@ $ mw graph --format json --settings  (exit 0)
           "key": "limits.cooldown",
           "value": "1m",
           "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".millwright/agents/reviewer.md:11:12, agent file"
         },
         {
           "key": "hooks.after",

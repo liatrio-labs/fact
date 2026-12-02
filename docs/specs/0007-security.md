@@ -69,6 +69,17 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 
 `mw explain <rule>` gives the long form: the attack, an example, and the fixes. Rules have stable ids; new rules ship as warnings for one minor release before they can become errors.
 
+### What the lint checks today (v0)
+
+`mw validate` runs `MW-S001` to `S008`, `S011`, `S013`, `S015`, `S016`, `S018`, and `S019`. `MW-S009`, `S010`, `S012`, `S014`, and `S017` need the code host or the generator and arrive with them. The lint is offline, so it reads some things from the files and treats the rest cautiously:
+
+- **Visibility** comes from `mw validate --visibility`. Without it the repository counts as private, which makes the private-data leg present and leaves public-only checks (`comment`, `review`, and `open-pr` as public egress; `MW-S011` as an error) off.
+- **Factory-wide untrusted input.** `comments.include-from: anyone`, `intake.require-permission: none`, and a raw event trigger that reads `pr-diff` or `ci-logs` mark the agent that reads them; handoffs carry the mark to every agent downstream.
+- **`MW-S004`** checks `run` hook `env` for secrets on stages that a fork can start (`pull_request.synchronize`, `pull_request_review.submitted`, `check_suite.completed`).
+- **`MW-S013`** reads the prompt body as a template and follows taint through `set`, `for`, `with`, operators, and filters. The `untrusted` filter, and `length`, `count`, `int`, `float`, and `bool`, clean a value. Hook templates are not checked.
+- **`MW-S015`** flags a `none` limit that the team set in an agent file or in `_factory.md` (a built-in default is not a choice), and `max-runs-per-item` above 20. `none` is not a valid value for `max-runs-per-item`.
+- **`MW-S001` output.** One note for each leg lists its causes as `file:line:column`, and the help line names the fix that removes the untrusted leg first.
+
 ## Least privilege
 
 | Layer | Control |

@@ -14,6 +14,7 @@ pub mod graph;
 pub mod inherit;
 pub mod keys;
 pub mod layers;
+pub mod lint;
 pub mod node;
 pub mod outputs;
 pub mod parse;
@@ -24,4 +25,4 @@ pub mod shape;
 pub mod source;
 pub mod trigger;
 
-pub use layers::{Report, Resolved, SourceFile, resolve, validate};
+pub use layers::{Report, Resolved, SourceFile, resolve, resolve_with, validate};

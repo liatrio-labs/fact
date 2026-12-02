@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use millwright_config::discover::{self, FACTORY_DIR};
+use millwright_config::lint::{Accepted, Context, Visibility};
 use millwright_config::policy::{Facts, Version};
-use millwright_config::{Report, SourceFile, resolve};
+use millwright_config::{Report, SourceFile, resolve_with};
 use millwright_diag::render::JsonDiagnostic;
 use millwright_diag::{Diagnostic, Severity, codes, github, json};
 use serde::Serialize;
 
-use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat};
+use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat, VisibilityArg};
 use crate::commands;
 use crate::output::Output;
 use crate::policy::{self, DiskCache, NoClient, Request, Status, Summary, World};
@@ -40,7 +41,39 @@ struct ValidateDocument<'a> {
     errors: usize,
     warnings: usize,
     policy: &'a Summary,
+    accepted_risks: Vec<AcceptedRisk>,
     diagnostics: Vec<JsonDiagnostic>,
+}
+
+/// A risk that `security.accept` covers, as `--format json` shows it.
+#[derive(Debug, Serialize)]
+struct AcceptedRisk {
+    rule: &'static str,
+    agent: Option<String>,
+    reason: String,
+    expires: String,
+    covered: usize,
+}
+
+impl From<&Accepted> for AcceptedRisk {
+    fn from(accepted: &Accepted) -> Self {
+        Self {
+            rule: accepted.rule,
+            agent: accepted.agent.clone(),
+            reason: accepted.reason.clone(),
+            expires: accepted.expires.to_string(),
+            covered: accepted.covered,
+        }
+    }
+}
+
+/// What the security lint needs that the files do not say: today, and who can see the
+/// repository, which `--visibility` gives until mw can ask GitHub.
+pub(crate) fn lint_context(visibility: Option<VisibilityArg>) -> Context {
+    Context {
+        today: Some(policy::today()),
+        visibility: visibility.map_or(Visibility::Unknown, Visibility::from),
+    }
 }
 
 /// The factory directory as found: its label, its path, and its files.
@@ -65,13 +98,13 @@ pub(crate) fn run<O: Write, E: Write>(
     };
 
     let started = Instant::now();
-    let (label, report, policy) = match find(global) {
+    let (label, report, policy, accepted) = match find(global) {
         Ok(found) => {
-            let resolved = resolve(&found.files);
+            let resolved = resolve_with(&found.files, &lint_context(args.visibility));
             let mut report = resolved.report;
             let outcome = layer_8(args, global, &found.dir, resolved.facts.as_ref(), output);
             report.findings.extend(outcome.findings);
-            (found.label, report, outcome.summary)
+            (found.label, report, outcome.summary, resolved.accepted)
         }
         Err((label, diagnostic)) => (
             label,
@@ -80,15 +113,16 @@ pub(crate) fn run<O: Write, E: Write>(
                 findings: vec![*diagnostic],
             },
             Summary::of(Status::Skipped),
+            Vec::new(),
         ),
     };
 
     let report = if args.strict { strict(report) } else { report };
 
     match format {
-        Format::Human => print_human(&report, started, output),
+        Format::Human => print_human(&report, &accepted, started, output),
         Format::Json => {
-            if let Err(error) = print_json(&report, &label, &policy, output) {
+            if let Err(error) = print_json(&report, &label, &policy, &accepted, output) {
                 output.diagnostic(
                     &Diagnostic::new(&codes::MW0003, "could not write the report as JSON")
                         .note(error.to_string()),
@@ -234,9 +268,25 @@ fn label(base: &Path, dir: &Path) -> String {
     )
 }
 
-fn print_human<O: Write, E: Write>(report: &Report, started: Instant, output: &mut Output<O, E>) {
+fn print_human<O: Write, E: Write>(
+    report: &Report,
+    accepted: &[Accepted],
+    started: Instant,
+    output: &mut Output<O, E>,
+) {
     for finding in &report.findings {
         output.diagnostic(finding);
+    }
+    for risk in accepted {
+        output.hint(&format!(
+            "accepted risk: {} for {} until {}: {}",
+            risk.rule,
+            risk.agent
+                .as_deref()
+                .map_or_else(|| "every agent".to_owned(), |agent| format!("`{agent}`")),
+            risk.expires,
+            risk.reason
+        ));
     }
     output.result(&format!(
         "validate: {}, {} in {} ({})",
@@ -259,6 +309,7 @@ fn print_json<O: Write, E: Write>(
     report: &Report,
     label: &str,
     policy: &Summary,
+    accepted: &[Accepted],
     output: &mut Output<O, E>,
 ) -> Result<(), serde_json::Error> {
     let document = ValidateDocument {
@@ -269,6 +320,7 @@ fn print_json<O: Write, E: Write>(
         errors: report.errors(),
         warnings: report.warnings(),
         policy,
+        accepted_risks: accepted.iter().map(AcceptedRisk::from).collect(),
         diagnostics: report.findings.iter().map(json).collect(),
     };
     let text = serde_json::to_string_pretty(&document)?;
