@@ -94,20 +94,30 @@ impl Walk {
             }
             Stmt::ForLoop(for_loop) => {
                 let taint = self.tainted(&for_loop.iter);
+                let outer = self.locals.clone();
                 self.assign(&for_loop.target, taint);
                 self.statements(&for_loop.body);
+                self.locals.clone_from(&outer);
                 self.statements(&for_loop.else_body);
+                self.locals = outer;
             }
             Stmt::IfCond(condition) => {
+                let before = self.locals.clone();
                 self.statements(&condition.true_body);
+                let after_true = std::mem::replace(&mut self.locals, before);
                 self.statements(&condition.false_body);
+                for (name, taint) in after_true {
+                    *self.locals.entry(name).or_insert(false) |= taint;
+                }
             }
             Stmt::WithBlock(with) => {
+                let outer = self.locals.clone();
                 for (target, value) in &with.assignments {
                     let taint = self.tainted(value);
                     self.assign(target, taint);
                 }
                 self.statements(&with.body);
+                self.locals = outer;
             }
             Stmt::Set(set) => {
                 let taint = self.tainted(&set.expr);
@@ -320,6 +330,36 @@ mod tests {
     fn clean(template: &str) {
         let flagged = found(template);
         assert_eq!(flagged, Vec::<String>::new(), "{template}");
+    }
+
+    #[test]
+    fn a_branch_that_cleans_a_name_does_not_clean_the_other_path() {
+        assert_eq!(
+            found(
+                "{% set x = item.body %}{% if stage.attempt > 1 %}{% set x = 'safe' %}{% endif %}{{ x }}"
+            ),
+            ["x"]
+        );
+        assert_eq!(
+            found("{% if stage.attempt > 1 %}{% set x = item.body %}{% endif %}{{ x }}"),
+            ["x"]
+        );
+        clean(
+            "{% set x = item.body %}{% if stage.attempt > 1 %}{% set x = 'a' %}{% else %}{% set x = 'b' %}{% endif %}{{ x }}",
+        );
+    }
+
+    #[test]
+    fn a_scoped_block_does_not_change_the_name_outside_it() {
+        assert_eq!(
+            found("{% set x = item.body %}{% with x = 'safe' %}{{ x }}{% endwith %}{{ x }}"),
+            ["x"]
+        );
+        assert_eq!(
+            found("{% set x = item.body %}{% for x in [1] %}{{ x }}{% endfor %}{{ x }}"),
+            ["x"]
+        );
+        clean("{% with x = item.body %}{% endwith %}{% set x = 'safe' %}{{ x }}");
     }
 
     #[test]
