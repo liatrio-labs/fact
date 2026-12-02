@@ -287,6 +287,29 @@ fn refresh_only_reports_drift_and_nothing_else() {
 }
 
 #[test]
+fn refresh_only_json_does_not_claim_a_baseline_it_never_read() {
+    let (code, out, err) = online(
+        "plan-change-refresh",
+        &["--refresh-only", "--format", "json"],
+        "changed",
+    );
+    assert_eq!(code, 0, "{err}");
+    let document: serde_json::Value = serde_json::from_str(&out).expect("the plan is JSON");
+    assert_eq!(document["authority_baseline"], "not_read", "{out}");
+    assert_eq!(document["graph_changed"], false, "{out}");
+    assert_eq!(
+        document["authority_changes"],
+        serde_json::json!([]),
+        "{out}"
+    );
+    assert_eq!(
+        document["permission_changes"],
+        serde_json::json!([]),
+        "{out}"
+    );
+}
+
+#[test]
 fn target_limits_the_plan_to_matching_addresses() {
     let (code, out, err) = online(
         "plan-change",

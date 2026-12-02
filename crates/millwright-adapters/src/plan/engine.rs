@@ -254,11 +254,14 @@ pub fn compute(desired: &[Desired], found: &[Found], inventory: &[InventoryEntry
             continue;
         }
         match (here, entry) {
-            (None, Some(entry)) if entry.ownership != Ownership::Referenced => {
+            (None, Some(entry)) if entry.ownership == Ownership::Referenced => {
+                plan.changes.push(missing_reference(want));
+            }
+            (None, Some(_)) => {
                 plan.changes
                     .push(change(want, Action::Create, Reason::Drift));
             }
-            (None, _) => plan
+            (None, None) => plan
                 .changes
                 .push(change(want, Action::Create, Reason::Config)),
             (Some(_), Some(entry)) if entry.ownership == Ownership::Referenced => {
@@ -318,6 +321,20 @@ pub fn compute(desired: &[Desired], found: &[Found], inventory: &[InventoryEntry
         }
     }
     plan
+}
+
+fn missing_reference(want: &Desired) -> Change {
+    Change {
+        address: want.address.clone(),
+        action: Action::Blocked,
+        reason: Reason::Blocked,
+        fields: Vec::new(),
+        why: want.why.clone(),
+        help: vec![
+            "it is used but not managed by mw, and it no longer exists".to_owned(),
+            "create it, or stop referring to it in the factory files".to_owned(),
+        ],
+    }
 }
 
 fn change(want: &Desired, action: Action, reason: Reason) -> Change {
@@ -498,6 +515,19 @@ mod tests {
         );
         assert_eq!(plan.changes.len(), 0, "{:?}", plan.changes);
         assert_eq!(plan.unchanged.len(), 1);
+    }
+
+    #[test]
+    fn a_referenced_thing_that_is_missing_is_blocked_not_created() {
+        let plan = compute(
+            &[want("a", "111111")],
+            &[],
+            &[entry("a", Ownership::Referenced)],
+        );
+        assert_eq!(
+            actions(&plan),
+            [("a".to_owned(), Action::Blocked, Reason::Blocked)]
+        );
     }
 
     #[test]

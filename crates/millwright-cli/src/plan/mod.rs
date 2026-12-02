@@ -184,7 +184,7 @@ impl Session<'_> {
         };
         output.hint(&read_line(self.repo, read_started, &client.client));
 
-        let baseline = baseline_of(&remote);
+        let baseline = baseline_of(&remote, self.args.refresh_only);
         let plan = plan_of(self.shape, &remote, self.args);
         let (authority, permissions) = match &baseline {
             Baseline::Known(before) => (
@@ -195,7 +195,7 @@ impl Session<'_> {
                 authority_changes(&empty(self.shape), self.shape),
                 permission_changes(None, self.shape),
             ),
-            Baseline::Unknown { .. } => (Vec::new(), Vec::new()),
+            Baseline::Unknown { .. } | Baseline::Skipped => (Vec::new(), Vec::new()),
         };
         let repository = self.repo.to_string();
         let model = Model {
@@ -507,7 +507,10 @@ fn thousands(value: u32) -> String {
     out
 }
 
-fn baseline_of(remote: &Remote) -> Baseline {
+fn baseline_of(remote: &Remote, refresh_only: bool) -> Baseline {
+    if refresh_only {
+        return Baseline::Skipped;
+    }
     if remote.files.is_empty() {
         return Baseline::New;
     }

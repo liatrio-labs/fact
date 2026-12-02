@@ -20,6 +20,8 @@ pub(crate) enum Baseline {
     Known(Box<FactoryShape>),
     /// The default branch has factory files that do not validate.
     Unknown { branch: String, errors: usize },
+    /// The files were not read: `--refresh-only` compares only what exists on GitHub.
+    Skipped,
 }
 
 impl Baseline {
@@ -28,6 +30,7 @@ impl Baseline {
             Self::New => "new",
             Self::Known(_) => "default_branch",
             Self::Unknown { .. } => "unknown",
+            Self::Skipped => "not_read",
         }
     }
 }
@@ -58,6 +61,7 @@ impl Model<'_> {
         match self.baseline {
             Baseline::Known(before) => before.flow != self.shape.flow,
             Baseline::New | Baseline::Unknown { .. } => true,
+            Baseline::Skipped => false,
         }
     }
 }

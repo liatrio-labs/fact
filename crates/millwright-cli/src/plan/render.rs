@@ -53,7 +53,7 @@ fn authority(model: &Model<'_>, lines: &mut Vec<String>) {
             authority_rows(&model.authority, &model.permissions, lines);
             lines.push(String::new());
         }
-        Baseline::Known(_) => {}
+        Baseline::Known(_) | Baseline::Skipped => {}
     }
 }
 
@@ -470,6 +470,7 @@ pub(crate) fn markdown(model: &Model<'_>) -> Vec<String> {
                 lines.push("```".to_owned());
                 lines.push(String::new());
             }
+            Baseline::Skipped => {}
         }
     }
     lines.push("### Changes".to_owned());
