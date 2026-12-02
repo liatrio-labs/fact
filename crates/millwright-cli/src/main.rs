@@ -18,6 +18,7 @@ mod schema;
 #[cfg(test)]
 mod testing;
 mod validate;
+mod workflows;
 
 use std::process::ExitCode;
 

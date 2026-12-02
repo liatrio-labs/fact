@@ -13,6 +13,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use millwright_adapters::actions::Comparison;
 use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
 use millwright_adapters::http::block_on;
@@ -35,6 +36,7 @@ use crate::commands;
 use crate::output::Output;
 use crate::policy::home_repo;
 use crate::validate::{self, Discovered};
+use crate::workflows::{self, Local};
 
 /// Exit code for a usage mistake, such as an agent that does not exist.
 const USAGE: u8 = 2;
@@ -158,6 +160,15 @@ fn plan_factory<O: Write, E: Write>(
         );
         return RUNTIME;
     };
+    let local = match workflows::read(found, shape, repo.name()) {
+        Ok(local) => local,
+        Err(diagnostics) => {
+            for diagnostic in &diagnostics {
+                output.diagnostic(diagnostic);
+            }
+            return RUNTIME;
+        }
+    };
     let session = Session {
         args,
         global,
@@ -167,6 +178,7 @@ fn plan_factory<O: Write, E: Write>(
         graph,
         findings: &resolved.report.findings,
         format,
+        local: &local,
     };
     session.run(output)
 }
@@ -180,14 +192,28 @@ pub(crate) struct Computed {
 }
 
 impl Computed {
+    /// The plan for the workflow files alone, which needs nothing from GitHub.
+    pub(crate) fn local_only(local: &Local, targets: &[String]) -> Self {
+        let mut plan = Plan::default();
+        merge(&mut plan, &local.comparison);
+        plan.retain_targets(targets);
+        Self {
+            baseline: Baseline::Skipped,
+            plan,
+            authority: Vec::new(),
+            permissions: Vec::new(),
+        }
+    }
+
     pub(crate) fn new(
         shape: &FactoryShape,
         remote: &Remote,
+        local: &Local,
         targets: &[String],
         refresh_only: bool,
     ) -> Self {
         let baseline = baseline_of(remote, refresh_only);
-        let plan = plan_of(shape, remote, targets, refresh_only);
+        let plan = plan_of(shape, remote, local, targets, refresh_only);
         let (authority, permissions) = match &baseline {
             Baseline::Known(before) => (
                 authority_changes(before, shape),
@@ -237,6 +263,7 @@ struct Session<'a> {
     graph: &'a Graph,
     findings: &'a [Diagnostic],
     format: PlanFormat,
+    local: &'a Local,
 }
 
 impl Session<'_> {
@@ -265,6 +292,7 @@ impl Session<'_> {
         let computed = Computed::new(
             self.shape,
             &remote,
+            self.local,
             &self.args.target,
             self.args.refresh_only,
         );
@@ -621,10 +649,26 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         flow: String::new(),
         labels: Vec::new(),
         agents: Vec::new(),
+        runner: Vec::new(),
+        reconcile_every_minutes: None,
     }
 }
 
-fn plan_of(shape: &FactoryShape, remote: &Remote, targets: &[String], refresh_only: bool) -> Plan {
+fn merge(plan: &mut Plan, comparison: &Comparison) {
+    plan.changes.extend(comparison.changes.iter().cloned());
+    plan.unchanged.extend(comparison.unchanged.iter().cloned());
+    plan.not_managed
+        .extend(comparison.not_managed.iter().cloned());
+    plan.observed.extend(comparison.observed.clone());
+}
+
+fn plan_of(
+    shape: &FactoryShape,
+    remote: &Remote,
+    local: &Local,
+    targets: &[String],
+    refresh_only: bool,
+) -> Plan {
     let wanted: Vec<Wanted> = shape.labels.iter().map(wanted).collect();
     let entries = remote
         .inventory
@@ -636,6 +680,7 @@ fn plan_of(shape: &FactoryShape, remote: &Remote, targets: &[String], refresh_on
         &labels::found(&remote.labels),
         &entries,
     );
+    merge(&mut plan, &local.comparison);
     plan.retain_targets(targets);
     if refresh_only {
         plan.retain_drift();

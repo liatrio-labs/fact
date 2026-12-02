@@ -18,6 +18,13 @@ mw will make these changes to acme/web:
   + create   label needs-tests       (reviewer: add-labels allowlist)
   - delete   label mw:stage:legacy   the files no longer want it
 
+  Workflows (written to your working tree; commit and merge them to take effect)
+  + create   workflow mw-signal           (.github/workflows/mw-signal.yml)
+  + create   workflow mw-stage-planner    (.github/workflows/mw-stage-planner.yml)
+  + create   workflow mw-stage-coder      (.github/workflows/mw-stage-coder.yml)
+  + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
+  + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
+
   Drift (changed outside mw; apply restores the declared state)
   ~ restore  label mw:stage:coder
                description  "edited by hand" → "Task is at agent coder (managed by millwright)"
@@ -26,6 +33,6 @@ mw will make these changes to acme/web:
   Not managed (ignored)
     2 labels exist that mw did not create. `--verbose` lists them.
 
-Plan: 3 to create, 2 to change, 1 to delete.
+Plan: 8 to create, 2 to change, 1 to delete.
 
 Next: mw apply

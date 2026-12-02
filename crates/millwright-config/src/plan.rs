@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::factory::FactoryFile;
+use crate::grammar::parse_duration;
 use crate::graph::{Edge, Graph, State};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
@@ -135,6 +136,25 @@ pub struct AgentShape {
     pub limits: String,
     /// The approval gates, one line each.
     pub gates: Vec<String>,
+    /// The path of the agent file from the repository root.
+    pub source: String,
+    /// The provider, as written, or empty when the file does not say.
+    pub provider: String,
+    /// `limits.timeout` in whole minutes, rounded up. It is 30 when the file does not say.
+    pub timeout_minutes: u32,
+    /// The names of the secrets that the agent job reads: its credentials and, for example, the
+    /// headers of its MCP servers.
+    pub secrets: Vec<String>,
+    /// The credentials under `auth`: the key, such as `anthropic-api-key`, and the secret's name.
+    pub credentials: Vec<(String, String)>,
+    /// The names of the secrets that the approval gate and the hooks before the agent read.
+    pub prepare_secrets: Vec<String>,
+    /// The names of the secrets that the hooks after the agent and its approval gate read.
+    pub finish_secrets: Vec<String>,
+    /// What the prepare job needs to write: approval before and hooks before.
+    pub prepare: BTreeSet<&'static str>,
+    /// What the finish job needs to write: outputs, hooks after, and approval after.
+    pub finish: BTreeSet<&'static str>,
 }
 
 impl AgentShape {
@@ -165,6 +185,10 @@ pub struct FactoryShape {
     pub labels: Vec<LabelWant>,
     /// The agents, in flow order.
     pub agents: Vec<AgentShape>,
+    /// `events.runner`: the `runs-on` labels of generated jobs.
+    pub runner: Vec<String>,
+    /// `events.reconcile-every` in minutes, or `None` when it is `off`.
+    pub reconcile_every_minutes: Option<u32>,
 }
 
 impl FactoryShape {
@@ -247,6 +271,8 @@ pub fn shape(
         flow: flow_line(agents, graph, &order),
         labels: labels.finish(),
         agents: ordered.iter().map(|agent| agent_shape(agent)).collect(),
+        runner: runner(entries),
+        reconcile_every_minutes: reconcile_every(entries),
     }
 }
 
@@ -456,6 +482,199 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         writes: writes(agent),
         limits: limits_line(agent),
         gates: gates(agent),
+        source: agent.path.clone(),
+        provider: text_at(agent, &["provider"]).unwrap_or_default().to_owned(),
+        timeout_minutes: timeout_minutes(agent),
+        secrets: secrets_outside(agent, &["hooks", "approval"]),
+        credentials: credentials(agent),
+        prepare_secrets: phase_secrets(agent, "before"),
+        finish_secrets: phase_secrets(agent, "after"),
+        prepare: phase_permissions(agent, "before"),
+        finish: finish_permissions(agent),
+    }
+}
+
+const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
+const DEFAULT_RECONCILE_MINUTES: u32 = 30;
+const MIN_RECONCILE_MINUTES: u32 = 5;
+
+fn timeout_minutes(agent: &EffectiveAgent) -> u32 {
+    text_at(agent, &["limits", "timeout"])
+        .and_then(|text| parse_duration(text).ok())
+        .map_or(DEFAULT_TIMEOUT_MINUTES, |duration| {
+            u32::try_from(duration.as_secs().div_ceil(60)).unwrap_or(u32::MAX)
+        })
+}
+
+fn credentials(agent: &EffectiveAgent) -> Vec<(String, String)> {
+    let Some(Setting {
+        value: Value::Map(credentials),
+        ..
+    }) = agent.get("auth")
+    else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, String)> = credentials
+        .iter()
+        .filter_map(|credential| match &credential.value {
+            Value::Map(inner) => inner
+                .iter()
+                .find(|setting| setting.key == "secret")
+                .and_then(scalar)
+                .map(|name| (credential.key.clone(), name)),
+            Value::Plain(_) => None,
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The names of the secrets that the settings of an agent refer to as `{ secret: NAME }`, from
+/// every key except `skipped`.
+fn secrets_outside(agent: &EffectiveAgent, skipped: &[&str]) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for setting in &agent.settings {
+        if !skipped.contains(&setting.key.as_str()) {
+            collect_secrets(setting, &mut names);
+        }
+    }
+    names.into_iter().collect()
+}
+
+fn phase_secrets(agent: &EffectiveAgent, phase: &str) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for key in ["hooks", "approval"] {
+        if let Some(Setting {
+            value: Value::Map(inner),
+            ..
+        }) = agent.get(key)
+            && let Some(setting) = inner.iter().find(|setting| setting.key == phase)
+        {
+            collect_secrets(setting, &mut names);
+        }
+    }
+    names.into_iter().collect()
+}
+
+fn collect_secrets(setting: &Setting, names: &mut BTreeSet<String>) {
+    match &setting.value {
+        Value::Map(inner) => {
+            for child in inner {
+                if child.key == "secret"
+                    && let Some(name) = scalar(child)
+                {
+                    names.insert(name);
+                } else {
+                    collect_secrets(child, names);
+                }
+            }
+        }
+        Value::Plain(plain) => collect_plain_secrets(plain, names),
+    }
+}
+
+fn collect_plain_secrets(plain: &Plain, names: &mut BTreeSet<String>) {
+    match plain {
+        Plain::Map(pairs) => {
+            for (key, inner) in pairs {
+                match inner {
+                    Plain::Text(name) if key == "secret" => {
+                        names.insert(name.clone());
+                    }
+                    other => collect_plain_secrets(other, names),
+                }
+            }
+        }
+        Plain::List(items) => {
+            for item in items {
+                collect_plain_secrets(item, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What the approval gate and the hooks of one phase need to write.
+fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static str> {
+    let mut needs = BTreeSet::new();
+    if setting_at(agent, &["approval", phase])
+        .is_some_and(|gate| matches!(gate.value, Value::Map(_)))
+    {
+        needs.insert("issues:write");
+    }
+    let Some(Setting {
+        value: Value::Plain(Plain::List(items)),
+        ..
+    }) = setting_at(agent, &["hooks", phase])
+    else {
+        return needs;
+    };
+    for item in items {
+        let Plain::Map(pairs) = item else { continue };
+        for (key, _) in pairs {
+            match key.as_str() {
+                "comment" | "add-label" | "remove-label" | "assign" => {
+                    needs.insert("issues:write");
+                }
+                "set-status" => {
+                    needs.insert("projects:write");
+                }
+                "check" => {
+                    needs.insert("checks:read");
+                }
+                _ => {}
+            }
+        }
+    }
+    needs
+}
+
+fn finish_permissions(agent: &EffectiveAgent) -> BTreeSet<&'static str> {
+    let mut needs = phase_permissions(agent, "after");
+    for write in writes(agent) {
+        needs.extend(write.permissions().iter().copied());
+    }
+    needs
+}
+
+fn runner(entries: &[Entry]) -> Vec<String> {
+    let found = entries
+        .iter()
+        .find(|entry| entry.key.value == "events")
+        .and_then(|events| match &events.value.value {
+            Node::Map(inner) => inner.iter().find(|entry| entry.key.value == "runner"),
+            _ => None,
+        });
+    let labels: Vec<String> = match found.map(|entry| &entry.value.value) {
+        Some(Node::Text(text)) => vec![text.clone()],
+        Some(Node::List(items)) => items
+            .iter()
+            .filter_map(|item| match &item.value {
+                Node::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if labels.is_empty() {
+        vec!["ubuntu-latest".to_owned()]
+    } else {
+        labels
+    }
+}
+
+fn reconcile_every(entries: &[Entry]) -> Option<u32> {
+    match text_in(entries, &["events", "reconcile-every"]).as_deref() {
+        None => Some(DEFAULT_RECONCILE_MINUTES),
+        Some("off") => None,
+        Some(text) => Some(
+            parse_duration(text)
+                .ok()
+                .and_then(|duration| u32::try_from(duration.as_secs() / 60).ok())
+                .map_or(DEFAULT_RECONCILE_MINUTES, |minutes| {
+                    minutes.max(MIN_RECONCILE_MINUTES)
+                }),
+        ),
     }
 }
 

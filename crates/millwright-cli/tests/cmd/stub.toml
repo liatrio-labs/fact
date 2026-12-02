@@ -1,0 +1,3 @@
+bin.name = "mw"
+args = ["status"]
+status.code = 1

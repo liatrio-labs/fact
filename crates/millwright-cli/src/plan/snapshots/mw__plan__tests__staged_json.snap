@@ -85,6 +85,7 @@ expression: versionless(&json)
       ]
     }
   ],
+  "changes": null,
   "mw_version": "[version]",
   "schema": "mw.plan.staged/v1"
 }

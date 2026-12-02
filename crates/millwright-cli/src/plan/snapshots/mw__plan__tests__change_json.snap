@@ -147,6 +147,86 @@ expression: versionless(&out)
       "help": [],
       "reason": "removed",
       "why": []
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.mw-signal",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/mw-signal.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.mw-stage-planner",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/mw-stage-planner.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.mw-stage-coder",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/mw-stage-coder.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.mw-stage-reviewer",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/mw-stage-reviewer.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.mw-reconcile",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/mw-reconcile.yml"
+      ]
     }
   ],
   "diagnostics": [],
@@ -176,7 +256,7 @@ expression: versionless(&out)
   "summary": {
     "adopt": 0,
     "blocked": 0,
-    "create": 3,
+    "create": 8,
     "delete": 1,
     "manual": 0,
     "reclaim": 0,

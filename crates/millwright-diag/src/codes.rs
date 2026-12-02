@@ -153,6 +153,9 @@ registry! {
     MW0605 = "MW0605", Error, "apply needs a person to confirm",
         "`mw apply` shows the plan and asks once before it writes. It cannot ask here: there is no terminal, or `--no-input`, `--json`, or `CI` is set. Review the plan with `mw plan`, then run `mw apply --yes`. `--yes` does not adopt a resource that mw did not create; name each one with `--adopt <address>`.";
 
+    MW0606 = "MW0606", Error, "a value cannot be written into a generated workflow",
+        "mw writes agent ids, labels, secret names, and runner labels into workflow files. A value that holds `${{`, a line break, or a character that would change what the file means is refused, so that a name cannot add a step or an expression. Rename it in the agent file or `_factory.md`; agent ids and the factory name use letters, digits, `.`, `_`, and `-`.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

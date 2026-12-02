@@ -1,0 +1,375 @@
+use super::*;
+
+fn spec() -> FactorySpec {
+    FactorySpec {
+        name: "acme-web".to_owned(),
+        mw_version: "0.0.15".to_owned(),
+        runner: vec!["ubuntu-latest".to_owned()],
+        reconcile_every_minutes: Some(30),
+        digest: "sha256:aa".to_owned(),
+        directory: ".millwright/agents".to_owned(),
+    }
+}
+
+fn stage(id: &str) -> Stage {
+    Stage {
+        id: id.to_owned(),
+        source: format!(".millwright/agents/{id}.md"),
+        source_digest: format!("sha256:{id}"),
+        provider: Provider::ClaudeCodeAction,
+        timeout_minutes: 45,
+        secrets: vec!["MW_ANTHROPIC_API_KEY".to_owned()],
+        credentials: vec![(
+            "anthropic-api-key".to_owned(),
+            "MW_ANTHROPIC_API_KEY".to_owned(),
+        )],
+        prepare_secrets: Vec::new(),
+        finish_secrets: Vec::new(),
+        label: Some(format!("mw:stage:{id}")),
+        prepare: BTreeSet::from(["issues:write".to_owned()]),
+        finish: BTreeSet::from(["issues:write".to_owned(), "contents:write".to_owned()]),
+    }
+}
+
+#[test]
+fn every_pin_is_a_full_commit_sha() {
+    for pin in render::pins_used() {
+        assert_eq!(pin.sha.len(), 40, "{}", pin.action);
+        assert!(
+            pin.sha.chars().all(|c| c.is_ascii_hexdigit()),
+            "{}",
+            pin.action
+        );
+        assert_ne!(pin.tag, "");
+    }
+}
+
+#[test]
+fn generating_twice_gives_the_same_bytes() {
+    let stages = [stage("planner"), stage("coder")];
+    assert_eq!(
+        generate(&spec(), &stages).expect("generates"),
+        generate(&spec(), &stages).expect("generates")
+    );
+}
+
+#[test]
+fn one_workflow_per_stage_plus_signal_and_reconcile() {
+    let stages = [stage("planner"), stage("coder")];
+    let names: Vec<String> = generate(&spec(), &stages)
+        .expect("generates")
+        .into_iter()
+        .map(|workflow| workflow.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "mw-signal",
+            "mw-stage-planner",
+            "mw-stage-coder",
+            "mw-reconcile"
+        ]
+    );
+}
+
+#[test]
+fn reconcile_off_writes_no_reconcile_workflow() {
+    let mut off = spec();
+    off.reconcile_every_minutes = None;
+    let names: Vec<String> = generate(&off, &[stage("coder")])
+        .expect("generates")
+        .into_iter()
+        .map(|workflow| workflow.name)
+        .collect();
+    assert_eq!(names, ["mw-signal", "mw-stage-coder"]);
+}
+
+#[test]
+fn a_value_that_could_change_the_workflow_is_refused() {
+    for bad in ["x ${{ secrets.A }}", "a\nb", "", "a b", "a/b"] {
+        let mut hostile = stage("coder");
+        hostile.id = bad.to_owned();
+        assert!(
+            generate(&spec(), &[hostile]).is_err(),
+            "an id of {bad:?} is refused"
+        );
+    }
+    let mut hostile = stage("coder");
+    hostile.label = Some("mw:${{ github.token }}".to_owned());
+    assert!(generate(&spec(), &[hostile]).is_err());
+    let mut hostile = spec();
+    hostile.name = "acme web".to_owned();
+    assert!(generate(&hostile, &[stage("coder")]).is_err());
+}
+
+#[test]
+fn a_label_with_a_quote_stays_one_string_in_the_expression() {
+    let mut odd = stage("coder");
+    odd.label = Some("it's".to_owned());
+    let text = &generate(&spec(), &[odd]).expect("generates")[1].text;
+    assert!(text.contains("== 'it''s'"), "{text}");
+}
+
+#[test]
+fn the_header_names_the_factory_stage_source_and_digest() {
+    let workflows = generate(&spec(), &[stage("coder")]).expect("generates");
+    let coder = &workflows[1];
+    let found = header(&coder.text).expect("a header");
+    assert_eq!(found.factory, "acme-web");
+    assert_eq!(found.digest, "sha256:coder");
+    assert!(
+        coder
+            .text
+            .contains("stage=coder source=.millwright/agents/coder.md")
+    );
+    assert_eq!(header("name: x\n"), None);
+}
+
+#[test]
+fn no_job_has_more_than_its_stage_allows() {
+    let stages = [stage("planner"), stage("coder")];
+    let workflows = generate(&spec(), &stages).expect("generates");
+    assert_eq!(excess(&workflows, &stages), []);
+}
+
+#[test]
+fn a_job_with_broader_permissions_than_its_stage_is_reported() {
+    let stages = [stage("coder")];
+    let mut workflows = generate(&spec(), &stages).expect("generates");
+    let agent = workflows[1]
+        .jobs
+        .iter_mut()
+        .find(|job| job.kind == JobKind::Agent)
+        .expect("an agent job");
+    agent.token.insert("issues".to_owned(), "write".to_owned());
+    let found = excess(&workflows, &stages);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].job, "agent");
+    assert_eq!(found[0].scope, "issues");
+    assert_eq!(found[0].allowed, "none");
+
+    let prepare = workflows[1]
+        .jobs
+        .iter_mut()
+        .find(|job| job.kind == JobKind::Prepare)
+        .expect("a prepare job");
+    prepare
+        .token
+        .insert("pull_requests".to_owned(), "write".to_owned());
+    assert_eq!(excess(&workflows, &stages).len(), 2);
+}
+
+#[test]
+fn a_stage_that_may_write_lets_its_own_job_write_and_no_other() {
+    let stages = [stage("coder")];
+    let mut workflows = generate(&spec(), &stages).expect("generates");
+    for job in &mut workflows[1].jobs {
+        job.token.insert("issues".to_owned(), "write".to_owned());
+    }
+    let jobs: Vec<String> = excess(&workflows, &stages)
+        .into_iter()
+        .map(|found| found.job)
+        .collect();
+    assert_eq!(jobs, ["agent"]);
+}
+
+fn file(workflow: &Workflow) -> FoundFile {
+    FoundFile {
+        name: workflow.name.clone(),
+        text: workflow.text.clone(),
+    }
+}
+
+#[test]
+fn a_missing_file_is_created_and_a_current_one_is_left_alone() {
+    let wanted = generate(&spec(), &[stage("coder")]).expect("generates");
+    let none = compare("acme-web", &wanted, &[]);
+    assert_eq!(none.changes.len(), 3);
+    assert!(
+        none.changes
+            .iter()
+            .all(|change| change.action == Action::Create)
+    );
+    let all: Vec<FoundFile> = wanted.iter().map(file).collect();
+    let same = compare("acme-web", &wanted, &all);
+    assert_eq!(same.changes.len(), 0);
+    assert_eq!(same.unchanged.len(), 3);
+}
+
+#[test]
+fn a_file_that_changed_with_its_source_is_a_config_update_and_a_hand_edit_is_drift() {
+    let wanted = generate(&spec(), &[stage("coder")]).expect("generates");
+    let mut edited = file(&wanted[1]);
+    edited.text.push_str("# hand edit\n");
+    let drift = compare("acme-web", &wanted, &[edited]);
+    let change = drift
+        .changes
+        .iter()
+        .find(|change| change.address.name() == "mw-stage-coder")
+        .expect("a change");
+    assert_eq!(
+        (change.action, change.reason),
+        (Action::Update, Reason::Drift)
+    );
+
+    let mut older = stage("coder");
+    older.source_digest = "sha256:older".to_owned();
+    let before = generate(&spec(), &[older]).expect("generates");
+    let config = compare("acme-web", &wanted, &[file(&before[1])]);
+    let change = config
+        .changes
+        .iter()
+        .find(|change| change.address.name() == "mw-stage-coder")
+        .expect("a change");
+    assert_eq!(
+        (change.action, change.reason),
+        (Action::Update, Reason::Config)
+    );
+}
+
+#[test]
+fn a_file_mw_did_not_write_is_adopted_not_overwritten_and_other_factories_are_foreign() {
+    let wanted = generate(&spec(), &[stage("coder")]).expect("generates");
+    let theirs = FoundFile {
+        name: "mw-signal".to_owned(),
+        text: "name: mine\n".to_owned(),
+    };
+    let plan = compare("acme-web", &wanted, &[theirs]);
+    let change = plan
+        .changes
+        .iter()
+        .find(|change| change.address.name() == "mw-signal")
+        .expect("a change");
+    assert_eq!(
+        (change.action, change.reason),
+        (Action::Adopt, Reason::Unowned)
+    );
+
+    let other = generate(
+        &FactorySpec {
+            name: "other".to_owned(),
+            ..spec()
+        },
+        &[],
+    )
+    .expect("generates");
+    let plan = compare("acme-web", &wanted, &[file(&other[0])]);
+    let change = plan
+        .changes
+        .iter()
+        .find(|change| change.address.name() == "mw-signal")
+        .expect("a change");
+    assert_eq!(change.action, Action::Adopt);
+}
+
+#[test]
+fn a_file_the_factory_no_longer_wants_is_deleted_only_when_it_is_ours() {
+    let both = generate(&spec(), &[stage("planner"), stage("coder")]).expect("generates");
+    let now = generate(&spec(), &[stage("coder")]).expect("generates");
+    let mut found: Vec<FoundFile> = both.iter().map(file).collect();
+    found.push(FoundFile {
+        name: "mw-custom".to_owned(),
+        text: "name: custom\n".to_owned(),
+    });
+    let plan = compare("acme-web", &now, &found);
+    let deleted: Vec<&str> = plan
+        .changes
+        .iter()
+        .filter(|change| change.action == Action::Delete)
+        .map(|change| change.address.name())
+        .collect();
+    assert_eq!(deleted, ["mw-stage-planner"]);
+    assert_eq!(plan.not_managed.len(), 1);
+}
+
+#[test]
+fn a_digest_is_sha256_and_sixty_four_hex_digits() {
+    let digest = text_digest("x");
+    assert!(digest.starts_with("sha256:"));
+    assert_eq!(digest.len(), 7 + 64);
+    assert_eq!(factory_digest(&[("a", "1")]), factory_digest(&[("a", "1")]));
+    assert_ne!(factory_digest(&[("a", "1")]), factory_digest(&[("a", "2")]));
+}
+
+fn cron_line(minutes: u32) -> String {
+    let mut wanted = spec();
+    wanted.reconcile_every_minutes = Some(minutes);
+    let workflows = generate(&wanted, &[]).expect("generates");
+    let reconcile = workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-reconcile")
+        .expect("reconcile exists");
+    reconcile
+        .text
+        .lines()
+        .find(|line| line.contains("- cron:"))
+        .expect("a schedule")
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn a_cadence_cron_cannot_say_runs_less_often_never_more_often() {
+    for (minutes, cron) in [
+        (5, "- cron: \"*/5 * * * *\""),
+        (30, "- cron: \"*/30 * * * *\""),
+        (60, "- cron: \"0 * * * *\""),
+        (240, "- cron: \"0 */4 * * *\""),
+        (1440, "- cron: \"0 0 * * *\""),
+    ] {
+        assert_eq!(cron_line(minutes), cron, "{minutes}m is exact");
+    }
+    for (minutes, cron, says) in [
+        (7, "*/10 * * * *", "every 10m"),
+        (45, "0 * * * *", "every 1h"),
+        (90, "0 */2 * * *", "every 2h"),
+        (300, "0 */6 * * *", "every 6h"),
+        (3000, "0 0 * * *", "every 24h"),
+    ] {
+        let line = cron_line(minutes);
+        assert!(line.contains(&format!("\"{cron}\"")), "{minutes}m: {line}");
+        assert!(line.contains(says), "{minutes}m: {line}");
+    }
+}
+
+#[test]
+fn the_claude_action_gets_the_secret_the_file_names() {
+    let mut named = stage("coder");
+    named.secrets = vec!["TEAM_LLM_KEY".to_owned(), "MCP_TOKEN".to_owned()];
+    named.credentials = vec![("anthropic-api-key".to_owned(), "TEAM_LLM_KEY".to_owned())];
+    let workflows = generate(&spec(), &[named]).expect("generates");
+    let text = &workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-stage-coder")
+        .expect("stage workflow")
+        .text;
+    assert!(text.contains("anthropic_api_key: ${{ secrets.TEAM_LLM_KEY }}"));
+    assert!(!text.contains("MW_ANTHROPIC_API_KEY"));
+    assert!(
+        text.contains("MCP_TOKEN: ${{ secrets.MCP_TOKEN }}"),
+        "a secret the action does not take directly reaches the mw step"
+    );
+    assert!(
+        !text.contains("TEAM_LLM_KEY: ${{"),
+        "the key goes to the action and not to the environment"
+    );
+}
+
+#[test]
+fn hook_secrets_reach_only_the_job_that_runs_the_hook() {
+    let mut hooked = stage("coder");
+    hooked.prepare_secrets = vec!["PREFLIGHT_TOKEN".to_owned()];
+    hooked.finish_secrets = vec!["NOTIFY_TOKEN".to_owned()];
+    let workflows = generate(&spec(), &[hooked]).expect("generates");
+    let text = &workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-stage-coder")
+        .expect("stage workflow")
+        .text;
+    let agent_at = text.find("\n  agent:").expect("agent job");
+    let finish_at = text.find("\n  finish:").expect("finish job");
+    let preflight = text.find("PREFLIGHT_TOKEN: ${{").expect("prepare secret");
+    let notify = text.find("NOTIFY_TOKEN: ${{").expect("finish secret");
+    assert!(preflight < agent_at, "the prepare secret is in prepare");
+    assert!(notify > finish_at, "the finish secret is in finish");
+}

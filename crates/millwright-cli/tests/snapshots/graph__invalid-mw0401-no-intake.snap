@@ -53,7 +53,7 @@ error[MW0401]: no agent file has `trigger: intake`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.14",
+  "mw_version": "0.0.15",
   "directory": ".millwright/agents",
   "stages": [
     {

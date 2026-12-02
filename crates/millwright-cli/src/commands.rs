@@ -71,7 +71,6 @@ mod tests {
     #[test]
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
-            ("apply --pr", "apply --pr"),
             ("status", "status"),
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),
