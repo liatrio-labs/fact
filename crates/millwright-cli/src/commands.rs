@@ -3,6 +3,7 @@
 use crate::cli::{Command, GlobalArgs};
 use crate::explain;
 use crate::output::Output;
+use crate::validate;
 use std::io::Write;
 
 use millwright_diag::{Diagnostic, codes};
@@ -17,18 +18,17 @@ pub(crate) fn run<O: Write, E: Write>(
     output: &mut Output<O, E>,
 ) -> u8 {
     match command {
+        Command::Validate(args) => validate::run(args, global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
-        _ => not_implemented(command, output),
+        _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
 
-fn not_implemented<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
+/// Report a command or flag that has no implementation yet, and return its exit code.
+pub(crate) fn not_implemented<O: Write, E: Write>(what: &str, output: &mut Output<O, E>) -> u8 {
     output.diagnostic(
-        &Diagnostic::new(
-            &codes::MW0002,
-            format!("`mw {}` is not yet implemented", command.path()),
-        )
-        .help("mw v0.1 is built one slice at a time; see docs/roadmap.md"),
+        &Diagnostic::new(&codes::MW0002, format!("`{what}` is not yet implemented"))
+            .help("mw v0.1 is built one slice at a time; see docs/roadmap.md"),
     );
     NOT_IMPLEMENTED
 }
@@ -58,7 +58,6 @@ mod tests {
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
             ("init", "init"),
-            ("validate", "validate"),
             ("plan", "plan"),
             ("apply", "apply"),
             ("status", "status"),

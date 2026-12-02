@@ -1,0 +1,18 @@
+//! Agent files and `_factory.md`: discovery, the frontmatter splitter, parsing, and the
+//! validation layers that check them (`docs/specs/0002-agent-files.md`).
+//!
+//! Checks are pure functions over a list of [`SourceFile`]s. [`discover`] is the only module
+//! that reads the file system.
+
+pub mod agent;
+pub mod discover;
+pub mod frontmatter;
+pub mod grammar;
+pub mod keys;
+pub mod layers;
+pub mod node;
+pub mod parse;
+pub mod shape;
+pub mod source;
+
+pub use layers::{Report, SourceFile, validate};

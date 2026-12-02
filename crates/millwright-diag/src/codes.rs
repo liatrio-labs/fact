@@ -84,6 +84,27 @@ registry! {
     MW0416 = "MW0416", Error, "factory needs what its identity or layout cannot provide",
         "The factory asks for something that its identity kind or its layout cannot provide. Examples are token-only mode with more than one target, a Projects field, or a `ci-green` check. Change the identity kind or the layout to match what the factory needs.";
 
+    MW0417 = "MW0417", Error, "agent file has no frontmatter, or it is not closed",
+        "An agent file starts with its settings between two lines that are exactly `---`. The first line of the file must be `---`, and a second line that is exactly `---` must close the settings. The prompt goes after the second line. mw reads no other fence style.";
+
+    MW0418 = "MW0418", Error, "frontmatter is not valid YAML",
+        "The settings between the two `---` lines do not parse as YAML. The message names the line and column where the parser stopped. Fix the syntax there. Quote a value that contains `: ` or starts with a special character.";
+
+    MW0419 = "MW0419", Error, "key set twice in the frontmatter",
+        "A key appears more than once in the same frontmatter. mw does not pick a value silently, because the second one may have been meant to replace the first. Remove one of the two entries.";
+
+    MW0420 = "MW0420", Error, "frontmatter is too large or too deeply nested",
+        "The settings are over the size or nesting limit that mw reads. An agent file holds settings, and the prompt goes in the body. Move long text into the body, and keep nested settings shallow.";
+
+    MW0421 = "MW0421", Error, "setting has the wrong type",
+        "A key holds a value of the wrong kind. For example, `description` must be text, and `limits` must be a map. The message says what the key expects and what it found. Write the value in the form that the key expects.";
+
+    MW0422 = "MW0422", Error, "duration or amount has an invalid form",
+        "A duration is a whole number and one unit: `s`, `m`, `h`, or `d`, for example `30m`. `1h30m` is not allowed; write `90m`. An amount is a number of dollars with `usd`, for example `5usd` or `0.50usd`. Other currencies are not supported in v1.";
+
+    MW0423 = "MW0423", Error, "no factory directory found, or it cannot be read",
+        "mw looks for `.millwright/agents/` in the current directory, then in each parent up to the version-control root. Run `mw` inside the repository, pass `--dir <path>` (or `MW_DIR`) to name the directory, or create the directory with `mw init`.";
+
     MW0500 = "MW0500", Error, "org policy rule violated",
         "The factory breaks a rule of the org policy, such as an allowed provider or model, the required human merge, or a budget cap. The platform team owns the policy file. Change the factory to comply, or ask the platform team for a waiver.";
 
