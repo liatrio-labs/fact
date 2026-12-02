@@ -1,0 +1,914 @@
+//! What the factory declares, in the form `mw plan` needs: the flow in one line, what each agent
+//! may write and spend, and the tracker labels that the files imply
+//! (`docs/specs/0003-cli-ux.md`, "`mw plan`").
+//!
+//! This is the pure half of planning. It reads settings that the earlier layers already
+//! checked and never touches a network. Reading the real labels and comparing them with these
+//! is the adapters' half.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use crate::factory::FactoryFile;
+use crate::graph::{Edge, Graph, State};
+use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
+use crate::node::{Entry, Node};
+
+/// The keys whose values decide what a stage can change, spend, and use, and who must agree
+/// (`docs/specs/0002-agent-files.md`, "Authority keys").
+pub const AUTHORITY_KEYS: &[&str] = &["outputs", "limits", "approval", "auth", "hooks"];
+
+const DEFAULT_INTAKE_LABEL: &str = "factory";
+const DEFAULT_LABEL_PREFIX: &str = "mw:";
+
+/// Why the status labels exist. `mw plan` folds the creation of all of them into one line.
+pub const WHY_STATUS: &str = "task status";
+
+/// The status labels, in the order the spec lists them.
+pub const STATUSES: &[&str] = &["running", "waiting", "failed", "done", "paused"];
+
+/// Where a value was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    /// The file.
+    pub path: String,
+    /// The line, from 1.
+    pub line: u64,
+    /// The column, from 1.
+    pub column: u64,
+}
+
+impl Location {
+    fn of(origin: &Origin) -> Option<Self> {
+        (origin.line > 0).then(|| Self {
+            path: origin.path.clone(),
+            line: origin.line,
+            column: origin.column,
+        })
+    }
+}
+
+/// Where the stage of a task is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageMarker {
+    /// A `mw:stage:<id>` label.
+    Label,
+    /// A value of a Projects field.
+    ProjectField,
+}
+
+/// Why a label exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelRole {
+    /// The label that starts the pipeline.
+    Intake,
+    /// The task is at this agent.
+    Stage(String),
+    /// The task waits for a free slot.
+    Queued,
+    /// The status of a task: `running`, `waiting`, `failed`, `done`, or `paused`.
+    Status(&'static str),
+    /// A label that an agent file names: an output allowlist, a hook, or an approval signal.
+    Referenced,
+}
+
+/// A label that the files imply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelWant {
+    /// The name.
+    pub name: String,
+    /// Why it exists.
+    pub role: LabelRole,
+    /// Where the files ask for it, for example `coder: open-pr labels`.
+    pub why: Vec<String>,
+}
+
+/// One leaf of an authority key, with where it was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorityRow {
+    /// The dotted key, such as `limits.budget`.
+    pub key: String,
+    /// The value as text.
+    pub value: String,
+    /// Where it was written. `None` for a built-in default.
+    pub at: Option<Location>,
+}
+
+/// A write that an agent may propose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Write {
+    /// The output kind.
+    pub kind: String,
+    /// The most writes of this kind in one run.
+    pub max: String,
+    /// The labels the write is limited to or carries.
+    pub labels: Vec<String>,
+    /// Whether the pull request is a draft.
+    pub draft: bool,
+    /// Whether the write is recorded and not applied.
+    pub staged: bool,
+}
+
+impl Write {
+    /// The permissions that the finish job needs to apply this kind of write.
+    #[must_use]
+    pub fn permissions(&self) -> &'static [&'static str] {
+        match self.kind.as_str() {
+            "comment" | "add-labels" => &["issues:write"],
+            "open-pr" => &["contents:write", "pull_requests:write"],
+            "review" => &["pull_requests:write"],
+            _ => &[],
+        }
+    }
+}
+
+/// What one agent file may do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentShape {
+    /// The agent id.
+    pub id: String,
+    /// The leaves of the authority keys.
+    pub authority: Vec<AuthorityRow>,
+    /// The writes it may propose.
+    pub writes: Vec<Write>,
+    /// The limits in one line, for example `30m · 50 turns · 5usd · cooldown 1m`.
+    pub limits: String,
+    /// The approval gates, one line each.
+    pub gates: Vec<String>,
+}
+
+impl AgentShape {
+    /// The permissions that the finish job of this agent needs.
+    #[must_use]
+    pub fn permissions(&self) -> BTreeSet<&'static str> {
+        self.writes
+            .iter()
+            .flat_map(|write| write.permissions().iter().copied())
+            .collect()
+    }
+}
+
+/// What the factory directory declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryShape {
+    /// The factory name from `_factory.md`.
+    pub name: Option<String>,
+    /// The label that starts the pipeline.
+    pub intake_label: String,
+    /// The prefix of the labels mw creates.
+    pub label_prefix: String,
+    /// Where the stage of a task is shown.
+    pub stage_marker: StageMarker,
+    /// The flow in one line.
+    pub flow: String,
+    /// The labels the files imply.
+    pub labels: Vec<LabelWant>,
+    /// The agents, in flow order.
+    pub agents: Vec<AgentShape>,
+}
+
+impl FactoryShape {
+    /// The agent with this id.
+    #[must_use]
+    pub fn agent(&self, id: &str) -> Option<&AgentShape> {
+        self.agents.iter().find(|agent| agent.id == id)
+    }
+}
+
+/// A change to one authority key of one agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorityChange {
+    /// The agent id.
+    pub agent: String,
+    /// The dotted key.
+    pub key: String,
+    /// The value before, or `None` when the key is new.
+    pub before: Option<String>,
+    /// The value after, or `None` when the key is gone.
+    pub after: Option<String>,
+    /// Where the new value is written.
+    pub at: Option<Location>,
+}
+
+/// Reads what the factory declares. `agents` are the effective settings in file order and
+/// `graph` is the inferred flow. Both come from a run with no errors before the graph layer.
+#[must_use]
+pub fn shape(
+    agents: &[EffectiveAgent],
+    factory: Option<&FactoryFile>,
+    graph: &Graph,
+) -> FactoryShape {
+    let entries: &[Entry] = factory.map_or(&[], |file| file.entries.as_slice());
+    let intake_label = text_in(entries, &["coordination", "intake", "label"])
+        .unwrap_or_else(|| DEFAULT_INTAKE_LABEL.to_owned());
+    let label_prefix = text_in(entries, &["coordination", "labels", "prefix"])
+        .unwrap_or_else(|| DEFAULT_LABEL_PREFIX.to_owned());
+    let stage_marker = match text_in(entries, &["coordination", "stage-marker"]).as_deref() {
+        Some("project-field") => StageMarker::ProjectField,
+        _ => StageMarker::Label,
+    };
+    let order = flow_order(agents, graph);
+    let ordered: Vec<&EffectiveAgent> = order
+        .iter()
+        .filter_map(|id| agents.iter().find(|agent| agent.id == *id))
+        .collect();
+
+    let mut labels = Labels::default();
+    labels.add(&intake_label, LabelRole::Intake, "intake label");
+    if stage_marker == StageMarker::Label {
+        for agent in &ordered {
+            let name = format!("{label_prefix}stage:{}", agent.id);
+            labels.add(&name, LabelRole::Stage(agent.id.clone()), "stage marker");
+        }
+        labels.add(
+            &format!("{label_prefix}stage:queued"),
+            LabelRole::Queued,
+            "queued tasks",
+        );
+    }
+    for status in STATUSES {
+        labels.add(
+            &format!("{label_prefix}{status}"),
+            LabelRole::Status(status),
+            WHY_STATUS,
+        );
+    }
+    for agent in &ordered {
+        for (name, why) in referenced_labels(agent) {
+            labels.add(&name, LabelRole::Referenced, &why);
+        }
+    }
+
+    FactoryShape {
+        name: text_in(entries, &["name"]),
+        intake_label,
+        label_prefix,
+        stage_marker,
+        flow: flow_line(agents, graph, &order),
+        labels: labels.finish(),
+        agents: ordered.iter().map(|agent| agent_shape(agent)).collect(),
+    }
+}
+
+/// The authority keys that differ between two shapes, agent by agent in the order of `after`
+/// and then the agents only `before` has.
+#[must_use]
+pub fn authority_changes(before: &FactoryShape, after: &FactoryShape) -> Vec<AuthorityChange> {
+    let mut changes = Vec::new();
+    for agent in &after.agents {
+        let old: &[AuthorityRow] = before
+            .agent(&agent.id)
+            .map_or(&[], |found| found.authority.as_slice());
+        changes.extend(compare(&agent.id, old, &agent.authority));
+    }
+    for agent in &before.agents {
+        if after.agent(&agent.id).is_none() {
+            changes.extend(compare(&agent.id, &agent.authority, &[]));
+        }
+    }
+    changes
+}
+
+fn compare(agent: &str, before: &[AuthorityRow], after: &[AuthorityRow]) -> Vec<AuthorityChange> {
+    let old: BTreeMap<&str, &AuthorityRow> =
+        before.iter().map(|row| (row.key.as_str(), row)).collect();
+    let new: BTreeMap<&str, &AuthorityRow> =
+        after.iter().map(|row| (row.key.as_str(), row)).collect();
+    let mut changes = Vec::new();
+    for row in after {
+        match old.get(row.key.as_str()) {
+            Some(previous) if previous.value == row.value => {}
+            Some(previous) => changes.push(AuthorityChange {
+                agent: agent.to_owned(),
+                key: row.key.clone(),
+                before: Some(previous.value.clone()),
+                after: Some(row.value.clone()),
+                at: row.at.clone(),
+            }),
+            None => changes.push(AuthorityChange {
+                agent: agent.to_owned(),
+                key: row.key.clone(),
+                before: None,
+                after: Some(row.value.clone()),
+                at: row.at.clone(),
+            }),
+        }
+    }
+    for row in before {
+        if !new.contains_key(row.key.as_str()) {
+            changes.push(AuthorityChange {
+                agent: agent.to_owned(),
+                key: row.key.clone(),
+                before: Some(row.value.clone()),
+                after: None,
+                at: None,
+            });
+        }
+    }
+    changes
+}
+
+#[derive(Default)]
+struct Labels {
+    wanted: Vec<LabelWant>,
+}
+
+impl Labels {
+    fn add(&mut self, name: &str, role: LabelRole, why: &str) {
+        let found = self
+            .wanted
+            .iter_mut()
+            .find(|want| want.name.eq_ignore_ascii_case(name));
+        match found {
+            Some(want) => {
+                if !want.why.iter().any(|existing| existing == why) {
+                    want.why.push(why.to_owned());
+                }
+            }
+            None => self.wanted.push(LabelWant {
+                name: name.to_owned(),
+                role,
+                why: vec![why.to_owned()],
+            }),
+        }
+    }
+
+    fn finish(self) -> Vec<LabelWant> {
+        self.wanted
+    }
+}
+
+/// The ids of the agents in flow order: the chain of `done` edges from the intake agent, then
+/// the others in file order.
+fn flow_order(agents: &[EffectiveAgent], graph: &Graph) -> Vec<String> {
+    let mut order = main_path(graph);
+    for agent in agents {
+        if !order.contains(&agent.id) {
+            order.push(agent.id.clone());
+        }
+    }
+    order
+}
+
+fn main_path(graph: &Graph) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut current = graph
+        .vertices
+        .iter()
+        .find(|vertex| vertex.intake)
+        .map(|vertex| vertex.id.clone());
+    while let Some(id) = current {
+        if path.contains(&id) {
+            break;
+        }
+        current = done_edge(graph, &id).map(|edge| edge.to.clone());
+        path.push(id);
+    }
+    path
+}
+
+fn done_edge<'g>(graph: &'g Graph, from: &str) -> Option<&'g Edge> {
+    graph
+        .edges
+        .iter()
+        .find(|edge| edge.from == from && edge.outcome == "done" && edge.state == State::Valid)
+}
+
+fn flow_line(agents: &[EffectiveAgent], graph: &Graph, order: &[String]) -> String {
+    let path = main_path(graph);
+    let mut segments: Vec<String> = Vec::new();
+    segments.push("intake".to_owned());
+    for (index, id) in path.iter().enumerate() {
+        let before = agents
+            .iter()
+            .find(|agent| agent.id == *id)
+            .and_then(|agent| gate(agent, "before"));
+        let looped = index
+            .checked_sub(1)
+            .and_then(|previous| path.get(previous))
+            .and_then(|previous| loop_back(graph, id, previous));
+        let name = if before.is_some() {
+            format!("⏸ {id}")
+        } else {
+            id.clone()
+        };
+        match (looped, segments.last_mut()) {
+            (Some(edge), Some(last)) if index > 0 => {
+                let bound = edge
+                    .max_loops
+                    .map_or_else(String::new, |loops| format!(" (max {loops})"));
+                let _ = write!(last, " ⇄ {id}{bound}");
+            }
+            _ => segments.push(name),
+        }
+        if let Some(kind) = agents
+            .iter()
+            .find(|agent| agent.id == *id)
+            .and_then(|agent| gate(agent, "after"))
+        {
+            segments.push(format!("⏸ {kind}"));
+        }
+    }
+    segments.push("done".to_owned());
+    let mut line = segments.join(" → ");
+    let others: Vec<&str> = order
+        .iter()
+        .filter(|id| !path.contains(id))
+        .map(String::as_str)
+        .collect();
+    if !others.is_empty() {
+        let _ = write!(line, "   also: {}", others.join(", "));
+    }
+    line
+}
+
+/// The edge from `from` back to `to` on a failure outcome, when there is one.
+fn loop_back<'a>(graph: &'a Graph, from: &str, to: &str) -> Option<&'a Edge> {
+    graph.edges.iter().find(|edge| {
+        edge.from == from && edge.to == to && edge.outcome != "done" && edge.state == State::Valid
+    })
+}
+
+/// What the approval gate before or after the stage waits for, in one or two words.
+fn gate(agent: &EffectiveAgent, phase: &str) -> Option<&'static str> {
+    let gate = setting_at(agent, &["approval", phase])?;
+    if !matches!(gate.value, Value::Map(_)) {
+        return None;
+    }
+    Some(match text_at(agent, &["approval", phase, "wait-for"]) {
+        Some("pr-merged") => "merge",
+        Some("pr-approval") => "approval",
+        Some("signal") => "signal",
+        _ => "approve",
+    })
+}
+
+fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
+    let mut authority = Vec::new();
+    for key in AUTHORITY_KEYS {
+        if let Some(setting) = agent.get(key) {
+            leaves(setting, "", &mut authority);
+        }
+    }
+    AgentShape {
+        id: agent.id.clone(),
+        authority,
+        writes: writes(agent),
+        limits: limits_line(agent),
+        gates: gates(agent),
+    }
+}
+
+fn leaves(setting: &Setting, prefix: &str, rows: &mut Vec<AuthorityRow>) {
+    let key = format!("{prefix}{}", setting.key);
+    match &setting.value {
+        Value::Map(inner) if !inner.is_empty() => {
+            for child in inner {
+                leaves(child, &format!("{key}."), rows);
+            }
+        }
+        Value::Map(_) => rows.push(AuthorityRow {
+            key,
+            value: "{}".to_owned(),
+            at: Location::of(&setting.origin),
+        }),
+        Value::Plain(plain) => rows.push(AuthorityRow {
+            key,
+            value: plain.to_string(),
+            at: Location::of(&setting.origin),
+        }),
+    }
+}
+
+fn writes(agent: &EffectiveAgent) -> Vec<Write> {
+    let Some(Setting {
+        value: Value::Map(kinds),
+        ..
+    }) = agent.get("outputs")
+    else {
+        return Vec::new();
+    };
+    kinds
+        .iter()
+        .map(|kind| {
+            let options: &[Setting] = match &kind.value {
+                Value::Map(options) => options,
+                Value::Plain(_) => &[],
+            };
+            let option = |name: &str| options.iter().find(|setting| setting.key == name);
+            Write {
+                kind: kind.key.clone(),
+                max: option("max")
+                    .and_then(scalar)
+                    .unwrap_or_else(|| "1".to_owned()),
+                labels: option("labels").map(texts).unwrap_or_default(),
+                draft: option("draft").and_then(scalar).as_deref() == Some("true"),
+                staged: option("staged").and_then(scalar).as_deref() == Some("true"),
+            }
+        })
+        .collect()
+}
+
+fn limits_line(agent: &EffectiveAgent) -> String {
+    let get = |name: &str| {
+        text_at(agent, &["limits", name])
+            .map(str::to_owned)
+            .or_else(|| setting_at(agent, &["limits", name]).and_then(scalar))
+    };
+    let mut parts = Vec::new();
+    if let Some(timeout) = get("timeout") {
+        parts.push(timeout);
+    }
+    if let Some(turns) = get("max-turns") {
+        parts.push(if turns == "none" {
+            "turns none".to_owned()
+        } else {
+            format!("{turns} turns")
+        });
+    }
+    if let Some(budget) = get("budget") {
+        parts.push(budget);
+    }
+    if let Some(cooldown) = get("cooldown") {
+        parts.push(format!("cooldown {cooldown}"));
+    }
+    parts.join(" · ")
+}
+
+fn gates(agent: &EffectiveAgent) -> Vec<String> {
+    let mut lines = Vec::new();
+    for phase in ["before", "after"] {
+        let Some(gate) = setting_at(agent, &["approval", phase]) else {
+            continue;
+        };
+        let Value::Map(_) = &gate.value else {
+            continue;
+        };
+        let wait = text_at(agent, &["approval", phase, "wait-for"]).unwrap_or("command");
+        let approvers = setting_at(agent, &["approval", phase, "approvers"])
+            .map(texts)
+            .unwrap_or_default();
+        let line = if phase == "before" {
+            if approvers.is_empty() {
+                "approval before".to_owned()
+            } else {
+                format!("approval before by {}", approvers.join(", "))
+            }
+        } else {
+            format!("approval after: {}", wait_text(wait))
+        };
+        lines.push(line);
+    }
+    lines
+}
+
+fn wait_text(wait: &str) -> &str {
+    match wait {
+        "pr-merged" => "pull request merged",
+        "pr-approval" => "pull request approved",
+        "signal" => "a tracker signal",
+        _ => "a `/mw approve` comment",
+    }
+}
+
+/// The labels that an agent file names, each with the reason.
+fn referenced_labels(agent: &EffectiveAgent) -> Vec<(String, String)> {
+    let id = &agent.id;
+    let mut found = Vec::new();
+    for kind in ["open-pr", "add-labels"] {
+        if let Some(setting) = setting_at(agent, &["outputs", kind, "labels"]) {
+            let why = if kind == "open-pr" {
+                format!("{id}: open-pr labels")
+            } else {
+                format!("{id}: add-labels allowlist")
+            };
+            for label in texts(setting) {
+                found.push((label, why.clone()));
+            }
+        }
+    }
+    for phase in ["before", "after"] {
+        let Some(setting) = setting_at(agent, &["hooks", phase]) else {
+            continue;
+        };
+        let Value::Plain(Plain::List(items)) = &setting.value else {
+            continue;
+        };
+        for item in items {
+            let Plain::Map(pairs) = item else { continue };
+            for (key, value) in pairs {
+                if key == "add-label" || key == "remove-label" {
+                    for label in plain_texts(value) {
+                        found.push((label, format!("{id}: {key} hook")));
+                    }
+                }
+            }
+        }
+    }
+    for phase in ["before", "after"] {
+        for (key, what) in [("approve-label", "approve"), ("reject-label", "reject")] {
+            if let Some(setting) = setting_at(agent, &["approval", phase, "signal", key]) {
+                for label in texts(setting) {
+                    found.push((label, format!("{id}: approval signal ({what})")));
+                }
+            }
+        }
+    }
+    found
+}
+
+fn setting_at<'a>(agent: &'a EffectiveAgent, path: &[&str]) -> Option<&'a Setting> {
+    let (first, rest) = path.split_first()?;
+    let mut current = agent.get(first)?;
+    for key in rest {
+        let Value::Map(inner) = &current.value else {
+            return None;
+        };
+        current = inner.iter().find(|setting| setting.key == *key)?;
+    }
+    Some(current)
+}
+
+fn text_at<'a>(agent: &'a EffectiveAgent, path: &[&str]) -> Option<&'a str> {
+    match &setting_at(agent, path)?.value {
+        Value::Plain(Plain::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn scalar(setting: &Setting) -> Option<String> {
+    match &setting.value {
+        Value::Plain(Plain::Text(text) | Plain::Number(text)) => Some(text.clone()),
+        Value::Plain(Plain::Bool(flag)) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn texts(setting: &Setting) -> Vec<String> {
+    match &setting.value {
+        Value::Plain(plain) => plain_texts(plain),
+        Value::Map(_) => Vec::new(),
+    }
+}
+
+fn plain_texts(plain: &Plain) -> Vec<String> {
+    match plain {
+        Plain::Text(text) => vec![text.clone()],
+        Plain::List(items) => items
+            .iter()
+            .filter_map(|item| match item {
+                Plain::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The text at a path of keys in `_factory.md`.
+fn text_in(entries: &[Entry], path: &[&str]) -> Option<String> {
+    let (first, rest) = path.split_first()?;
+    let entry = entries.iter().find(|entry| entry.key.value == *first)?;
+    match (&entry.value.value, rest.is_empty()) {
+        (Node::Text(text), true) => Some(text.clone()),
+        (Node::Map(inner), false) => text_in(inner, rest),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::layers::{SourceFile, resolve};
+
+    use super::*;
+
+    fn files(parts: &[(&str, &str)]) -> Vec<SourceFile> {
+        parts
+            .iter()
+            .map(|(name, text)| SourceFile {
+                path: format!(".millwright/agents/{name}"),
+                text: (*text).to_owned(),
+            })
+            .collect()
+    }
+
+    fn shape_of(parts: &[(&str, &str)]) -> FactoryShape {
+        let resolved = resolve(&files(parts));
+        resolved.shape.unwrap_or_else(|| {
+            panic!(
+                "no shape: {:?}",
+                resolved
+                    .report
+                    .findings
+                    .iter()
+                    .map(|finding| finding.summary().to_owned())
+                    .collect::<Vec<_>>()
+            )
+        })
+    }
+
+    const PLANNER: &str = "---\ndescription: Plan.\nprovider: claude-code-action\ntrigger: intake\ntools: [Read]\n---\nGo.\n";
+    const CODER: &str = "---\ndescription: Code.\nprovider: claude-code-action\ntrigger: [planner.done, { on: reviewer.changes-requested, max-loops: 2 }]\noutputs:\n  open-pr: { max: 1, labels: [mw], draft: true }\napproval:\n  before: { wait-for: command, approvers: [\"@acme/maintainers\"] }\n---\nGo.\n";
+    const REVIEWER: &str = "---\ndescription: Review.\nprovider: claude-code-action\ntrigger: coder.done\ntools: [Read]\noutputs:\n  review: { max: 1 }\n  add-labels: { max: 1, labels: [needs-tests] }\napproval:\n  after: { wait-for: pr-merged }\nhooks:\n  after:\n    - if: failed\n      add-label: needs-human\n---\nGo.\n";
+
+    #[test]
+    fn the_flow_is_one_line_with_gates_and_loops() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(
+            shape.flow,
+            "intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done"
+        );
+    }
+
+    #[test]
+    fn agents_come_in_flow_order() {
+        let shape = shape_of(&[
+            ("reviewer.md", REVIEWER),
+            ("coder.md", CODER),
+            ("planner.md", PLANNER),
+        ]);
+        let ids: Vec<&str> = shape.agents.iter().map(|agent| agent.id.as_str()).collect();
+        assert_eq!(ids, ["planner", "coder", "reviewer"]);
+    }
+
+    #[test]
+    fn labels_follow_the_files() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        let names: Vec<&str> = shape
+            .labels
+            .iter()
+            .map(|label| label.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "factory",
+                "mw:stage:planner",
+                "mw:stage:coder",
+                "mw:stage:reviewer",
+                "mw:stage:queued",
+                "mw:running",
+                "mw:waiting",
+                "mw:failed",
+                "mw:done",
+                "mw:paused",
+                "mw",
+                "needs-tests",
+                "needs-human",
+            ]
+        );
+        let needs_tests = shape
+            .labels
+            .iter()
+            .find(|label| label.name == "needs-tests")
+            .map(|label| label.why.clone());
+        assert_eq!(
+            needs_tests,
+            Some(vec!["reviewer: add-labels allowlist".to_owned()])
+        );
+    }
+
+    #[test]
+    fn the_factory_file_sets_the_intake_label_and_the_prefix() {
+        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  intake: { label: ship-it }\n  labels: { prefix: 'f:' }\n---\nShared.\n";
+        let shape = shape_of(&[
+            ("_factory.md", factory),
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.intake_label, "ship-it");
+        assert_eq!(shape.name.as_deref(), Some("acme"));
+        assert!(
+            shape
+                .labels
+                .iter()
+                .any(|label| label.name == "f:stage:coder")
+        );
+        assert!(shape.labels.iter().any(|label| label.name == "f:done"));
+    }
+
+    #[test]
+    fn the_project_field_marker_has_no_stage_labels() {
+        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  stage-marker: project-field\n  project: { owner: acme, number: 7 }\n---\nShared.\n";
+        let shape = shape_of(&[("_factory.md", factory), ("planner.md", PLANNER)]);
+        assert!(
+            shape
+                .labels
+                .iter()
+                .all(|label| !matches!(label.role, LabelRole::Stage(_) | LabelRole::Queued))
+        );
+    }
+
+    #[test]
+    fn a_label_two_places_name_is_one_label_with_both_reasons() {
+        let reviewer = REVIEWER.replace("needs-human", "mw");
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", &reviewer),
+        ]);
+        let mw: Vec<&LabelWant> = shape
+            .labels
+            .iter()
+            .filter(|label| label.name == "mw")
+            .collect();
+        assert_eq!(mw.len(), 1);
+        assert_eq!(mw.first().map(|label| label.why.len()), Some(2));
+    }
+
+    #[test]
+    fn writes_limits_and_gates_summarize_the_authority() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        let coder = shape.agent("coder").expect("coder");
+        assert_eq!(coder.limits, "30m · 50 turns · 5usd · cooldown 1m");
+        assert_eq!(
+            coder.gates,
+            ["approval before by @acme/maintainers".to_owned()]
+        );
+        let write = coder.writes.first().expect("a write");
+        assert_eq!(write.kind, "open-pr");
+        assert!(write.draft);
+        assert_eq!(write.labels, ["mw"]);
+        assert_eq!(
+            coder.permissions().into_iter().collect::<Vec<_>>(),
+            ["contents:write", "pull_requests:write"]
+        );
+        let reviewer = shape.agent("reviewer").expect("reviewer");
+        assert_eq!(
+            reviewer.gates,
+            ["approval after: pull request merged".to_owned()]
+        );
+    }
+
+    #[test]
+    fn authority_changes_name_the_key_and_both_values() {
+        let before = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        let coder = CODER.replace("approval:", "limits: { budget: 12usd }\napproval:");
+        let reviewer = REVIEWER.replace("[needs-tests]", "[needs-tests, flaky]");
+        let after = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", &coder),
+            ("reviewer.md", &reviewer),
+        ]);
+        let changes = authority_changes(&before, &after);
+        let summary: Vec<String> = changes
+            .iter()
+            .map(|change| {
+                format!(
+                    "{} {} {:?} -> {:?}",
+                    change.agent, change.key, change.before, change.after
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                "coder limits.budget Some(\"5usd\") -> Some(\"12usd\")",
+                "reviewer outputs.add-labels.labels Some(\"[needs-tests]\") -> Some(\"[needs-tests, flaky]\")",
+            ]
+        );
+        assert!(changes.first().is_some_and(|change| change.at.is_some()));
+    }
+
+    #[test]
+    fn no_change_means_no_authority_changes() {
+        let parts = [
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ];
+        let first = shape_of(&parts);
+        let second = shape_of(&parts);
+        assert_eq!(authority_changes(&first, &second).len(), 0);
+    }
+
+    #[test]
+    fn a_new_agent_adds_all_of_its_keys() {
+        let before = shape_of(&[("planner.md", PLANNER)]);
+        let after = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        let changes = authority_changes(&before, &after);
+        assert!(changes.iter().all(|change| change.before.is_none()));
+        assert!(changes.iter().any(|change| change.agent == "coder"));
+    }
+}

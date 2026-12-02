@@ -1,0 +1,581 @@
+//! `mw plan`: what the factory files want, compared with what GitHub has
+//! (`docs/specs/0003-cli-ux.md`, "`mw plan`").
+//!
+//! The command reads and never writes. It validates the factory directory, reads the
+//! repository, the inventory, the labels, and the factory files on the default branch with
+//! `GET` requests, and prints the difference. `--staged` and `--explain` read nothing remote.
+
+mod document;
+mod render;
+
+use std::fs;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use millwright_adapters::auth::resolve_github_token;
+use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
+use millwright_adapters::http::block_on;
+use millwright_adapters::plan::baseline;
+use millwright_adapters::plan::inventory::{self, Inventory};
+use millwright_adapters::plan::labels::{self, Label, Purpose, Wanted};
+use millwright_adapters::plan::{InventoryError, Plan, compute, read_labels};
+use millwright_config::discover::FACTORY_DIR;
+use millwright_config::graph::Graph;
+use millwright_config::inherit::EffectiveAgent;
+use millwright_config::plan::{FactoryShape, LabelRole, LabelWant, StageMarker, authority_changes};
+use millwright_config::policy::RepoName;
+use millwright_config::{Resolved, SourceFile, resolve};
+use millwright_diag::{Diagnostic, codes};
+
+use self::document::{Baseline, Model, PlanDocument, permission_changes};
+use crate::auth::AuthDeps;
+use crate::cli::{GlobalArgs, PlanArgs, PlanFormat};
+use crate::commands;
+use crate::output::Output;
+use crate::policy::home_repo;
+use crate::validate;
+
+/// Exit code for a usage mistake, such as an agent that does not exist.
+const USAGE: u8 = 2;
+/// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
+const INVALID_DIRECTORY: u8 = 3;
+/// Exit code for an authentication or permission problem.
+const AUTH_ERROR: u8 = 4;
+/// Exit code for a remote error after retries.
+const REMOTE_ERROR: u8 = 5;
+/// Exit code for a command that needs the network when `--offline` is set.
+const OFFLINE: u8 = 7;
+/// Exit code of `--exit-code` when there are changes.
+const CHANGES: u8 = 8;
+/// Exit code for a failure that is not covered above.
+const RUNTIME: u8 = 1;
+
+/// Run `mw plan` and return the process exit code.
+pub(crate) fn run<O: Write, E: Write>(
+    args: &PlanArgs,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    run_with_deps(args, global, &AuthDeps::live(), output)
+}
+
+pub(crate) fn run_with_deps<O: Write, E: Write>(
+    args: &PlanArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
+    if args.item.is_some() {
+        return commands::not_implemented("mw plan --staged --item", output);
+    }
+    let started = Instant::now();
+    let found = match validate::find(global) {
+        Ok(found) => found,
+        Err((_, diagnostic)) => {
+            output.diagnostic(&diagnostic);
+            return INVALID_DIRECTORY;
+        }
+    };
+    let resolved = resolve(&found.files);
+    for finding in &resolved.report.findings {
+        output.diagnostic(finding);
+    }
+    if resolved.report.errors() > 0 {
+        output.hint(&format!(
+            "  {} has {} {}. Run `mw validate` for the full report.",
+            found.label,
+            resolved.report.errors(),
+            plural(resolved.report.errors(), "error", "errors")
+        ));
+        return INVALID_DIRECTORY;
+    }
+    let (Some(shape), Some(graph)) = (resolved.shape.as_ref(), resolved.graph.as_ref()) else {
+        output.diagnostic(
+            &Diagnostic::new(&codes::MW0003, "the factory has no flow to plan")
+                .note("validation passed but produced no graph"),
+        );
+        return RUNTIME;
+    };
+    output.hint(&format!(
+        "  Validated {} ({} {}, {} {}) in {} ms",
+        found.label,
+        shape.agents.len(),
+        plural(shape.agents.len(), "agent", "agents"),
+        found.files.len(),
+        plural(found.files.len(), "file", "files"),
+        started.elapsed().as_millis()
+    ));
+    let format = if global.json {
+        PlanFormat::Json
+    } else {
+        args.format
+    };
+
+    if args.staged {
+        return staged(shape, format, output);
+    }
+    if let Some(agent) = &args.explain {
+        return explain(agent, &resolved, format, output);
+    }
+    if global.offline {
+        output.diagnostic(
+            &Diagnostic::new(
+                &codes::MW0707,
+                "`mw plan` reads GitHub and cannot run offline",
+            )
+            .help("run it without --offline; `mw plan --staged` and `--explain` work offline"),
+        );
+        return OFFLINE;
+    }
+    let Some(repo) = home_repo(&found.dir, global.repo.as_deref()) else {
+        output.diagnostic(
+            &Diagnostic::new(&codes::MW0003, "cannot tell which repository to plan for").help(
+                "pass --repo owner/name, or run mw in a checkout that has an `origin` remote",
+            ),
+        );
+        return RUNTIME;
+    };
+    let session = Session {
+        args,
+        global,
+        deps,
+        repo: &repo,
+        shape,
+        graph,
+        findings: &resolved.report.findings,
+        format,
+    };
+    session.run(output)
+}
+
+/// What a plan against GitHub needs, once the files are valid.
+struct Session<'a> {
+    args: &'a PlanArgs,
+    global: &'a GlobalArgs,
+    deps: &'a AuthDeps,
+    repo: &'a RepoName,
+    shape: &'a FactoryShape,
+    graph: &'a Graph,
+    findings: &'a [Diagnostic],
+    format: PlanFormat,
+}
+
+impl Session<'_> {
+    fn run<O: Write, E: Write>(&self, output: &mut Output<O, E>) -> u8 {
+        let client = match client(self.global, self.deps) {
+            Ok(client) => client,
+            Err((diagnostic, exit)) => {
+                output.diagnostic(&diagnostic);
+                return exit;
+            }
+        };
+        let read_started = Instant::now();
+        let remote = read_remote(&client.client, self.repo, self.args.refresh_only);
+        for line in client.traces() {
+            output.hint(&line);
+        }
+        let remote = match remote {
+            Ok(remote) => remote,
+            Err((diagnostic, exit)) => {
+                output.diagnostic(&diagnostic);
+                return exit;
+            }
+        };
+        output.hint(&read_line(self.repo, read_started, &client.client));
+
+        let baseline = baseline_of(&remote, self.args.refresh_only);
+        let plan = plan_of(self.shape, &remote, self.args);
+        let (authority, permissions) = match &baseline {
+            Baseline::Known(before) => (
+                authority_changes(before, self.shape),
+                permission_changes(Some(before), self.shape),
+            ),
+            Baseline::New => (
+                authority_changes(&empty(self.shape), self.shape),
+                permission_changes(None, self.shape),
+            ),
+            Baseline::Unknown { .. } | Baseline::Skipped => (Vec::new(), Vec::new()),
+        };
+        let repository = self.repo.to_string();
+        let model = Model {
+            repository: &repository,
+            shape: self.shape,
+            baseline: &baseline,
+            authority,
+            permissions,
+            plan: &plan,
+            refresh_only: self.args.refresh_only,
+            verbose: self.global.verbose,
+        };
+        let document = PlanDocument::new(&model, self.graph, self.deps.clock.now(), self.findings);
+        if let Some(path) = &self.args.out
+            && let Err(code) = save(path, &document, output)
+        {
+            return code;
+        }
+        match self.format {
+            PlanFormat::Json => match serde_json::to_string_pretty(&document) {
+                Ok(text) => output.result(&text),
+                Err(error) => return json_failure(&error, output),
+            },
+            PlanFormat::Human => print(&render::human(&model), true, output),
+            PlanFormat::Markdown => print(&render::markdown(&model), false, output),
+        }
+        if self.args.exit_code && plan.has_changes() {
+            CHANGES
+        } else {
+            0
+        }
+    }
+}
+
+fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
+fn print<O: Write, E: Write>(lines: &[String], fit: bool, output: &mut Output<O, E>) {
+    let end = lines
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |index| index + 1);
+    for line in lines.iter().take(end) {
+        if fit {
+            output.result_fitted(line);
+        } else {
+            output.result(line);
+        }
+    }
+}
+
+fn json_failure<O: Write, E: Write>(error: &serde_json::Error, output: &mut Output<O, E>) -> u8 {
+    output.diagnostic(
+        &Diagnostic::new(&codes::MW0003, "could not write the plan as JSON")
+            .note(error.to_string()),
+    );
+    RUNTIME
+}
+
+fn save<O: Write, E: Write>(
+    path: &std::path::Path,
+    document: &PlanDocument,
+    output: &mut Output<O, E>,
+) -> Result<(), u8> {
+    let text =
+        serde_json::to_string_pretty(document).map_err(|error| json_failure(&error, output))?;
+    fs::write(path, format!("{text}\n")).map_err(|error| {
+        output.diagnostic(
+            &Diagnostic::new(
+                &codes::MW0003,
+                format!("could not write the plan to {}", path.display()),
+            )
+            .note(error.to_string()),
+        );
+        RUNTIME
+    })?;
+    output.hint(&format!("  Saved the plan to {}", path.display()));
+    Ok(())
+}
+
+fn staged<O: Write, E: Write>(
+    shape: &FactoryShape,
+    format: PlanFormat,
+    output: &mut Output<O, E>,
+) -> u8 {
+    match format {
+        PlanFormat::Json => match serde_json::to_string_pretty(&render::StagedDocument::new(shape))
+        {
+            Ok(text) => {
+                output.result(&text);
+                0
+            }
+            Err(error) => json_failure(&error, output),
+        },
+        PlanFormat::Human => {
+            print(&render::staged_human(shape), true, output);
+            0
+        }
+        PlanFormat::Markdown => {
+            print(&render::staged_markdown(shape), false, output);
+            0
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct ExplainDocument<'a> {
+    schema: &'static str,
+    mw_version: &'static str,
+    agent: &'a str,
+    path: &'a str,
+    settings: Vec<ExplainSetting>,
+}
+
+#[derive(serde::Serialize)]
+struct ExplainSetting {
+    key: String,
+    value: String,
+    origin: String,
+}
+
+fn explain<O: Write, E: Write>(
+    id: &str,
+    resolved: &Resolved,
+    format: PlanFormat,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let Some(agent) = resolved.agents.iter().find(|agent| agent.id == id) else {
+        let ids: Vec<&str> = resolved.agents.iter().map(|a| a.id.as_str()).collect();
+        let help = match millwright_config::keys::closest(id, &ids) {
+            Some(near) => format!("did you mean `{near}`?"),
+            None => format!("the agents are: {}", ids.join(", ")),
+        };
+        output.diagnostic(
+            &Diagnostic::new(&codes::MW0204, format!("unknown agent `{id}`")).help(help),
+        );
+        return USAGE;
+    };
+    match format {
+        PlanFormat::Json => {
+            let document = ExplainDocument {
+                schema: "mw.plan.explain/v1",
+                mw_version: env!("CARGO_PKG_VERSION"),
+                agent: &agent.id,
+                path: &agent.path,
+                settings: settings_of(agent),
+            };
+            match serde_json::to_string_pretty(&document) {
+                Ok(text) => {
+                    output.result(&text);
+                    0
+                }
+                Err(error) => json_failure(&error, output),
+            }
+        }
+        PlanFormat::Human => {
+            for line in agent.render().trim_end().lines() {
+                output.result_fitted(line);
+            }
+            0
+        }
+        PlanFormat::Markdown => {
+            output.result(agent.render().trim_end());
+            0
+        }
+    }
+}
+
+fn settings_of(agent: &EffectiveAgent) -> Vec<ExplainSetting> {
+    agent
+        .rows()
+        .into_iter()
+        .map(|row| ExplainSetting {
+            key: row.key,
+            value: row.value,
+            origin: row.origin,
+        })
+        .collect()
+}
+
+/// A GitHub client and the lines it traced.
+struct Client {
+    client: GitHubClient,
+    traces: Arc<Mutex<Vec<String>>>,
+}
+
+impl Client {
+    fn traces(&self) -> Vec<String> {
+        self.traces
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+}
+
+fn client(global: &GlobalArgs, deps: &AuthDeps) -> Result<Client, (Box<Diagnostic>, u8)> {
+    let resolved = resolve_github_token(deps.env.as_ref(), deps.store.as_ref(), deps.gh.as_ref())
+        .map_err(|error| (Box::new(error.to_diagnostic()), AUTH_ERROR))?;
+    let transport = deps
+        .http_transport()
+        .map_err(|diagnostic| (diagnostic, RUNTIME))?;
+    let traces = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut client = GitHubClient::with_transport(resolved.token, transport)
+        .with_api_base_url(deps.api_base_url.clone())
+        .with_clock(Arc::clone(&deps.clock))
+        .with_sleeper(Arc::clone(&deps.sleeper))
+        .with_jitter(Arc::clone(&deps.jitter));
+    if global.verbose >= 2 {
+        let sink = Arc::clone(&traces);
+        client = client.with_trace(Arc::new(move |line| {
+            if let Ok(mut guard) = sink.lock() {
+                guard.push(line.to_owned());
+            }
+        }));
+    }
+    Ok(Client { client, traces })
+}
+
+/// What was read from GitHub.
+struct Remote {
+    default_branch: String,
+    inventory: Option<Inventory>,
+    labels: Vec<Label>,
+    files: Vec<baseline::File>,
+}
+
+fn read_remote(
+    client: &GitHubClient,
+    repo: &RepoName,
+    refresh_only: bool,
+) -> Result<Remote, (Box<Diagnostic>, u8)> {
+    let outcome = block_on(async {
+        let info: RepositoryInfo = client.repository(repo.owner(), repo.name()).await?;
+        let inventory = inventory::read(client, repo.owner(), repo.name()).await?;
+        let labels = read_labels(client, repo.owner(), repo.name()).await?;
+        let files = if refresh_only {
+            Vec::new()
+        } else {
+            baseline::read(
+                client,
+                repo.owner(),
+                repo.name(),
+                &info.default_branch,
+                FACTORY_DIR,
+            )
+            .await?
+        };
+        Ok::<_, InventoryError>(Remote {
+            default_branch: info.default_branch,
+            inventory,
+            labels,
+            files,
+        })
+    });
+    match outcome {
+        Ok(Ok(remote)) => Ok(remote),
+        Ok(Err(InventoryError::GitHub(error))) => Err(remote_failure(&error)),
+        Ok(Err(InventoryError::Malformed(message))) => Err((
+            Box::new(Diagnostic::new(&codes::MW0601, "the inventory cannot be read").note(message)),
+            RUNTIME,
+        )),
+        Err(error) => Err((
+            Box::new(
+                Diagnostic::new(&codes::MW0003, "could not run the async runtime")
+                    .note(error.to_string()),
+            ),
+            RUNTIME,
+        )),
+    }
+}
+
+fn remote_failure(error: &GitHubError) -> (Box<Diagnostic>, u8) {
+    let mut diagnostic = error.to_diagnostic();
+    if error.status() == Some(404) {
+        diagnostic = diagnostic
+            .help("check the name with --repo owner/name, and that the credential can read it");
+    }
+    let exit = if error.status() == Some(404) || error.is_auth_or_permission() {
+        AUTH_ERROR
+    } else {
+        REMOTE_ERROR
+    };
+    (Box::new(diagnostic), exit)
+}
+
+fn read_line(repo: &RepoName, started: Instant, client: &GitHubClient) -> String {
+    let stats = client.stats();
+    let seconds = started.elapsed().as_secs_f64();
+    let remaining = stats
+        .last_rate_limit
+        .map(|limit| format!(", {} rate limit remaining", thousands(limit.remaining)))
+        .unwrap_or_default();
+    format!(
+        "  Read {repo} in {seconds:.1} s ({} API calls{remaining})",
+        stats.calls
+    )
+}
+
+fn thousands(value: u32) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+fn baseline_of(remote: &Remote, refresh_only: bool) -> Baseline {
+    if refresh_only {
+        return Baseline::Skipped;
+    }
+    if remote.files.is_empty() {
+        return Baseline::New;
+    }
+    let files: Vec<SourceFile> = remote
+        .files
+        .iter()
+        .map(|file| SourceFile {
+            path: file.path.clone(),
+            text: file.text.clone(),
+        })
+        .collect();
+    let before = resolve(&files);
+    match before.shape {
+        Some(shape) if before.report.errors() == 0 => Baseline::Known(Box::new(shape)),
+        _ => Baseline::Unknown {
+            branch: remote.default_branch.clone(),
+            errors: before.report.errors(),
+        },
+    }
+}
+
+fn empty(shape: &FactoryShape) -> FactoryShape {
+    FactoryShape {
+        name: shape.name.clone(),
+        intake_label: shape.intake_label.clone(),
+        label_prefix: shape.label_prefix.clone(),
+        stage_marker: StageMarker::Label,
+        flow: String::new(),
+        labels: Vec::new(),
+        agents: Vec::new(),
+    }
+}
+
+fn plan_of(shape: &FactoryShape, remote: &Remote, args: &PlanArgs) -> Plan {
+    let wanted: Vec<Wanted> = shape.labels.iter().map(wanted).collect();
+    let entries = remote
+        .inventory
+        .as_ref()
+        .map(|inventory| inventory.entries.clone())
+        .unwrap_or_default();
+    let mut plan = compute(
+        &labels::desired(&wanted),
+        &labels::found(&remote.labels),
+        &entries,
+    );
+    plan.retain_targets(&args.target);
+    if args.refresh_only {
+        plan.retain_drift();
+    }
+    plan
+}
+
+fn wanted(label: &LabelWant) -> Wanted {
+    Wanted {
+        name: label.name.clone(),
+        purpose: match &label.role {
+            LabelRole::Intake => Purpose::Intake,
+            LabelRole::Stage(id) => Purpose::Stage(id.clone()),
+            LabelRole::Queued => Purpose::Queued,
+            LabelRole::Status(status) => Purpose::Status((*status).to_owned()),
+            LabelRole::Referenced => Purpose::Referenced,
+        },
+        why: label.why.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

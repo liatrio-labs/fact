@@ -1,0 +1,15 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+Writes agents may propose, and how mw applies them (preview only; nothing runs):
+
+  planner   comment     ≤1                       finish job: issues:write
+  coder     open-pr     ≤1 · labels mw · draft   finish job: contents:write pull_requests:write
+            comment     ≤1                       finish job: issues:write
+  reviewer  review      ≤1                       finish job: pull_requests:write
+            comment     ≤2                       finish job: issues:write
+            add-labels  ≤1 · labels needs-tests  finish job: issues:write
+
+Not a sandbox: agents still run with real credentials and network access.
+With --item <id>: shows the writes recorded for that task, including staged and rejected ones.

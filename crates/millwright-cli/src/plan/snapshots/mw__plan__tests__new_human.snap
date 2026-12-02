@@ -1,0 +1,37 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+Flow:  intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done
+
+Authority (new factory: what each agent may write and spend)
+  planner   writes  comment ≤1
+            limits  30m · 50 turns · 5usd · cooldown 1m
+  coder     writes  open-pr ≤1 [mw, draft] · comment ≤1
+            limits  45m · 60 turns · 8usd · cooldown 5m
+            gates   approval before by @acme/web-maintainers
+  reviewer  writes  review ≤1 · comment ≤2
+            limits  20m · 40 turns · 5usd · cooldown 1m
+            gates   approval after: pull request merged
+
+mw will make these changes to acme/web:
+
+  Labels
+  ? adopt    label factory             exists, not created by mw
+               description "Issues for the factory" → "Hands an issue to the factory (managed by
+                 millwright)"
+  + create   label mw:stage:planner    #5319E7
+  + create   label mw:stage:coder      #1D76DB
+  + create   label mw:stage:reviewer   #FBCA04
+  + create   label mw:stage:queued     #C5DEF5
+  + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
+  + create   label mw                  (coder: open-pr labels)
+
+  Not managed (ignored)
+    2 labels exist that mw did not create. `--verbose` lists them.
+
+Plan: 10 to create, 0 to change, 0 to delete, 1 to adopt.
+Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or
+  set coordination.intake.label.
+
+Next: mw apply

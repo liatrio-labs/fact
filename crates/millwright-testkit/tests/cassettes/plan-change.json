@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":77,\"full_name\":\"acme/web\",\"default_branch\":\"main\",\"private\":true,\"visibility\":\"private\",\"archived\":false,\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/ref/mw/inventory"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"object\":{\"sha\":\"c0\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/commits/c0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"tree\":{\"sha\":\"t0\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/trees/t0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"tree\":[{\"path\":\"inventory.json\",\"sha\":\"b0\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/blobs/b0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"eyJpbnZlbnRvcnlfdmVyc2lvbiI6IDEsICJmYWN0b3J5IjogImFjbWUtd2ViIiwgInVwZGF0ZWRfYnkiOiAiYWxpY2UiLCAicmVzb3VyY2VzIjogW3siYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLm13OnN0YWdlOnBsYW5uZXIiLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX213OnN0YWdlOnBsYW5uZXIiLCAiZGlnZXN0IjogInNoYTI1NjoxNDEyYzVkN2M2N2IwZTY4ZTIzMmM3N2Q5NmUyODU3YTMzZmY0YjZkZmVjYjI0ZDU3MWM2ZjBmNTMwN2QzZjM2In0sIHsiYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLm13OnN0YWdlOmNvZGVyIiwgIm93bmVyc2hpcCI6ICJvd25lZCIsICJpZCI6ICJMQV9tdzpzdGFnZTpjb2RlciIsICJkaWdlc3QiOiAic2hhMjU2OjU2MTZkMDQxMzU4ZGZmYzg1MDMzYjVjNWJmMjBmZDgyY2I5MmMyNzA5YjIxZTRkY2U5NzYwNTdmYTNlNDYxMjcifSwgeyJhZGRyZXNzIjogImdpdGh1Yi1pc3N1ZXMubGFiZWwubXc6c3RhZ2U6cXVldWVkIiwgIm93bmVyc2hpcCI6ICJvd25lZCIsICJpZCI6ICJMQV9tdzpzdGFnZTpxdWV1ZWQiLCAiZGlnZXN0IjogInNoYTI1NjpjZWUxMzY1YWQ4ODEwNTcwMjM4MmJmM2M2MmMyZTE2Zjc3ZGQ1Y2E3MGVmNTJjZWE5MTY4MDA5OWE4ZGY2Y2YxIn0sIHsiYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLm13OnJ1bm5pbmciLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX213OnJ1bm5pbmciLCAiZGlnZXN0IjogInNoYTI1NjpiNjNjMWE4N2QyZTU5ODU1ZGEyMTVjNmE3Mjg0Y2JiMWRiM2MyNjFlNmZkNWRiMjgxNTg1Y2RjZThlZGU0NzMzIn0sIHsiYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLm13OndhaXRpbmciLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX213OndhaXRpbmciLCAiZGlnZXN0IjogInNoYTI1NjoyNTRlYmMxNjVkMDM1ODUzMzQxZjcxMjRlM2UxMDc2MWYwYmVlZDA1OTIzNGU2OWZkNTU4ZjgwZGY1M2Y5ZDFiIn0sIHsiYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLm13OmZhaWxlZCIsICJvd25lcnNoaXAiOiAib3duZWQiLCAiaWQiOiAiTEFfbXc6ZmFpbGVkIiwgImRpZ2VzdCI6ICJzaGEyNTY6MGYwYzhkMWRkYmY2MWY4MzczZGExNzMzNTQ2OWQzZDY2ODY2M2UzNzY0ZDEyMWU0MmZlNjZkMjM2YzliMzA0NyJ9LCB7ImFkZHJlc3MiOiAiZ2l0aHViLWlzc3Vlcy5sYWJlbC5tdzpkb25lIiwgIm93bmVyc2hpcCI6ICJvd25lZCIsICJpZCI6ICJMQV9tdzpkb25lIiwgImRpZ2VzdCI6ICJzaGEyNTY6OWYzYWU0OTA1YTFkMDVjZDg4OWM1NDVlOWE4ZmU0Yzg4MTdhNDdkZWNlMGExMWQwYWIyZmEzYTUxNDhlNTFlZiJ9LCB7ImFkZHJlc3MiOiAiZ2l0aHViLWlzc3Vlcy5sYWJlbC5tdzpwYXVzZWQiLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX213OnBhdXNlZCIsICJkaWdlc3QiOiAic2hhMjU2OjQxYzY5NjZlYTlmNDg0ODY1MjU3NGI1MGQ3YWQxOGNkNjE2OWJlN2YwYmVjMTA1NjcwMjkzOGI2NDM0MDhkYWYifSwgeyJhZGRyZXNzIjogImdpdGh1Yi1pc3N1ZXMubGFiZWwubXc6c3RhZ2U6cmV2aWV3ZXIiLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX213OnN0YWdlOnJldmlld2VyIn0sIHsiYWRkcmVzcyI6ICJnaXRodWItaXNzdWVzLmxhYmVsLmZhY3RvcnkiLCAib3duZXJzaGlwIjogImFkb3B0ZWQiLCAiaWQiOiAiTEFfZmFjdG9yeSJ9LCB7ImFkZHJlc3MiOiAiZ2l0aHViLWlzc3Vlcy5sYWJlbC5tdzpzdGFnZTpsZWdhY3kiLCAib3duZXJzaGlwIjogIm93bmVkIiwgImlkIjogIkxBX2xlZ2FjeSJ9XX0=\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/labels?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"name\":\"factory\",\"color\":\"ededed\",\"description\":\"Hands an issue to the factory (managed by millwright)\"},{\"name\":\"mw:stage:planner\",\"color\":\"5319e7\",\"description\":\"Task is at agent planner (managed by millwright)\"},{\"name\":\"mw:stage:coder\",\"color\":\"1d76db\",\"description\":\"edited by hand\"},{\"name\":\"mw:stage:reviewer\",\"color\":\"000000\",\"description\":\"Task is at agent reviewer (managed by millwright)\"},{\"name\":\"mw:running\",\"color\":\"0e8a16\",\"description\":\"A stage is running (managed by millwright)\"},{\"name\":\"mw:waiting\",\"color\":\"fbca04\",\"description\":\"Task waits for a person (managed by millwright)\"},{\"name\":\"mw:failed\",\"color\":\"d73a4a\",\"description\":\"The last stage failed (managed by millwright)\"},{\"name\":\"mw:done\",\"color\":\"6f42c1\",\"description\":\"The pipeline finished (managed by millwright)\"},{\"name\":\"mw:paused\",\"color\":\"8b949e\",\"description\":\"Task is paused (managed by millwright)\"},{\"name\":\"mw:stage:legacy\",\"color\":\"cccccc\",\"description\":\"Task is at agent legacy (managed by millwright)\"},{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"enhancement\",\"color\":\"a2eeef\",\"description\":\"New feature\"}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"name\":\"_factory.md\",\"path\":\".millwright/agents/_factory.md\",\"type\":\"file\"},{\"name\":\"coder.md\",\"path\":\".millwright/agents/coder.md\",\"type\":\"file\"},{\"name\":\"planner.md\",\"path\":\".millwright/agents/planner.md\",\"type\":\"file\"},{\"name\":\"reviewer.md\",\"path\":\".millwright/agents/reviewer.md\",\"type\":\"file\"}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents/_factory.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCnZlcnNpb246IDEKbmFtZTogYWNtZS13ZWIKLS0tClRoZSB3ZWIgZmFjdG9yeS4K\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents/coder.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBUdXJuIHRoZSBzcGVjIGludG8gYSBwdWxsIHJlcXVlc3QuCnByb3ZpZGVyOiBjbGF1ZGUtY29kZS1hY3Rpb24KYXV0aDoKICBhbnRocm9waWMtYXBpLWtleTogeyBzZWNyZXQ6IE1XX0FOVEhST1BJQ19BUElfS0VZIH0KdG9vbHM6IFtSZWFkLCBFZGl0LCBCYXNoXQp0cmlnZ2VyOgogIC0gcGxhbm5lci5kb25lCiAgLSB7IG9uOiByZXZpZXdlci5jaGFuZ2VzLXJlcXVlc3RlZCwgbWF4LWxvb3BzOiAyIH0Kb3V0cHV0czoKICBvcGVuLXByOiB7IG1heDogMSwgbGFiZWxzOiBbbXddLCBkcmFmdDogdHJ1ZSB9CiAgY29tbWVudDogeyBtYXg6IDEgfQpsaW1pdHM6IHsgdGltZW91dDogNDVtLCBtYXgtdHVybnM6IDYwLCBidWRnZXQ6IDh1c2QsIGNvb2xkb3duOiA1bSB9CmFwcHJvdmFsOgogIGJlZm9yZTogeyB3YWl0LWZvcjogY29tbWFuZCwgYXBwcm92ZXJzOiBbIkBhY21lL3dlYi1tYWludGFpbmVycyJdIH0KLS0tCkltcGxlbWVudCB0aGUgc3BlYyBmb3Ige3sgaXRlbS50aXRsZSB9fSBpbiB7eyByZXBvLmZ1bGxfbmFtZSB9fS4K\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents/planner.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBXcml0ZSBhIHNwZWMgd2l0aCBhY2NlcHRhbmNlIGNyaXRlcmlhIG9uIHRoZSB0YXNrLgpwcm92aWRlcjogY2xhdWRlLWNvZGUtYWN0aW9uCmF1dGg6CiAgYW50aHJvcGljLWFwaS1rZXk6IHsgc2VjcmV0OiBNV19BTlRIUk9QSUNfQVBJX0tFWSB9CnRvb2xzOiBbUmVhZCwgR3JlcF0KdHJpZ2dlcjogaW50YWtlCm91dHB1dHM6CiAgY29tbWVudDogeyBtYXg6IDEgfQpsaW1pdHM6IHsgdGltZW91dDogMzBtLCBtYXgtdHVybnM6IDUwLCBidWRnZXQ6IDV1c2QsIGNvb2xkb3duOiAxbSB9Ci0tLQpXcml0ZSB0aGUgc3BlYyBmb3Ige3sgaXRlbS50aXRsZSB9fSBpbiB7eyByZXBvLmZ1bGxfbmFtZSB9fS4K\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents/reviewer.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBSZXZpZXcgdGhlIHB1bGwgcmVxdWVzdC4KcHJvdmlkZXI6IGNsYXVkZS1jb2RlLWFjdGlvbgphdXRoOgogIGFudGhyb3BpYy1hcGkta2V5OiB7IHNlY3JldDogTVdfQU5USFJPUElDX0FQSV9LRVkgfQp0b29sczogW1JlYWQsIEdyZXBdCnRyaWdnZXI6IGNvZGVyLmRvbmUKb3V0cHV0czoKICByZXZpZXc6IHsgbWF4OiAxIH0KICBjb21tZW50OiB7IG1heDogMiB9CmxpbWl0czogeyB0aW1lb3V0OiAyMG0sIG1heC10dXJuczogNDAsIGJ1ZGdldDogNXVzZCwgY29vbGRvd246IDFtIH0KYXBwcm92YWw6CiAgYWZ0ZXI6IHsgd2FpdC1mb3I6IHByLW1lcmdlZCB9Ci0tLQpSZXZpZXcgdGhlIHB1bGwgcmVxdWVzdCBmb3Ige3sgaXRlbS50aXRsZSB9fS4K\",\"encoding\":\"base64\"}"
+      }
+    }
+  ]
+}

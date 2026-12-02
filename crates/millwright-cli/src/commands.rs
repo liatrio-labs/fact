@@ -7,6 +7,7 @@ use crate::explain;
 use crate::graph;
 use crate::init;
 use crate::output::Output;
+use crate::plan;
 use crate::schema;
 use crate::validate;
 use std::io::Write;
@@ -30,6 +31,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Graph(args) => graph::run(args, global, output),
         Command::Schema(args) => schema::run(args, output),
+        Command::Plan(args) => plan::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -67,7 +69,6 @@ mod tests {
     #[test]
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
-            ("plan", "plan"),
             ("apply", "apply"),
             ("status", "status"),
             ("retry 3", "retry"),

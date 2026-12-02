@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web"
+      },
+      "response": {
+        "status": 401,
+        "body": "{\"message\":\"Bad credentials\",\"status\":\"401\"}"
+      }
+    }
+  ]
+}

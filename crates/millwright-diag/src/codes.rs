@@ -138,6 +138,9 @@ registry! {
     MW0506 = "MW0506", Error, "mw version outside the policy range",
         "The policy requires an `mw-version` range, and the running `mw` or the lock is outside that range. Install a version inside the range, or ask the platform team to widen the range.";
 
+    MW0601 = "MW0601", Error, "inventory cannot be read",
+        "mw keeps a list of what it manages in a JSON document on the `refs/mw/inventory` ref of the repository. `mw plan` read the ref and could not use the document: it is not valid JSON, it is not inventory version 1, an address is not `adapter.kind.name`, or an ownership is not `owned`, `adopted`, or `referenced`. mw never guesses what it owns, so it stops. Look at the document with `git fetch origin refs/mw/inventory && git show FETCH_HEAD:inventory.json`. If the ref was changed by hand, restore the last good commit of the ref.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

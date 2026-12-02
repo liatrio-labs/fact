@@ -103,7 +103,7 @@ impl<O: Write, E: Write> Output<O, E> {
         }
     }
 
-    fn with_widths(mut self, width: Option<usize>, err_width: Option<usize>) -> Self {
+    pub(crate) fn with_widths(mut self, width: Option<usize>, err_width: Option<usize>) -> Self {
         self.width = width;
         self.err_width = err_width;
         self
@@ -131,6 +131,15 @@ impl<O: Write, E: Write> Output<O, E> {
     pub(crate) fn result_hanging(&mut self, prefix: &str, indent: usize, text: &str) {
         let line = hang(prefix, indent, text, self.width);
         self.result(&line);
+    }
+
+    /// Print a result line that may be too wide. It wraps to the width of stdout, and its
+    /// continuation lines are indented two spaces more than its first.
+    pub(crate) fn result_fitted(&mut self, line: &str) {
+        let body = line.trim_start();
+        let lead = line.len() - body.len();
+        let text = hang(&line[..lead], lead + 2, body, self.width);
+        self.result(&text);
     }
 
     /// Print a hint or progress line on stderr. A line that is too wide wraps, and its

@@ -1,0 +1,13 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+Drift in acme/web (changed outside mw):
+
+  ~ restore  label mw:stage:coder
+               description  "edited by hand" → "Task is at agent coder (managed by millwright)"
+  + recreate label mw:stage:queued   #C5DEF5
+
+Plan: 1 to create, 1 to change, 0 to delete.
+
+Next: mw apply
