@@ -67,7 +67,9 @@ pub fn suggest(id: &str) -> Option<&'static CodeInfo> {
         .map(|(_, info)| info)
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+/// The number of single-character edits that turn `a` into `b`. Used for did-you-mean hints.
+#[must_use]
+pub fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, a_char) in a.chars().enumerate() {
