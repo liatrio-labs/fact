@@ -460,3 +460,89 @@ fn out_saves_the_plan_document_with_what_was_observed() {
             .all(|digest| digest.as_str().is_some_and(|d| d.starts_with("sha256:")))
     );
 }
+
+mod secrets {
+    use millwright_testkit::github::FakeGitHub;
+
+    use super::*;
+
+    fn against(github: &FakeGitHub, args: &[&str]) -> (u8, String, String) {
+        let transport = Arc::new(github.clone()) as Arc<dyn HttpTransport>;
+        plan(
+            args,
+            "factory",
+            &crate::testing::deps(true, Some(transport)),
+        )
+    }
+
+    #[test]
+    fn a_missing_secret_is_a_blocked_row_with_the_command_that_fixes_it() {
+        let github = FakeGitHub::new("acme", "web");
+        let (code, out, _) = against(&github, &["--exit-code"]);
+        assert_eq!(code, 8, "{out}");
+        assert!(out.contains("  Variables and secrets\n"), "{out}");
+        assert!(
+            out.contains("! missing  secret MW_ANTHROPIC_API_KEY   set it: mw secrets set MW_ANTHROPIC_API_KEY"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "Blocked: 1 missing secret. `mw apply` stops before the steps that need it."
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn an_existing_secret_is_not_in_the_plan() {
+        let github = FakeGitHub::new("acme", "web");
+        github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+        let (code, out, _) = against(&github, &[]);
+        assert_eq!(code, 0, "{out}");
+        assert!(!out.contains("secret"), "{out}");
+    }
+
+    #[test]
+    fn json_lists_the_missing_secret_as_a_blocked_change() {
+        let github = FakeGitHub::new("acme", "web");
+        let (_, out, _) = against(&github, &["--format", "json"]);
+        let document: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+        let change = document["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .find(|change| change["address"] == "github-actions.secret.MW_ANTHROPIC_API_KEY")
+            .expect("the secret is a change");
+        assert_eq!(change["action"], "blocked");
+        assert_eq!(
+            change["help"][0],
+            "set it: mw secrets set MW_ANTHROPIC_API_KEY"
+        );
+    }
+
+    #[test]
+    fn a_credential_that_cannot_read_secrets_gets_a_note_and_no_rows() {
+        let github = FakeGitHub::new("acme", "web");
+        github.forbid_secret_names(true);
+        let (_, out, err) = against(&github, &[]);
+        assert!(!out.contains("secret"), "{out}");
+        assert!(err.contains("Secrets not checked"), "{err}");
+    }
+
+    #[test]
+    fn a_secret_that_an_organization_shares_with_the_repository_counts() {
+        let github = FakeGitHub::new("acme", "web");
+        github.put_org_secret(
+            "MW_ANTHROPIC_API_KEY",
+            "a value",
+            "selected",
+            &[FakeGitHub::repository_id()],
+        );
+        let (_, out, _) = against(&github, &[]);
+        assert!(!out.contains("missing"), "{out}");
+    }
+}

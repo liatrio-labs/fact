@@ -101,7 +101,16 @@ fn apply_in(directory: &str, args: &[&str], fake: &FakeGitHub, prompter: &mut Sc
     Run { code, out, err }
 }
 
+/// A repository that has the secrets that the fixtures refer to, so that they are not blocked.
 fn fake() -> FakeGitHub {
+    let github = bare();
+    for name in ["MW_ANTHROPIC_API_KEY", "MW_CURSOR_API_KEY"] {
+        github.put_secret(name, "a value");
+    }
+    github
+}
+
+fn bare() -> FakeGitHub {
     FakeGitHub::new("acme", "web")
 }
 
@@ -650,4 +659,43 @@ fn a_saved_plan_that_no_longer_matches_is_refused() {
     assert_eq!(run.code, 9, "{}\n{}", run.out, run.err);
     assert!(run.err.contains("MW0603"), "{}", run.err);
     assert_eq!(github.writes(), 0);
+}
+
+#[test]
+fn a_missing_secret_blocks_its_step_and_names_the_command_but_the_rest_is_applied() {
+    let github = bare();
+    let run = yes(&[], "factory", &github);
+    assert_eq!(run.code, 7, "{}\n{}", run.out, run.err);
+    assert!(
+        run.out.contains(
+            "! blocked  secret MW_ANTHROPIC_API_KEY   set it: mw secrets set MW_ANTHROPIC_API_KEY"
+        ),
+        "{}",
+        run.out
+    );
+    assert!(run.out.contains("1 blocked."), "{}", run.out);
+    assert!(github.labels().len() >= 10, "the labels were still created");
+    assert!(github.inventory_text().is_some());
+
+    github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+    let again = yes(&[], "factory", &github);
+    assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+}
+
+#[test]
+fn only_a_missing_secret_left_needs_no_confirmation_and_still_blocks() {
+    let github = bare();
+    assert_eq!(yes(&[], "factory", &github).code, 7);
+    let run = apply(&[], "factory", &github, &mut Script::none());
+    assert_eq!(run.code, 7, "{}\n{}", run.out, run.err);
+    assert!(!run.err.contains("MW0605"), "{}", run.err);
+}
+
+#[test]
+fn a_credential_that_cannot_read_secrets_does_not_block_apply() {
+    let github = fake();
+    github.forbid_secret_names(true);
+    let run = yes(&[], "factory", &github);
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.err.contains("Secrets not checked"), "{}", run.err);
 }

@@ -16,6 +16,9 @@ Authority (new factory: what each agent may write and spend)
 
 mw will make these changes to acme/web:
 
+  Variables and secrets
+  ! missing  secret MW_ANTHROPIC_API_KEY   set it: mw secrets set MW_ANTHROPIC_API_KEY
+
   Labels
   ? adopt    label factory             exists, not created by mw
                description "Issues for the factory" → "Hands an issue to the factory (managed by
@@ -38,7 +41,8 @@ mw will make these changes to acme/web:
     2 labels exist that mw did not create. `--verbose` lists them.
 
 Plan: 15 to create, 0 to change, 0 to delete, 1 to adopt.
+Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
 Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or
   set coordination.intake.label.
 
-Next: mw apply
+Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply

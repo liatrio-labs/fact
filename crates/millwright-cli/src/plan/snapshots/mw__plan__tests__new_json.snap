@@ -632,6 +632,18 @@ expression: versionless(&out)
       "why": [
         ".github/workflows/mw-reconcile.yml"
       ]
+    },
+    {
+      "action": "blocked",
+      "address": "github-actions.secret.MW_ANTHROPIC_API_KEY",
+      "fields": [],
+      "help": [
+        "set it: mw secrets set MW_ANTHROPIC_API_KEY"
+      ],
+      "reason": "blocked",
+      "why": [
+        "used by planner, coder, reviewer"
+      ]
     }
   ],
   "diagnostics": [],
@@ -677,7 +689,7 @@ expression: versionless(&out)
   "schema": "mw.plan/v1",
   "summary": {
     "adopt": 1,
-    "blocked": 0,
+    "blocked": 1,
     "create": 15,
     "delete": 0,
     "manual": 0,

@@ -66,7 +66,7 @@ error[MW0203]: `mw_anthropic_key` is not a valid name for a `secret` reference
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.15",
+  "mw_version": "0.0.16",
   "directory": ".millwright/agents",
   "stages": [
     {

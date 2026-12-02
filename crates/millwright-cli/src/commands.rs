@@ -10,6 +10,7 @@ use crate::init;
 use crate::output::Output;
 use crate::plan;
 use crate::schema;
+use crate::secrets;
 use crate::validate;
 use std::io::Write;
 
@@ -34,6 +35,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Schema(args) => schema::run(args, output),
         Command::Plan(args) => plan::run(args, global, output),
         Command::Apply(args) => apply::run(args, global, output),
+        Command::Secrets(command) => secrets::run(command, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -75,9 +77,6 @@ mod tests {
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),
             ("destroy", "destroy"),
-            ("secrets list", "secrets list"),
-            ("secrets set NAME", "secrets set"),
-            ("secrets check", "secrets check"),
             ("app create", "app create"),
             ("app show", "app show"),
             ("app rotate-key", "app rotate-key"),

@@ -522,6 +522,7 @@ mod tests {
 
     fn repository(role: Option<RepoRole>) -> RepositoryInfo {
         RepositoryInfo {
+            id: 77,
             full_name: "acme/web".to_owned(),
             default_branch: "main".to_owned(),
             private: true,

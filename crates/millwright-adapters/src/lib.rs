@@ -11,6 +11,7 @@ pub mod plan;
 pub mod provider;
 pub mod pull;
 pub mod secret;
+pub mod secrets;
 
 pub use auth::{
     AuthError, BrowserOpener, DEFAULT_DEVICE_SCOPES, DEFAULT_GITHUB_CLIENT_ID,

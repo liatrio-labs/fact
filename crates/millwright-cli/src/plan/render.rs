@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use millwright_adapters::actions;
 use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
+use millwright_adapters::secrets;
 use millwright_config::plan::{AgentShape, AuthorityChange, FactoryShape, WHY_STATUS, Write};
 use serde::Serialize;
 
@@ -184,6 +185,14 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
     let (files, other): (Vec<&Change>, Vec<&Change>) = other
         .into_iter()
         .partition(|change| is_workflow(&change.address));
+    let (secrets, other): (Vec<&Change>, Vec<&Change>) = other
+        .into_iter()
+        .partition(|change| is_secret(&change.address));
+    if !secrets.is_empty() {
+        lines.push("  Variables and secrets".to_owned());
+        rows(&secrets, false, lines);
+        lines.push(String::new());
+    }
     if !other.is_empty() {
         lines.push("  Labels".to_owned());
         rows(&other, false, lines);
@@ -211,7 +220,11 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
 }
 
 fn is_workflow(address: &Address) -> bool {
-    address.adapter() == actions::ADAPTER
+    address.adapter() == actions::ADAPTER && address.kind() == actions::KIND
+}
+
+fn is_secret(address: &Address) -> bool {
+    address.adapter() == secrets::ADAPTER && address.kind() == secrets::KIND
 }
 
 fn not_managed(model: &Model<'_>, lines: &mut Vec<String>) {
@@ -328,6 +341,16 @@ fn row_list(changes: &[&Change], drift: bool) -> Vec<Row> {
 
 fn row_of(change: &Change, drift: bool) -> Row {
     let name = format!("{} {}", change.address.kind(), change.address.name());
+    if is_secret(&change.address) && change.action == Action::Blocked {
+        return Row {
+            symbol: '!',
+            verb: "missing",
+            name,
+            detail: change.help.join("; "),
+            fields: Vec::new(),
+            help: Vec::new(),
+        };
+    }
     let (symbol, verb) = match (change.action, drift) {
         (Action::Create, false) => ('+', "create"),
         (Action::Create, true) => ('+', "recreate"),
@@ -416,10 +439,30 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     }
     summary.push('.');
     lines.push(summary);
+    let missing: Vec<&str> = plan
+        .changes
+        .iter()
+        .filter(|change| is_secret(&change.address) && change.action == Action::Blocked)
+        .map(|change| change.address.name())
+        .collect();
+    if !missing.is_empty() {
+        lines.push(format!(
+            "Blocked: {} missing {}. `mw apply` stops before the steps that need {}.",
+            missing.len(),
+            if missing.len() == 1 {
+                "secret"
+            } else {
+                "secrets"
+            },
+            if missing.len() == 1 { "it" } else { "them" },
+        ));
+    }
     let blocked: Vec<&Change> = plan
         .changes
         .iter()
-        .filter(|change| matches!(change.action, Action::Blocked | Action::Manual))
+        .filter(|change| {
+            matches!(change.action, Action::Blocked | Action::Manual) && !is_secret(&change.address)
+        })
         .collect();
     if !blocked.is_empty() {
         let first = blocked
@@ -458,15 +501,27 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     }
     if plan.has_changes() {
         lines.push(String::new());
-        lines.push("Next: mw apply".to_owned());
+        lines.push(next(&missing));
     }
     lines
+}
+
+fn next(missing: &[&str]) -> String {
+    let mut text = String::from("Next: ");
+    for name in missing {
+        let _ = write!(text, "mw secrets set {name} && ");
+    }
+    text.push_str("mw apply");
+    if text.chars().count() > 100 {
+        return "Next: mw secrets set <name> for each missing secret, then mw apply".to_owned();
+    }
+    text
 }
 
 /// The plan as `mw apply` prints it before asking: the same lines, without the hint to run apply.
 pub(crate) fn human_before_apply(model: &Model<'_>) -> Vec<String> {
     let mut lines = human(model);
-    if lines.last().is_some_and(|last| last == "Next: mw apply") {
+    if lines.last().is_some_and(|last| last.starts_with("Next: ")) {
         lines.truncate(lines.len().saturating_sub(2));
     }
     lines

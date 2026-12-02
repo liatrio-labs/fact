@@ -14,6 +14,7 @@ use crate::grammar::parse_duration;
 use crate::graph::{Edge, Graph, State};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
+use crate::references::{RefKind, RefScope, references};
 
 /// The keys whose values decide what a stage can change, spend, and use, and who must agree
 /// (`docs/specs/0002-agent-files.md`, "Authority keys").
@@ -189,6 +190,19 @@ pub struct FactoryShape {
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
     pub reconcile_every_minutes: Option<u32>,
+    /// The secrets that agent files refer to, by name and scope, sorted by name.
+    pub secrets: Vec<SecretNeed>,
+}
+
+/// A secret that agent files refer to as `{ secret: NAME }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretNeed {
+    /// The secret name.
+    pub name: String,
+    /// The scope that the reference wrote.
+    pub scope: RefScope,
+    /// The agents whose files refer to it, in flow order.
+    pub agents: Vec<String>,
 }
 
 impl FactoryShape {
@@ -273,7 +287,32 @@ pub fn shape(
         agents: ordered.iter().map(|agent| agent_shape(agent)).collect(),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
+        secrets: secret_needs(&ordered),
     }
+}
+
+fn secret_needs(agents: &[&EffectiveAgent]) -> Vec<SecretNeed> {
+    let mut needs: Vec<SecretNeed> = Vec::new();
+    for agent in agents {
+        for reference in references(agent) {
+            if reference.kind != RefKind::Secret {
+                continue;
+            }
+            match needs
+                .iter_mut()
+                .find(|need| need.name == reference.name && need.scope == reference.scope)
+            {
+                Some(need) => need.agents.push(agent.id.clone()),
+                None => needs.push(SecretNeed {
+                    name: reference.name,
+                    scope: reference.scope,
+                    agents: vec![agent.id.clone()],
+                }),
+            }
+        }
+    }
+    needs.sort_by(|a, b| a.name.cmp(&b.name).then(a.scope.cmp(&b.scope)));
+    needs
 }
 
 /// The authority keys that differ between two shapes, agent by agent in the order of `after`

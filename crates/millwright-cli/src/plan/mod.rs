@@ -21,6 +21,7 @@ use millwright_adapters::plan::baseline;
 use millwright_adapters::plan::inventory::{self, Inventory};
 use millwright_adapters::plan::labels::{self, Label, Purpose, Wanted};
 use millwright_adapters::plan::{InventoryError, Plan, compute, read_labels};
+use millwright_adapters::secrets::{self, Names};
 use millwright_config::discover::FACTORY_DIR;
 use millwright_config::graph::Graph;
 use millwright_config::inherit::EffectiveAgent;
@@ -52,6 +53,9 @@ const OFFLINE: u8 = 7;
 const CHANGES: u8 = 8;
 /// Exit code for a failure that is not covered above.
 const RUNTIME: u8 = 1;
+/// What the plan says when the credential cannot read the names of the secrets.
+pub(crate) const UNCHECKED_SECRETS: &str =
+    "  Secrets not checked: the credential cannot read the secrets of the repository.";
 
 /// Run `mw plan` and return the process exit code.
 pub(crate) fn run<O: Write, E: Write>(
@@ -288,6 +292,9 @@ impl Session<'_> {
             }
         };
         output.hint(&read_line(self.repo, read_started, &client.client));
+        if remote.secrets.is_none() && !self.args.refresh_only && !self.shape.secrets.is_empty() {
+            output.hint(UNCHECKED_SECRETS);
+        }
 
         let computed = Computed::new(
             self.shape,
@@ -525,6 +532,9 @@ pub(crate) struct Remote {
     pub(crate) inventory: Option<Inventory>,
     pub(crate) labels: Vec<Label>,
     files: Vec<baseline::File>,
+    /// The secret names the repository can use, or `None` when the credential cannot read them
+    /// or the read was skipped.
+    pub(crate) secrets: Option<Names>,
 }
 
 pub(crate) fn read_remote(
@@ -548,12 +558,18 @@ pub(crate) fn read_remote(
             )
             .await?
         };
+        let secrets = if refresh_only {
+            None
+        } else {
+            secrets::names(client, repo.owner(), repo.name()).await?
+        };
         Ok::<_, InventoryError>(Remote {
             default_branch: info.default_branch,
             role: info.permissions,
             inventory,
             labels,
             files,
+            secrets,
         })
     });
     match outcome {
@@ -651,6 +667,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         agents: Vec::new(),
         runner: Vec::new(),
         reconcile_every_minutes: None,
+        secrets: Vec::new(),
     }
 }
 
@@ -681,6 +698,11 @@ fn plan_of(
         &entries,
     );
     merge(&mut plan, &local.comparison);
+    if let Some(names) = &remote.secrets {
+        let (changes, unchanged) = secrets::compare(&crate::secrets::needs(shape), names);
+        plan.changes.extend(changes);
+        plan.unchanged.extend(unchanged);
+    }
     plan.retain_targets(targets);
     if refresh_only {
         plan.retain_drift();

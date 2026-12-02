@@ -10,6 +10,7 @@ pub mod fixture;
 pub mod github;
 pub mod http;
 pub mod ids;
+mod secrets;
 
 pub use clock::{Clock, FixedClock, SyncClock};
 pub use fake::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};

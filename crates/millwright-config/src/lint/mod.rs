@@ -11,11 +11,13 @@
 //!
 //! These rules need only the files, plus two facts that the files do not state: who can see the
 //! repository and today's date. The caller supplies them in a [`Context`]. Rules that need to
-//! ask GitHub (`MW-S009`, `MW-S010`, `MW-S014`, `MW-S017`) are not here.
+//! ask GitHub (`MW-S009`, `MW-S010`, `MW-S017`) are not here. `MW-S014` reads only the
+//! reference, `scope: org-all`, so it is here.
 
 mod accept;
 mod context;
 mod legs;
+mod org_secrets;
 mod prompt;
 mod settings;
 mod stage;
@@ -84,6 +86,7 @@ pub(crate) fn run(
     raised.extend(settings::run_cap(&world));
     raised.extend(stage::protected_labels(&world));
     raised.extend(stage::direct_writers(&world));
+    raised.extend(org_secrets::org_wide(&world));
 
     let mut acceptances = accept::read(&world, context.today);
     let mut findings = Vec::new();

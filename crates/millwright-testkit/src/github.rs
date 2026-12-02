@@ -15,6 +15,10 @@ use millwright_adapters::http::{
 };
 use serde_json::{Value, json};
 
+use crate::secrets::{REPOSITORY_ID, Store};
+
+pub use crate::secrets::FakeOrgSecret;
+
 const API: &str = "https://api.github.com";
 const INVENTORY_REF: &str = "refs/mw/inventory";
 
@@ -74,6 +78,7 @@ struct State {
     requests: Vec<String>,
     read_only: bool,
     pulls: Vec<FakePull>,
+    secrets: Store,
 }
 
 impl State {
@@ -212,6 +217,56 @@ impl FakeGitHub {
             .unwrap_or_default()
     }
 
+    /// Adds a repository secret, as if a person had set it.
+    pub fn put_secret(&self, name: &str, value: &str) {
+        self.lock()
+            .secrets
+            .repo
+            .insert(name.to_owned(), value.to_owned());
+    }
+
+    /// The plaintext of a repository secret, which the fake could open.
+    #[must_use]
+    pub fn secret_value(&self, name: &str) -> Option<String> {
+        self.lock().secrets.repo.get(name).cloned()
+    }
+
+    /// The names of the repository secrets.
+    #[must_use]
+    pub fn secret_names(&self) -> Vec<String> {
+        self.lock().secrets.repo.keys().cloned().collect()
+    }
+
+    /// Adds an organization secret. `visibility` is `all`, `private`, or `selected`; a
+    /// `selected` secret is shared with the repositories whose ids are in `repositories`.
+    pub fn put_org_secret(&self, name: &str, value: &str, visibility: &str, repositories: &[u64]) {
+        self.lock().secrets.org.insert(
+            name.to_owned(),
+            FakeOrgSecret {
+                value: value.to_owned(),
+                visibility: visibility.to_owned(),
+                repositories: repositories.to_vec(),
+            },
+        );
+    }
+
+    /// An organization secret, as the fake keeps it.
+    #[must_use]
+    pub fn org_secret(&self, name: &str) -> Option<FakeOrgSecret> {
+        self.lock().secrets.org.get(name).cloned()
+    }
+
+    /// The id that the fake gives the repository.
+    #[must_use]
+    pub const fn repository_id() -> u64 {
+        REPOSITORY_ID
+    }
+
+    /// Makes reading secret names fail with `403`, as it does for a credential without access.
+    pub fn forbid_secret_names(&self, forbidden: bool) {
+        self.lock().secrets.forbidden = forbidden;
+    }
+
     /// Makes the credential read-only (triage access) or lets it write again.
     pub fn set_read_only(&self, read_only: bool) {
         self.lock().read_only = read_only;
@@ -302,6 +357,10 @@ impl FakeGitHub {
                 return reply(400, &json!({ "message": "the test stopped this write" }));
             }
         }
+        let org_secrets = format!("/orgs/{}/actions/secrets", self.owner);
+        if let Some(rest) = path.strip_prefix(&org_secrets) {
+            return state.secrets.organization(request.method, rest, &body);
+        }
         let prefix = format!("/repos/{}/{}", self.owner, self.repo);
         let Some(rest) = path.strip_prefix(&prefix) else {
             return not_found();
@@ -380,7 +439,7 @@ fn route(
             reply(
                 200,
                 &json!({
-                    "id": 77,
+                    "id": REPOSITORY_ID,
                     "full_name": format!("{owner}/{repo}"),
                     "default_branch": "main",
                     "private": true,
@@ -399,6 +458,10 @@ fn route(
         }
         (Method::Get, other) if other.starts_with("/contents/") => not_found(),
         (Method::Get, "/pulls") => open_pulls(state, query),
+        (_, other) if other.starts_with("/actions/") => state
+            .secrets
+            .repository(method, &other["/actions".len()..], query, body)
+            .unwrap_or_else(not_found),
         _ => git(state, method, rest, body),
     }
 }

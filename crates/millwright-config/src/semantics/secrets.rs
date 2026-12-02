@@ -16,12 +16,12 @@ use crate::factory::FactoryFile;
 use crate::keys;
 use crate::node::{Entry, Node};
 use crate::parse::position;
+use crate::references::{RESERVED_PREFIX, is_name};
 use crate::shape;
 use crate::source::Source;
 
 const FORMS: &[&str] = &["secret", "variable", "env"];
 const SCOPES: &[&str] = &["repo", "org", "org-all"];
-const RESERVED_PREFIX: &str = "GITHUB_";
 const EXPECTED: &str = "a secret reference such as `{ secret: NAME }`";
 
 /// The references in an agent file.
@@ -318,14 +318,6 @@ fn check_scope(
                 .help("`scope: org-all` shares an org secret with every repository and fails lint `MW-S014`"),
         );
     }
-}
-
-fn is_name(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters
-        .next()
-        .is_some_and(|first| first.is_ascii_uppercase() || first == '_')
-        && characters.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 #[cfg(test)]
