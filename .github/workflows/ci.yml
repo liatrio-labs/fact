@@ -84,11 +84,14 @@ jobs:
       - name: Install actionlint
         run: |
           set -euo pipefail
-          curl -sSLf -o /tmp/actionlint.tar.gz \
+          install_dir="${RUNNER_TEMP}/actionlint-bin"
+          mkdir -p "${install_dir}"
+          curl -sSLf -o "${RUNNER_TEMP}/actionlint.tar.gz" \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/actionlint.tar.gz -C /usr/local/bin actionlint
-          rm -f /tmp/actionlint.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${install_dir}" actionlint
+          rm -f "${RUNNER_TEMP}/actionlint.tar.gz"
+          echo "${install_dir}" >> "${GITHUB_PATH}"
       - name: Run actionlint
         run: actionlint .github/workflows/*.yml
       - name: Run zizmor
