@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: pre-alpha. Slices 0 and 1 are built; the commands in the tree exist as stubs. Nothing else below is built yet.
+Status: pre-alpha. Slices 0, 1, and 2 are built. The command tree exists, and `mw explain` works; the other commands are stubs. Nothing else below is built yet.
 
 v0.1 is built in small slices. Each slice is one or a few pull requests, leaves `main` green, and **ships with its tests**: the "Tests and checks" column is part of the slice, not a follow-up. A slice is done when those tests pass in CI, or, for checks that need live vendor access, when the gated run is recorded in the PR. Test layers and cadence are defined in [0009](specs/0009-testing-and-evals.md).
 

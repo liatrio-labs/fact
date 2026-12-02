@@ -1,6 +1,7 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
-use crate::cli::Command;
+use crate::cli::{Command, GlobalArgs};
+use crate::explain;
 use crate::output::Output;
 use std::io::Write;
 
@@ -8,8 +9,15 @@ use std::io::Write;
 const NOT_IMPLEMENTED: u8 = 1;
 
 /// Run one command and return the process exit code.
-pub(crate) fn run<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
-    not_implemented(command, output)
+pub(crate) fn run<O: Write, E: Write>(
+    command: &Command,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    match command {
+        Command::Explain(args) => explain::run(args, global.json, output),
+        _ => not_implemented(command, output),
+    }
 }
 
 fn not_implemented<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
@@ -36,7 +44,7 @@ mod tests {
         };
         let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
         let mut output = Output::new(plain(), plain());
-        let code = run(&cli.command, &mut output);
+        let code = run(&cli.command, &cli.global, &mut output);
         assert_eq!(code, NOT_IMPLEMENTED);
         String::from_utf8(output.into_parts().1.into_inner()).unwrap_or_default()
     }
@@ -63,7 +71,6 @@ mod tests {
             ("auth login github", "auth login"),
             ("auth status github", "auth status"),
             ("auth logout github", "auth logout"),
-            ("explain MW0402", "explain"),
             ("schema", "schema"),
             ("completions bash", "completions"),
             ("run stage coder", "run stage"),

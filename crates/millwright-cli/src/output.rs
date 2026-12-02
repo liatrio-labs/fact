@@ -47,13 +47,6 @@ impl<O: Write, E: Write> Output<O, E> {
     }
 
     /// Print a result line on stdout.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no stub prints a result yet; `validate` is the first"
-        )
-    )]
     pub(crate) fn result(&mut self, line: &str) {
         // A closed pipe (for example `mw plan | head`) is not an error worth reporting.
         writeln!(self.out, "{line}").ok();

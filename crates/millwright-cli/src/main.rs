@@ -5,6 +5,7 @@
 mod cli;
 mod color;
 mod commands;
+mod explain;
 mod output;
 
 use std::process::ExitCode;
@@ -28,5 +29,5 @@ fn main() -> ExitCode {
     };
 
     let mut output = Output::std(cli.global.color);
-    ExitCode::from(commands::run(&cli.command, &mut output))
+    ExitCode::from(commands::run(&cli.command, &cli.global, &mut output))
 }
