@@ -1,5 +1,6 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
+use crate::auth;
 use crate::cli::{Command, GlobalArgs};
 use crate::explain;
 use crate::graph;
@@ -23,6 +24,7 @@ pub(crate) fn run<O: Write, E: Write>(
     match command {
         Command::Init(args) => init::run(args, global, output),
         Command::Validate(args) => validate::run(args, global, output),
+        Command::Auth(args) => auth::run(args, global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Graph(args) => graph::run(args, global, output),
         Command::Schema(args) => schema::run(args, output),
@@ -76,9 +78,6 @@ mod tests {
             ("app create", "app create"),
             ("app show", "app show"),
             ("app rotate-key", "app rotate-key"),
-            ("auth login github", "auth login"),
-            ("auth status github", "auth status"),
-            ("auth logout github", "auth logout"),
             ("completions bash", "completions"),
             ("run stage coder", "run stage"),
             ("run signal", "run signal"),

@@ -6,9 +6,14 @@
 pub mod clock;
 pub mod fake;
 pub mod fixture;
+pub mod http;
 pub mod ids;
 
-pub use clock::{Clock, FixedClock};
+pub use clock::{Clock, FixedClock, SyncClock};
 pub use fake::{Fake, ProviderKind};
 pub use fixture::{Fixture, FixtureError, cases, run_cases};
+pub use http::{
+    CASSETTE_VERSION, Cassette, CassetteError, Exchange, RecordTransport, RecordedRequest,
+    RecordedResponse, ReplayTransport,
+};
 pub use ids::{IdSource, SequentialIds};

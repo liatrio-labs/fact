@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dev-dependencies]
 assert_cmd = "2.2.2"
 insta = "1.49.0"
+millwright-testkit = { path = "../millwright-testkit" }
 predicates = "3.1.4"
 proptest = "1"
 trycmd = "1.2.1"
@@ -40,6 +41,7 @@ workspace = true
 anstream = "1.0.0"
 clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
 terminal_size = "0.4"
+millwright-adapters = { path = "../millwright-adapters" }
 millwright-config = { version = "0.0.10", path = "../millwright-config" }
 millwright-diag = { version = "0.0.10", path = "../millwright-diag" }
 serde = { version = "1.0.229", features = ["derive"] }
