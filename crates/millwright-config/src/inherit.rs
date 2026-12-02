@@ -224,29 +224,57 @@ impl EffectiveAgent {
         self.settings.iter().find(|setting| setting.key == key)
     }
 
+    /// The leaf settings, flattened in order, each with its value and origin as text.
+    #[must_use]
+    pub fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        flatten(&self.settings, "", &mut rows);
+        rows
+    }
+
     /// The effective settings as text, one line per leaf, with the origin of each.
     #[must_use]
     pub fn render(&self) -> String {
-        let mut rows = Vec::new();
-        flatten(&self.settings, "", &mut rows);
-        let width = rows.iter().map(|(key, _, _)| key.len()).max().unwrap_or(0);
+        let rows = self.rows();
+        let width = rows.iter().map(|row| row.key.len()).max().unwrap_or(0);
         let mut text = format!("{} ({})\n", self.id, self.path);
-        for (key, value, origin) in rows {
-            let _ = writeln!(text, "  {key:<width$} = {value}  ({origin})");
+        for row in rows {
+            let _ = writeln!(
+                text,
+                "  {:<width$} = {}  ({})",
+                row.key, row.value, row.origin
+            );
         }
         text
     }
 }
 
-fn flatten(settings: &[Setting], prefix: &str, rows: &mut Vec<(String, String, String)>) {
+/// One leaf of the effective settings, as shown to a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The dotted key, such as `limits.timeout`.
+    pub key: String,
+    /// The value, as text.
+    pub value: String,
+    /// Where the value came from.
+    pub origin: String,
+}
+
+fn flatten(settings: &[Setting], prefix: &str, rows: &mut Vec<Row>) {
     for setting in settings {
         let key = format!("{prefix}{}", setting.key);
         match &setting.value {
-            Value::Map(inner) if inner.is_empty() => {
-                rows.push((key, "{}".to_owned(), setting.origin.to_string()));
-            }
+            Value::Map(inner) if inner.is_empty() => rows.push(Row {
+                key,
+                value: "{}".to_owned(),
+                origin: setting.origin.to_string(),
+            }),
             Value::Map(inner) => flatten(inner, &format!("{key}."), rows),
-            Value::Plain(plain) => rows.push((key, plain.to_string(), setting.origin.to_string())),
+            Value::Plain(plain) => rows.push(Row {
+                key,
+                value: plain.to_string(),
+                origin: setting.origin.to_string(),
+            }),
         }
     }
 }
