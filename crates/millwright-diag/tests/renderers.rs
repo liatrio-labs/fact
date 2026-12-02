@@ -110,3 +110,60 @@ fn github_escapes_data_and_properties() {
 fn to_pretty(diagnostic: &Diagnostic) -> String {
     serde_json::to_string_pretty(&json(diagnostic)).unwrap_or_default()
 }
+
+const FAKE_TOKEN: &str = "ghp_FAKE0000000000000000000000000000000";
+
+fn leaked_token() -> Diagnostic {
+    let source = format!("---\ndescription: Calls the API.\napi-key: {FAKE_TOKEN}\n---\n");
+    let start = source.find(FAKE_TOKEN).unwrap_or_default();
+    Diagnostic::new(
+        &codes::MW0202,
+        format!("found a token ({FAKE_TOKEN}) in a file"),
+    )
+    .at(Location::Source(
+        SourceSpan::new(
+            ".millwright/agents/coder.md",
+            source,
+            start..start + FAKE_TOKEN.len(),
+        )
+        .labelled(format!("value {FAKE_TOKEN}")),
+    ))
+    .note(format!("the value starts with {FAKE_TOKEN}"))
+    .help("use a secret reference: `api-key: { secret: MW_API_KEY }`")
+}
+
+#[test]
+fn human_redacts_tokens_and_keeps_the_underline_aligned() {
+    let rendered = human(&leaked_token(), Style::Plain);
+    assert!(!rendered.contains("FAKE"), "{rendered}");
+    insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn json_redacts_tokens() {
+    let rendered = to_pretty(&leaked_token());
+    assert!(!rendered.contains("FAKE"), "{rendered}");
+    insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn github_redacts_tokens() {
+    let rendered = github(&leaked_token());
+    assert!(!rendered.contains("FAKE"), "{rendered}");
+    insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn remote_locations_are_redacted() {
+    let diagnostic = Diagnostic::new(&codes::MW1103, "request failed").at(Location::Remote {
+        resource: "stage review".to_owned(),
+        request: format!("GET /repos/acme/web?access_token={FAKE_TOKEN}"),
+    });
+    for rendered in [
+        human(&diagnostic, Style::Plain),
+        github(&diagnostic),
+        to_pretty(&diagnostic),
+    ] {
+        assert!(!rendered.contains("FAKE"), "{rendered}");
+    }
+}

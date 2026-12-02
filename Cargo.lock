@@ -374,7 +374,6 @@ name = "millwright-cli"
 version = "0.0.3"
 dependencies = [
  "anstream",
- "anstyle",
  "assert_cmd",
  "clap",
  "insta",

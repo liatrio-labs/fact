@@ -6,10 +6,12 @@
 pub mod code;
 pub mod codes;
 pub mod diagnostic;
+pub mod redact;
 pub mod render;
 
 pub use code::{CodeInfo, Severity, all, lookup, suggest};
 pub use diagnostic::{Diagnostic, Location, Position, SourceSpan};
+pub use redact::redact;
 pub use render::{Style, github, human, json};
 
 #[cfg(test)]

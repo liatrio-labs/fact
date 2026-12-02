@@ -21,6 +21,15 @@ macro_rules! registry {
 }
 
 registry! {
+    MW0001 = "MW0001", Error, "unknown code",
+        "`mw explain` was given an id that is not registered. Codes look like `MW0402`, for agent files, graph rules, and policy, or `MW-S001`, for security lint. The match ignores case. mw suggests the closest registered code when one is near.";
+
+    MW0002 = "MW0002", Error, "command not yet implemented",
+        "The command exists in the command tree, but mw v0.1 is built one slice at a time and this command has no implementation yet. The roadmap in `docs/roadmap.md` says which slice adds it.";
+
+    MW0003 = "MW0003", Error, "internal error",
+        "mw hit a problem that is a bug in mw, not a mistake in your files. Report it with the command that you ran and its output with `-vv`. The output never contains a secret.";
+
     MW0201 = "MW0201", Error, "plain string where a secret reference is expected",
         "A secret must be a reference, such as `{ secret: MW_ANTHROPIC_API_KEY }`, not a plain string. A plain string looks like a secret name, but mw cannot tell a name from a value, so it refuses the file. Write the reference form, and store the value with `mw secrets set NAME`.";
 

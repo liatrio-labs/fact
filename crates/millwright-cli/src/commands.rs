@@ -5,6 +5,8 @@ use crate::explain;
 use crate::output::Output;
 use std::io::Write;
 
+use millwright_diag::{Diagnostic, codes};
+
 /// Exit code of a command that has no implementation yet (spec 0003, exit code 1).
 const NOT_IMPLEMENTED: u8 = 1;
 
@@ -21,9 +23,12 @@ pub(crate) fn run<O: Write, E: Write>(
 }
 
 fn not_implemented<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
-    output.error(
-        &format!("`mw {}` is not yet implemented", command.path()),
-        &["mw v0.1 is built one slice at a time; see docs/roadmap.md"],
+    output.diagnostic(
+        &Diagnostic::new(
+            &codes::MW0002,
+            format!("`mw {}` is not yet implemented", command.path()),
+        )
+        .help("mw v0.1 is built one slice at a time; see docs/roadmap.md"),
     );
     NOT_IMPLEMENTED
 }
@@ -82,7 +87,9 @@ mod tests {
             let args: Vec<&str> = std::iter::once("mw").chain(line.split(' ')).collect();
             let message = stub_message(&args);
             assert!(
-                message.starts_with(&format!("error: `mw {expected}` is not yet implemented\n")),
+                message.starts_with(&format!(
+                    "error[MW0002]: `mw {expected}` is not yet implemented\n"
+                )),
                 "{line}: {message}"
             );
         }

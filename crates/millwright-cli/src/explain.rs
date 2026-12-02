@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use millwright_diag::{CodeInfo, Severity, code};
+use millwright_diag::{CodeInfo, Diagnostic, Severity, code, codes};
 use serde::Serialize;
 
 use crate::cli::ExplainArgs;
@@ -60,9 +60,9 @@ fn print_json<O: Write, E: Write>(info: &CodeInfo, output: &mut Output<O, E>) ->
             0
         }
         Err(error) => {
-            output.error(
-                "could not write the explanation as JSON",
-                &[&format!("report this with the error: {error}")],
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0003, "could not write the explanation as JSON")
+                    .note(error.to_string()),
             );
             RUNTIME
         }
@@ -74,7 +74,7 @@ fn unknown<O: Write, E: Write>(id: &str, output: &mut Output<O, E>) -> u8 {
         Some(near) => format!("did you mean `{}`?", near.id),
         None => "codes look like `MW0402` or `MW-S001`".to_owned(),
     };
-    output.error(&format!("unknown code `{id}`"), &[&help]);
+    output.diagnostic(&Diagnostic::new(&codes::MW0001, format!("unknown code `{id}`")).help(help));
     USAGE
 }
 
@@ -130,9 +130,10 @@ mod tests {
         let (code, out, err) = run_on(&["mw", "explain", "MW0402x"], false);
         assert_eq!(code, USAGE);
         assert_eq!(out, "");
-        assert_eq!(
-            err,
-            "error: unknown code `MW0402x`\n  = help: did you mean `MW0402`?\n"
+        assert!(
+            err.starts_with("error[MW0001]: unknown code `MW0402x`\n"),
+            "{err}"
         );
+        assert!(err.contains("= help: did you mean `MW0402`?\n"), "{err}");
     }
 }
