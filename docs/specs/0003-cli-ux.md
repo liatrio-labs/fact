@@ -287,7 +287,7 @@ With --item <id>: shows the writes recorded for that task, including staged and 
 
 ### `mw apply`
 
-Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `--policy <repo>//<path>[@ref]|<file>`, `--ignore-policy` (apply despite policy errors; recorded in the lock), `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only), `--skip-remote` (files only).
+Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `--policy <repo>//<path>[@ref]|<file>`, `--ignore-policy` (apply despite policy errors; recorded in the lock), `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only), `--skip-remote` (files only), `--adopt <address>` (let mw manage an existing resource it did not create; repeatable; `--yes` never adopts).
 
 `apply` always computes a fresh plan, prints it, and asks once. It then runs steps in dependency order with one line per step. Each step is idempotent (see [0005](0005-state-and-reconcile.md#apply-and-idempotency)).
 
@@ -315,6 +315,8 @@ Next steps:
   2. After merge, try it: add the label "factory" to an issue.
   3. Watch it: mw status --watch
 ```
+
+Today (slice 16) `apply` changes labels and the inventory only. `--pr`, `--skip-local`, `--policy`, and `--ignore-policy` are accepted; `--pr` says it is not built yet, and the others have no effect until the steps they govern exist. With `--json` the plan is not printed and stdout holds one `mw.apply/v1` document; the step lines go to stderr. A step that cannot run (blocked, or an adoption nobody agreed to) is reported and skipped, and a blocked step makes the exit code `7`.
 
 Interrupted apply:
 

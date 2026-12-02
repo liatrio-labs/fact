@@ -65,7 +65,7 @@ error[MW0205]: filter `shout` does not exist in the prompt of `planner`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.13",
+  "mw_version": "0.0.14",
   "directory": ".millwright/agents",
   "stages": [
     {
