@@ -276,8 +276,7 @@ fn strict_counts_a_failing_warning_as_an_error_in_json() {
     assert_eq!(document["diagnostics"][0]["severity"], "error");
 }
 
-const POLICY_AT_A_LONG_REF: &str =
-    "acme/.github//millwright/policy.md@release-candidate-q4-2026";
+const POLICY_AT_A_LONG_REF: &str = "acme/.github//millwright/policy.md@release-candidate-q4-2026";
 
 /// `mw` on a 100-column terminal, made by `script`.
 #[cfg(target_os = "linux")]
