@@ -14,12 +14,12 @@ use std::fmt;
 use std::time::Duration;
 
 use millwright_adapters::{
-    Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, Comment,
+    Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, Change, Comment,
     CoordinationProvider, Dispatch, Event, EventProvider, Handoff, HandoffRef, HookAction, JobEnv,
     JobRole, Limits, NewPullRequest, Ownership, Permission, PrRef, PrState, Provider,
     ProviderError, ProviderKind, RawEvent, Reconcile, RenderInput, RepositoryProvider, Review,
-    RunCx, RunRef, RunStatus, Stage, StageJobs, StageMarker, StageStatus, TaskContext, TaskId,
-    TaskRecord, Trust, Verdict, WriteAccess, block_on, diff,
+    RunCx, RunRef, RunStatus, Stage, StageJobs, StageMarker, StageStatus, Task, TaskContext,
+    TaskId, TaskRecord, Trust, Verdict, WriteAccess, block_on, diff,
 };
 
 /// What a check found.
@@ -212,6 +212,15 @@ fn blocked_by(probe: &Probe, capability: Capability) -> Option<Capability> {
     }
 }
 
+fn is_refusal(error: &ProviderError, capability: Capability) -> bool {
+    matches!(
+        error,
+        ProviderError::Manual { capability: named, .. }
+        | ProviderError::Unsupported { capability: named, .. }
+            if *named == capability
+    )
+}
+
 fn judge(level: CapabilityLevel, capability: Capability, probe: Probe) -> Outcome {
     let expected = Expectation::from(level);
     match (expected, probe) {
@@ -372,6 +381,131 @@ async fn observe_scope<P: Reconcile>(provider: &P) -> Probe {
     )
 }
 
+/// A resource at a desired address that mw did not create.
+///
+/// Build the adapter under test with this resource already in place, then pass it to
+/// [`reconcile_foreign`].
+#[derive(Clone, Copy)]
+pub struct ForeignResource<'a> {
+    /// The address. It must be one of the addresses that `desired()` returns.
+    pub address: &'a str,
+    /// The content that the provider side holds there.
+    pub body: &'a str,
+    /// Reads the content that the provider side holds there now, without `observe`. A check
+    /// that read its own answer through the adapter could not catch an adapter that lies.
+    pub read: &'a dyn Fn() -> Option<String>,
+}
+
+impl fmt::Debug for ForeignResource<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ForeignResource")
+            .field("address", &self.address)
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Run the foreign-resource checks of [`Reconcile`]: a resource that mw did not create is
+/// reported as foreign, and no apply changes it.
+pub fn reconcile_foreign<P: Reconcile>(provider: &P, foreign: &ForeignResource<'_>) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::DriftRead,
+            "a foreign resource is reported as foreign",
+            observe_foreign(provider, foreign).await,
+        );
+        recorder.record(
+            Capability::Provision,
+            "a foreign resource is never changed",
+            apply_foreign(provider, foreign).await,
+        );
+    })
+}
+
+async fn observe_foreign<P: Reconcile>(provider: &P, foreign: &ForeignResource<'_>) -> Probe {
+    let want = provider.desired()?;
+    if !want.iter().any(|r| r.address == foreign.address) {
+        return broken("the foreign resource is not at a desired address; fix the fixture");
+    }
+    let have = provider.observe(&want).await?;
+    let Some(seen) = have.iter().find(|r| r.resource.address == foreign.address) else {
+        return broken("observe did not return the resource at a desired address");
+    };
+    if seen.ownership != Ownership::Foreign || seen.resource.body != foreign.body {
+        return broken(format!(
+            "a resource that mw did not create was reported as {:?}",
+            seen.ownership
+        ));
+    }
+    let left = diff(&want, &have);
+    ensure(
+        left.foreign.iter().any(|a| a == foreign.address)
+            && left
+                .changes
+                .iter()
+                .all(|change| change.resource().address != foreign.address),
+        || "the diff plans a change for a resource that mw did not create".to_owned(),
+    )
+}
+
+async fn apply_foreign<P: Reconcile>(provider: &P, foreign: &ForeignResource<'_>) -> Probe {
+    let want = provider.desired()?;
+    let Some(wanted) = want.iter().find(|r| r.address == foreign.address) else {
+        return broken("the foreign resource is not at a desired address; fix the fixture");
+    };
+    for change in [
+        Change::Update(wanted.clone()),
+        Change::Create(wanted.clone()),
+    ] {
+        match provider.apply(&change).await {
+            Ok(Applied::Changed) => {
+                return broken("an apply reported a change to a resource that mw did not create");
+            }
+            Ok(Applied::Unchanged) | Err(ProviderError::Refused { .. }) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    let now = (foreign.read)();
+    ensure(now.as_deref() == Some(foreign.body), || {
+        format!("the provider side holds {now:?} after the apply, not the foreign content")
+    })
+}
+
+const SIGNAL: &str = "conformance-approval";
+
+/// What a person can see of a task. A read that the adapter refuses shows as `None`, so a
+/// refused read looks the same before and after.
+#[derive(PartialEq)]
+struct Visible {
+    task: Option<Task>,
+    handoffs: Option<Vec<Handoff>>,
+    signalled: Option<bool>,
+}
+
+async fn visible<P: CoordinationProvider>(provider: &P, task: &TaskId) -> Visible {
+    let cx = RunCx::factory();
+    Visible {
+        task: provider.task(&cx, task).await.ok(),
+        handoffs: provider.handoffs(&cx, task).await.ok(),
+        signalled: provider.signalled(&cx, task, SIGNAL).await.ok(),
+    }
+}
+
+/// When `result` is the refusal of `capability`, a reason if the task changed anyway.
+async fn trace_of_refusal<P: CoordinationProvider, T>(
+    provider: &P,
+    task: &TaskId,
+    capability: Capability,
+    before: &Visible,
+    result: &Result<T, ProviderError>,
+) -> Option<String> {
+    match result {
+        Err(error) if is_refusal(error, capability) => (visible(provider, task).await != *before)
+            .then(|| format!("`{capability}` was refused, but the task changed")),
+        _ => None,
+    }
+}
+
 /// Run the coordination suite.
 pub fn coordination<P: CoordinationProvider>(
     provider: &P,
@@ -468,7 +602,20 @@ async fn stage_marker<P: CoordinationProvider>(
         stage: Stage::new("planner"),
         status: StageStatus::Running,
     };
-    provider.set_stage(&cx, &fixtures.task, &marker).await?;
+    let before = visible(provider, &fixtures.task).await;
+    let result = provider.set_stage(&cx, &fixtures.task, &marker).await;
+    if let Some(why) = trace_of_refusal(
+        provider,
+        &fixtures.task,
+        Capability::StageMarker,
+        &before,
+        &result,
+    )
+    .await
+    {
+        return broken(why);
+    }
+    result?;
     let task = provider.task(&cx, &fixtures.task).await?;
     if task.stage.as_ref() != Some(&marker) {
         return broken(format!("the task shows {:?}", task.stage));
@@ -536,7 +683,20 @@ async fn handoff<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationF
         attempt: 1,
         body: "change is open".to_owned(),
     };
-    let one: HandoffRef = provider.post_handoff(&cx, &fixtures.task, &first).await?;
+    let before = visible(provider, &fixtures.task).await;
+    let posted = provider.post_handoff(&cx, &fixtures.task, &first).await;
+    if let Some(why) = trace_of_refusal(
+        provider,
+        &fixtures.task,
+        Capability::Handoff,
+        &before,
+        &posted,
+    )
+    .await
+    {
+        return broken(why);
+    }
+    let one: HandoffRef = posted?;
     let two: HandoffRef = provider.post_handoff(&cx, &fixtures.task, &second).await?;
     if one == two {
         return broken("two handoffs share one reference");
@@ -586,15 +746,43 @@ async fn approval_signal<P: CoordinationProvider>(
     fixtures: &CoordinationFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
-    let name = "conformance-approval";
+    let name = SIGNAL;
     if provider.signalled(&cx, &fixtures.task, name).await? {
         return broken("the signal was set before anyone gave it");
     }
-    provider.signal(&cx, &fixtures.task, name).await?;
+    let before = visible(provider, &fixtures.task).await;
+    let given = provider.signal(&cx, &fixtures.task, name).await;
+    if let Some(why) = trace_of_refusal(
+        provider,
+        &fixtures.task,
+        Capability::ApprovalSignal,
+        &before,
+        &given,
+    )
+    .await
+    {
+        return broken(why);
+    }
+    given?;
     provider.signal(&cx, &fixtures.task, name).await?;
     ensure(provider.signalled(&cx, &fixtures.task, name).await?, || {
         "the signal is not visible after it was given".to_owned()
     })
+}
+
+/// Runs the hook once. When the hook is refused, the task must look the same afterwards. When
+/// it works, nothing is judged here; the check applies it again, which also shows that a
+/// repeat is safe.
+async fn hook_leaves_trace<P: CoordinationProvider>(
+    provider: &P,
+    cx: &RunCx,
+    fixtures: &CoordinationFixtures,
+    capability: Capability,
+    action: &HookAction,
+) -> Option<String> {
+    let before = visible(provider, &fixtures.task).await;
+    let result = provider.hook(cx, &fixtures.task, action).await;
+    trace_of_refusal(provider, &fixtures.task, capability, &before, &result).await
 }
 
 async fn hook_labels<P: CoordinationProvider>(
@@ -603,6 +791,10 @@ async fn hook_labels<P: CoordinationProvider>(
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::AddLabels(vec!["mw:conformance".to_owned()]);
+    if let Some(why) = hook_leaves_trace(provider, &cx, fixtures, Capability::Labels, &action).await
+    {
+        return broken(why);
+    }
     provider.hook(&cx, &fixtures.task, &action).await?;
     provider.hook(&cx, &fixtures.task, &action).await?;
     let task = provider.task(&cx, &fixtures.task).await?;
@@ -617,6 +809,11 @@ async fn hook_status<P: CoordinationProvider>(
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::SetStatus("In review".to_owned());
+    if let Some(why) =
+        hook_leaves_trace(provider, &cx, fixtures, Capability::StatusSet, &action).await
+    {
+        return broken(why);
+    }
     provider.hook(&cx, &fixtures.task, &action).await?;
     let task = provider.task(&cx, &fixtures.task).await?;
     ensure(task.status.as_deref() == Some("In review"), || {
@@ -630,6 +827,10 @@ async fn hook_assign<P: CoordinationProvider>(
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::Assign(vec![fixtures.writer.clone()]);
+    if let Some(why) = hook_leaves_trace(provider, &cx, fixtures, Capability::Assign, &action).await
+    {
+        return broken(why);
+    }
     provider.hook(&cx, &fixtures.task, &action).await?;
     let task = provider.task(&cx, &fixtures.task).await?;
     ensure(task.assignees.contains(&fixtures.writer), || {
@@ -740,7 +941,14 @@ async fn pr_review<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFix
         author: Actor::new("reviewer-bot"),
         verdict: Verdict::RequestChanges,
     };
-    provider.review(&cx, &reference, &review).await?;
+    let before = provider.pr(&cx, &reference).await.ok();
+    let reviewed = provider.review(&cx, &reference, &review).await;
+    if matches!(&reviewed, Err(error) if is_refusal(error, Capability::PrReview))
+        && provider.pr(&cx, &reference).await.ok() != before
+    {
+        return broken("`pr.review` was refused, but the pull request changed");
+    }
+    reviewed?;
     if provider.require(Capability::PrRead).is_err() {
         return held();
     }
@@ -911,8 +1119,17 @@ fn scope_per_stage<P: EventProvider>(provider: &P) -> Probe {
     held()
 }
 
+/// Counts the runs that the provider side started for a dispatch key. It reads the provider
+/// side apart from the handles that `dispatch` returns, so an adapter that starts two runs and
+/// returns one handle is caught.
+pub type RunsStarted<'a> = &'a dyn Fn(&str) -> usize;
+
 /// Run the agents suite.
-pub fn agents<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Report {
+pub fn agents<P: AgentProvider>(
+    provider: &P,
+    fixtures: &AgentFixtures,
+    started: RunsStarted<'_>,
+) -> Report {
     run_suite(provider, async |recorder| {
         recorder.record(
             Capability::OutputsProposed,
@@ -937,12 +1154,12 @@ pub fn agents<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Repor
         recorder.record(
             Capability::Dispatch,
             "dispatch starts a run",
-            dispatch(provider).await,
+            dispatch(provider, started).await,
         );
         recorder.record(
             Capability::DispatchIdempotent,
             "same key, one run",
-            dispatch_idempotent(provider).await,
+            dispatch_idempotent(provider, started).await,
         );
         recorder.record(
             Capability::Status,
@@ -1020,20 +1237,41 @@ fn plain_dispatch(key: &str) -> Dispatch {
     }
 }
 
-async fn dispatch<P: AgentProvider>(provider: &P) -> Probe {
-    provider
-        .dispatch(&RunCx::factory(), &plain_dispatch("conformance:dispatch"))
-        .await?;
+async fn dispatch<P: AgentProvider>(provider: &P, started: RunsStarted<'_>) -> Probe {
+    let key = "conformance:dispatch";
+    let result = provider
+        .dispatch(&RunCx::factory(), &plain_dispatch(key))
+        .await;
+    if matches!(&result, Err(error) if is_refusal(error, Capability::Dispatch)) && started(key) != 0
+    {
+        return broken("`dispatch` was refused, but a run started");
+    }
+    result?;
     held()
 }
 
-async fn dispatch_idempotent<P: AgentProvider>(provider: &P) -> Probe {
+async fn dispatch_idempotent<P: AgentProvider>(provider: &P, started: RunsStarted<'_>) -> Probe {
     let cx = RunCx::factory();
-    let request = plain_dispatch("conformance:idempotent");
+    let key = "conformance:idempotent";
+    let request = plain_dispatch(key);
     let first = provider.dispatch(&cx, &request).await?;
-    let second = provider.dispatch(&cx, &request).await?;
-    ensure(first == second, || {
-        "dispatching the same key twice started two runs".to_owned()
+    let second = provider.dispatch(&cx, &request).await;
+    let count = started(key);
+    if matches!(&second, Err(error) if is_refusal(error, Capability::DispatchIdempotent)) {
+        return if count == 1 {
+            second.map(|_| Finding::Held)
+        } else {
+            broken(format!(
+                "a refused repeat dispatch left {count} runs for one key"
+            ))
+        };
+    }
+    let second = second?;
+    if first != second {
+        return broken("dispatching the same key twice returned two runs");
+    }
+    ensure(count == 1, || {
+        format!("dispatching the same key twice started {count} runs, not one")
     })
 }
 

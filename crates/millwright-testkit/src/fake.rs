@@ -64,6 +64,12 @@ impl ResourceStore {
         }
     }
 
+    fn body(&self, address: &str) -> Option<String> {
+        locked(&self.actual)
+            .get(address)
+            .map(|(body, _)| body.clone())
+    }
+
     fn seed_foreign(&self, address: &str, body: &str) {
         locked(&self.actual).insert(address.to_owned(), (body.to_owned(), Ownership::Foreign));
     }
@@ -118,6 +124,13 @@ macro_rules! provider_impl {
             pub fn with_foreign_resource(self, address: &str, body: &str) -> Self {
                 self.resources.seed_foreign(address, body);
                 self
+            }
+
+            /// The content that the provider side holds at `address`, if any. The [`Reconcile`]
+            /// suite uses it as its own witness, apart from `observe`.
+            #[must_use]
+            pub fn resource_body(&self, address: &str) -> Option<String> {
+                self.resources.body(address)
             }
 
             /// A fake that declares `level` for one capability and `native` for the rest.
@@ -639,6 +652,7 @@ impl EventProvider for FakeEvents {
 struct AgentState {
     runs: BTreeMap<RunRef, RunStatus>,
     keys: BTreeMap<String, RunRef>,
+    started: BTreeMap<String, usize>,
 }
 
 /// A fake for the `agents` kind: a run starts active and stays active until cancelled. The run `run-1` exists from the start.
@@ -661,8 +675,16 @@ impl FakeAgents {
             state: Mutex::new(AgentState {
                 runs: BTreeMap::from([(RunRef::new("run-1"), RunStatus::Active)]),
                 keys: BTreeMap::new(),
+                started: BTreeMap::new(),
             }),
         }
+    }
+
+    /// How many provider-side runs `dispatch` started for `key`. The agents suite uses it as
+    /// its witness, apart from the handle that `dispatch` returns.
+    #[must_use]
+    pub fn runs_started(&self, key: &str) -> usize {
+        locked(&self.state).started.get(key).copied().unwrap_or(0)
     }
 
     /// The facts the agents suite needs about this fake.
@@ -715,6 +737,7 @@ impl AgentProvider for FakeAgents {
         let run = RunRef::new(format!("run-{}", state.runs.len() + 1));
         state.runs.insert(run.clone(), RunStatus::Active);
         state.keys.insert(dispatch.key.clone(), run.clone());
+        *state.started.entry(dispatch.key.clone()).or_default() += 1;
         Ok(run)
     }
 

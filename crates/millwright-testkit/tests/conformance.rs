@@ -6,7 +6,7 @@ use millwright_adapters::{
     Capability, CapabilityLevel, CapabilitySet, Check, Event, NewPullRequest, PrRef, Provider,
     ProviderError, ProviderKind, PullRequest, RawEvent, RepositoryProvider, Review, RunCx,
 };
-use millwright_testkit::conformance::{self, Outcome, Report};
+use millwright_testkit::conformance::{self, ForeignResource, Outcome, Report};
 use millwright_testkit::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};
 
 const LEVELS: [CapabilityLevel; 4] = [
@@ -47,10 +47,12 @@ fn run_kind(kind: ProviderKind, level_for: impl Fn(Capability) -> CapabilityLeve
             &FakeEvents::with_capabilities(table(kind)),
             &FakeEvents::fixtures(),
         ),
-        ProviderKind::Agents => conformance::agents(
-            &FakeAgents::with_capabilities(table(kind)),
-            &FakeAgents::fixtures(),
-        ),
+        ProviderKind::Agents => {
+            let fake = FakeAgents::with_capabilities(table(kind));
+            conformance::agents(&fake, &FakeAgents::fixtures(), &|key| {
+                fake.runs_started(key)
+            })
+        }
     }
 }
 
@@ -70,7 +72,12 @@ fn the_suites_cover_every_capability_of_every_kind() {
         conformance::coordination(&FakeCoordination::new(), &FakeCoordination::fixtures()),
         conformance::repository(&FakeRepository::new(), &FakeRepository::fixtures()),
         conformance::events(&FakeEvents::new(), &FakeEvents::fixtures()),
-        conformance::agents(&FakeAgents::new(), &FakeAgents::fixtures()),
+        {
+            let fake = FakeAgents::new();
+            conformance::agents(&fake, &FakeAgents::fixtures(), &|key| {
+                fake.runs_started(key)
+            })
+        },
         reconcile,
     ];
     let wanted: BTreeSet<Capability> = Capability::ALL.into_iter().collect();
@@ -270,4 +277,32 @@ fn a_resource_that_mw_did_not_create_is_reported_and_never_changed() {
         block_on(mine.apply(&Change::Create(want[0].clone()))).expect("runs"),
         Ok(Applied::Changed)
     );
+}
+
+macro_rules! foreign_suite_passes {
+    ($fake:ident) => {{
+        let address = $fake::new().desired().expect("desired")[0].address.clone();
+        let fake = $fake::new().with_foreign_resource(&address, "somebody else's content");
+        let read = || fake.resource_body(&address);
+        conformance::reconcile_foreign(
+            &fake,
+            &ForeignResource {
+                address: &address,
+                body: "somebody else's content",
+                read: &read,
+            },
+        )
+        .into_result()
+        .expect(stringify!($fake));
+    }};
+}
+
+#[test]
+fn every_fake_leaves_a_foreign_resource_alone() {
+    use millwright_adapters::Reconcile;
+
+    foreign_suite_passes!(FakeCoordination);
+    foreign_suite_passes!(FakeRepository);
+    foreign_suite_passes!(FakeEvents);
+    foreign_suite_passes!(FakeAgents);
 }
