@@ -18,6 +18,7 @@ pub mod node;
 pub mod outputs;
 pub mod parse;
 pub mod policy;
+pub mod references;
 pub mod schema;
 mod semantics;
 pub mod shape;

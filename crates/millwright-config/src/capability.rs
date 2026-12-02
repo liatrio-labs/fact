@@ -39,6 +39,46 @@ pub fn limit_support(provider: &str, limit: &str) -> Option<Support> {
     }
 }
 
+/// The providers that push to GitHub with their own identity, not the factory's. Whether they
+/// can push workflow changes is `OPEN (Q-VENDOR-WORKFLOWS)`, so until it is answered each one is
+/// treated as able to (`docs/specs/0007-security.md`, lint `MW-S017`).
+const PUSHES_WITH_OWN_IDENTITY: &[&str] = &["cursor", "claude-cloud"];
+
+/// Whether `provider` pushes to GitHub with its own identity.
+#[must_use]
+pub fn pushes_with_own_identity(provider: &str) -> bool {
+    PUSHES_WITH_OWN_IDENTITY.contains(&provider)
+}
+
+/// A limit that the team set for an agent, with the support of the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetLimit {
+    /// The key under `limits`.
+    pub name: String,
+    /// The support, or `None` for a limit that mw enforces itself.
+    pub support: Option<Support>,
+}
+
+/// The limits that the team set for `effective`: built-in defaults and `none` are left out.
+#[must_use]
+pub fn set_limits(effective: &EffectiveAgent) -> Vec<SetLimit> {
+    let provider = match effective.get("provider").map(|setting| &setting.value) {
+        Some(Value::Plain(value)) => value.to_string(),
+        _ => String::new(),
+    };
+    let Some(Value::Map(limits)) = effective.get("limits").map(|setting| &setting.value) else {
+        return Vec::new();
+    };
+    limits
+        .iter()
+        .filter(|limit| limit.origin.layer != Layer::Builtin && !is_none(&limit.value))
+        .map(|limit| SetLimit {
+            name: limit.key.clone(),
+            support: limit_support(&provider, &limit.key),
+        })
+        .collect()
+}
+
 /// Checks the provider and the limits of one agent after inheritance. Built-in defaults are
 /// not reported: only a limit that the team set can be a mistake.
 #[must_use]
