@@ -5,68 +5,127 @@
 
 ## Problem
 
-Every team that wires coding agents into its delivery loop builds the same plumbing by hand: an issue label that starts work, a workflow that calls an agent, a token that lets the workflow trigger the next step, a prompt per step, a review gate, a way to see what is in flight. The plumbing is spread across repository settings, GitHub Actions YAML, vendor dashboards, and secrets. Nobody can review it as one change, and nobody can tell what is deployed versus what was intended.
+Every team that wires coding agents into its delivery loop builds the same plumbing by hand: a tracker state or label that starts work, a job that calls an agent, a bot identity that lets one step trigger the next, a prompt per step, a review gate, a way to see what is in flight. The plumbing is spread across tracker settings, CI configuration, vendor dashboards, and secrets. Nobody can review it as one change, and nobody can tell what is deployed versus what was intended.
 
 ## What millwright is
 
-millwright lets a small app team define its software factory as code. The factory lives in the team's repository:
+millwright lets a small app team define its software factory as code and wire it into the systems the team already uses. The team keeps its task tracker (for example Linear, Jira, or GitHub Issues), its event source or CI, and its agents (for example Cursor or Claude). millwright adds no new control plane: it connects those systems and keeps factory state in them.
+
+The factory is a directory of Markdown files under version control, one file per agent. There is no other config file:
 
 ```text
-millwright.yaml            # the factory: providers, identity, stages
-millwright.lock            # pinned mw version, blueprint and adapter versions, schema version
-.millwright/prompts/*.md   # one prompt per agent stage, Markdown with frontmatter
-.github/workflows/mw-*.yml # generated, committed, thin: each step calls `mw`
+.millwright/agents/
+├── _factory.md        # optional: tracker connection, identities, profiles, shared defaults
+├── planner.md         # one agent: frontmatter (provider, model, auth, trigger, output, approvals, hooks) + prompt body
+├── coder.md
+├── reviewer.md
+└── millwright.lock    # written by mw: pinned mw version, adapter versions, file digests
 ```
 
-The `mw` CLI validates the file, shows a plan (desired versus actual), and applies it: it creates the GitHub App the factory acts as, the labels that mark stages, the secret references the stages need, and the thin workflows. At run time the same binary runs inside GitHub Actions (`mw run stage <id>`) and does all the work: it reads state from GitHub, dispatches agents, posts handoffs, and moves the item to the next stage.
+Each agent file's frontmatter says what triggers it (for example `trigger: planner.done`). mw infers the factory's flow graph from those triggers and shows it in `mw plan` and `mw graph`, because no single file shows the whole flow. The directory can live where it suits the team: in the application repository, in a separate factory repository, or in a folder of a monorepo. See [0002](0002-agent-files.md).
 
-A factory is a pipeline of stages. Each stage has a type:
+The `mw` CLI validates the directory, shows a plan (desired versus actual), and applies it. Apply sets up whatever each adapter needs in the team's systems: a bot identity for the factory, the markers that show each task's stage, the secret references the stages need, and, where the event source runs job files, thin generated jobs. At run time the same binary runs inside the team's own jobs (`mw run stage <id>`) and does all the work: it reads state from the tracker and code host, dispatches agents, posts handoffs, and moves the task to the next stage.
 
-| Type | What it does | Example |
-| --- | --- | --- |
-| `deterministic` | Runs a command or a built-in check inside the Actions job. Exit code decides the outcome. | Check that the issue has acceptance criteria. Run the test suite. |
-| `agent` | Renders a prompt and dispatches it to an agent provider. The provider's result decides the outcome. | Plan agent writes a spec. Code agent opens a PR. Review agent comments. |
-| `human` | Asks a person to act and waits for a GitHub signal. mw never completes a human stage itself. | A maintainer merges the PR. |
+### Provider kinds
+
+millwright talks to the outside world only through adapters. Each adapter implements one provider kind:
+
+| Kind | Question it answers | First-release adapter | Later |
+| --- | --- | --- | --- |
+| `coordination` | Where do tasks live, and how is each task's stage shown? | GitHub Issues (and Projects) | Linear, Jira, Vercel boards |
+| `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
+| `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; scheduled polling |
+| `agents` | Who does the work in an agent stage? | Cursor cloud agents; Claude through claude-code-action; Claude cloud scheduled tasks (experimental) | Devin, Copilot coding agent, Codex, others |
+
+The core model (tasks, stages, outcomes, handoffs, ownership, plans) knows nothing about any one vendor. Vendor details live in the adapters and in the adapter sections of each spec. The first release ships GitHub adapters for coordination, repository, and events; the PR/FAQ names Linear and Jira as trackers customers use, and those adapters come later ([roadmap](../roadmap.md)).
+
+### Stages
+
+Each agent file is one stage. A stage always has an agent, and can have human gates and deterministic hooks around it, all declared in the same frontmatter:
+
+| Part | Frontmatter | What it does | Example |
+| --- | --- | --- | --- |
+| Approval before | `approval.before` | A person must approve before the agent starts. mw never approves for them. | A maintainer approves the spec before coding starts. |
+| Hooks before | `hooks.before` | Deterministic actions as the factory identity: checks, commands, tracker changes. | Check that the task has acceptance criteria. |
+| Agent | provider, model, output, and the prompt body | mw renders the prompt and dispatches it to an agent adapter. | Plan agent writes a spec. Code agent opens a pull request. Review agent reviews. |
+| Hooks after | `hooks.after` | Deterministic actions, optionally only for some outcomes. | Move the task to "In Review". |
+| Approval after | `approval.after` | A person must approve the result before the next stage. | A maintainer merges the pull request. |
 
 ## Primary user
 
-An app developer on a small team (2 to 15 engineers). The factory lives in their repository. Teammates read and change it through ordinary pull requests. They see work in flight with `mw status` or directly in GitHub (labels, comments, PRs).
+An app developer on a small team (2 to 15 engineers). The factory definition lives under version control where the team chooses. Teammates read and change it through ordinary code review. They see work in flight with `mw status`, or directly in their tracker and code host (stage markers, comments, pull requests).
 
-Secondary user: a platform team that wants guardrails across many repositories. The mechanism for guardrails is not decided; see [0008](0008-guardrails-open-question.md).
+Secondary user: a platform team that wants guardrails across many teams. The mechanism for guardrails is not decided; see [0008](0008-guardrails-open-question.md).
 
 ## Goals
 
-1. One file describes the whole factory. A pull request that changes the factory shows the whole change.
+1. One directory describes the whole factory. A change to the factory is one reviewable diff, and `mw plan` shows the flow graph that results.
 2. `mw plan` shows exactly what `mw apply` will do, before it does it, and it is accurate.
 3. `mw apply` is idempotent and resumable. Running it twice changes nothing the second time. Interrupting it and running it again finishes the job.
-4. All factory state lives in GitHub. Anyone with read access can see what is in flight without mw installed.
+4. All factory state lives in the team's existing systems, through each adapter. Anyone with access to the tracker can see what is in flight without mw installed.
 5. mw never deletes or changes a resource it did not create.
 6. Every stage runs with the least privilege it needs. The security lint flags unsafe stage designs before they deploy.
 7. CLI UX matches the best current tools: fast, helpful errors with a fix, honest progress, machine-readable output on request, safe defaults, no surprises.
-8. Vendor differences are explicit. Each provider declares what it supports natively, what mw emulates, what needs a manual step, and what is unsupported.
+8. Vendor differences are explicit. Each adapter declares what it supports natively, what mw emulates, what needs a manual step, and what is unsupported.
+9. Every behaviour ships with its tests. See [0009](0009-testing-and-evals.md).
 
 ## Non-goals
 
-1. **No control plane.** There is no millwright server, no hosted service, no daemon, no database. If a feature needs a long-running process, it runs as a GitHub Actions job in the user's repository, or it does not ship.
-2. **No agent runtime.** mw does not run models or sandboxes. Vendor cloud agents (Cursor, Claude) and GitHub Actions runners do the work.
-3. **No auto-merge in v0.1.** A human merges. A later version can add merge behind an explicit human-approved stage.
-4. **Not a general workflow engine.** Stages, triggers, and outcomes are a small fixed vocabulary for software delivery, not arbitrary DAGs of arbitrary steps.
-5. **Not a replacement for CI.** Deterministic stages can run checks, but the team's existing CI stays as it is.
-6. **No hosted secret store.** Secret values live in GitHub secrets. The YAML holds references only.
-7. **No multi-repo factories in v0.1.** One factory per repository. Multi-repo is a later design.
+1. **No control plane.** There is no millwright server, no hosted service, no daemon, no database. If a feature needs a long-running process, it runs as a job on the team's own event source, or it does not ship.
+2. **No agent runtime.** mw does not run models or sandboxes. Vendor cloud agents and the team's own job runners do the work.
+3. **No task tracker.** mw reads and writes the tracker the team already uses. It never becomes the place where tasks live.
+4. **No auto-merge in v0.1.** A human merges. A later version can add merge behind an explicit human-approved stage.
+5. **Not a general workflow engine.** Stages, triggers, and outcomes are a small fixed vocabulary for software delivery, not arbitrary DAGs of arbitrary steps.
+6. **Not a replacement for CI.** Deterministic stages can run checks, but the team's existing CI stays as it is.
+7. **No hosted secret store.** Secret values live in the secret store of the team's systems. The YAML holds references only.
+8. **No multi-repository factories in v0.1.** One factory works on one code repository. Multi-repository is a later design.
 
 ## Principles
 
-1. **GitHub is the database.** Labels or Project fields say which stage an item is in. Comments and PRs carry handoffs. A hidden marker in one factory-owned comment per item carries machine detail. If GitHub and mw disagree, GitHub wins.
-2. **Thin workflows, thick CLI.** Generated workflows contain triggers, permissions, concurrency, and a call to `mw`. They contain no business logic. Changing behaviour means upgrading `mw` or editing `millwright.yaml`, not hand-editing YAML in `.github/workflows/`.
-3. **Plan before apply.** Every change to remote state is shown first. `validate` is offline and fast. `plan` is read-only. `apply` asks before it writes, unless told not to.
-4. **Ownership is explicit.** Every resource mw creates carries a marker or an inventory entry. mw ignores everything else, and it says so.
-5. **Capabilities are a contract.** A provider adapter declares, per capability: native, emulated, manual, or unsupported. The planner and the lint use those declarations. The docs and `mw doctor` show them.
-6. **Humans can always intervene.** A teammate can move an item by changing a label, retry a stage with a comment command, or stop the factory by removing a label. mw treats a human change as authoritative and records it.
-7. **Secure by default.** Least-privilege tokens per stage, no secrets in YAML, intake gated on the labeler's permission, untrusted text delimited and filtered, and no merge without a human.
-8. **Boring technology.** Stable crates, stable GitHub APIs where they exist, explicit experimental flags where they do not.
+1. **The team's systems are the database.** The tracker shows which stage a task is in. Comments and pull requests carry handoffs. A factory-owned record per task carries machine detail. If those systems and mw disagree, the systems win. Each adapter decides where these live in its system ([0005](0005-state-and-reconcile.md)).
+2. **Thin jobs, thick CLI.** Where an event adapter generates job files, they contain triggers, permissions, concurrency, and a call to `mw`. They contain no business logic. Changing behaviour means upgrading `mw` or editing an agent file, not hand-editing generated files.
+3. **One file per agent.** Everything about an agent is in its file: settings in frontmatter, prompt in the body. Shared settings live in `_factory.md`. The flow is inferred, validated, and rendered by mw.
+4. **Neutral core, explicit adapters.** The model, schema, planner, and state machine are vendor-neutral. Vendor-specific behaviour lives only in adapters.
+5. **Plan before apply.** Every change to remote state is shown first. `validate` is offline and fast. `plan` is read-only. `apply` asks before it writes, unless told not to.
+6. **Ownership is explicit.** Every resource mw creates carries a marker or an inventory entry. mw ignores everything else, and it says so.
+7. **Capabilities are a contract.** An adapter declares, per capability: native, emulated, manual, or unsupported. The planner and the lint use those declarations. The docs and `mw doctor` show them.
+8. **Humans can always intervene.** A teammate can move a task by changing its stage in the tracker, retry a stage with a comment command, or stop the factory by pausing the task. mw treats a human change as authoritative and records it.
+9. **Secure by default.** Least-privilege credentials per stage, no secrets in YAML, intake gated on the permission of the person who starts it, untrusted text delimited and filtered, and no merge without a human.
+10. **Boring technology.** Stable crates, stable vendor APIs where they exist, explicit experimental flags where they do not.
 
-## How a run flows (example)
+## How a run flows
+
+In neutral terms:
+
+```mermaid
+sequenceDiagram
+    participant Dev as Maintainer
+    participant TR as Tracker (coordination adapter)
+    participant EV as Event source (runs mw)
+    participant AG as Agent (agent adapter)
+    participant CH as Code host (repository adapter)
+
+    Dev->>TR: mark task ready for the factory
+    TR->>EV: event (or scheduled poll) -> mw run signal
+    EV->>TR: check permission, set stage marker "planner", write task record
+    EV->>AG: mw run stage planner -> dispatch planner
+    AG-->>EV: spec
+    EV->>TR: post spec as handoff, emit planner.done, set stage marker "coder"
+    EV->>AG: mw run stage coder -> dispatch coder
+    AG->>CH: push branch, open pull request
+    CH->>EV: pull request opened -> mw run signal
+    EV->>TR: link pull request, emit coder.done, set stage marker "reviewer"
+    EV->>AG: mw run stage reviewer -> dispatch reviewer
+    AG-->>CH: review comments, verdict approve
+    EV->>TR: reviewer approval.after: mark waiting, notify approvers
+    Dev->>CH: merge pull request
+    CH->>EV: pull request merged -> mw run signal
+    EV->>TR: reviewer.done has no listener: mark task done
+```
+
+### GitHub adapter example
+
+With the first-release adapters (GitHub Issues, GitHub, GitHub Actions, Cursor, claude-code-action), the same run looks like this. Labels mark the stage, a GitHub App is the factory identity, and generated workflows call `mw`. Details are in the GitHub adapter sections of [0004](0004-providers.md), [0005](0005-state-and-reconcile.md), and [0006](0006-identity-and-secrets.md).
 
 ```mermaid
 sequenceDiagram
@@ -79,37 +138,41 @@ sequenceDiagram
     Dev->>GH: apply label "factory" to issue #42
     GH->>GA: issues.labeled -> mw-signal.yml
     GA->>GA: mw run signal: check labeler permission, start item
-    GA->>GH: label mw:stage:plan (as factory app)
-    GH->>GA: issues.labeled -> mw-stage-plan.yml
-    GA->>CA: mw run stage plan (prepare -> claude-code-action -> finish)
+    GA->>GH: label mw:stage:planner (as factory app)
+    GH->>GA: issues.labeled -> mw-stage-planner.yml
+    GA->>CA: mw run stage planner (prepare -> claude-code-action -> finish)
     CA-->>GA: spec text (structured output)
-    GA->>GH: post spec comment, label mw:stage:code
-    GH->>GA: issues.labeled -> mw-stage-code.yml
+    GA->>GH: post spec comment, label mw:stage:coder
+    GH->>GA: issues.labeled -> mw-stage-coder.yml
     GA->>CU: POST /v1/agents (idempotent agentId, branch mw/42-...)
     GA->>GH: comment "code agent started", job ends
     CU->>GH: push branch, open PR #57
     GH->>GA: pull_request.opened -> mw-signal.yml
-    GA->>GH: link PR to #42, label mw:stage:review
-    GH->>GA: issues.labeled -> mw-stage-review.yml
+    GA->>GH: link PR to #42, label mw:stage:reviewer
+    GH->>GA: issues.labeled -> mw-stage-reviewer.yml
     GA->>CA: review PR #57
     CA-->>GA: verdict approve
-    GA->>GH: review comment, label mw:stage:merge, request reviewer
+    GA->>GH: review comment, label mw:waiting, request review from maintainers
     Dev->>GH: merge PR #57
     GH->>GA: pull_request.closed (merged) -> mw-signal.yml
     GA->>GH: label mw:done
 ```
 
+With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still opens a pull request on the code host. How Linear events reach the event source without a server is open (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
+
 ## Document map
 
 | Spec | Topic |
 | --- | --- |
-| [0002](0002-config-schema.md) | `millwright.yaml` schema, prompts, lockfile, versioning |
+| [0002](0002-agent-files.md) | Agent file format, `_factory.md`, inferred graph, lockfile, versioning; adapter settings |
 | [0003](0003-cli-ux.md) | Commands, flags, output, errors, exit codes, `--json` |
-| [0004](0004-providers.md) | Provider traits, capability contract, v1 adapters |
-| [0005](0005-state-and-reconcile.md) | GitHub as state, ownership, plan and drift, run-time state machine |
-| [0006](0006-identity-and-secrets.md) | GitHub App setup, secret references, local auth |
+| [0004](0004-providers.md) | Provider kinds, capability contract, adapter traits, first-release adapters |
+| [0005](0005-state-and-reconcile.md) | State in the team's systems, ownership, plan and drift, run-time state machine |
+| [0006](0006-identity-and-secrets.md) | Factory identities, secret references, local auth; the GitHub App |
 | [0007](0007-security.md) | Per-stage lint, least privilege, prompt injection |
 | [0008](0008-guardrails-open-question.md) | Platform guardrails: options only (OPEN) |
+| [0009](0009-testing-and-evals.md) | Test layers, conformance suite, evals, CI cadence |
+| [PR/FAQ](../prfaq.md) | The product narrative these specs implement |
 
 ## Open questions
 

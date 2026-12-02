@@ -4,7 +4,7 @@ What exists, what millwright borrows, and where it differs. Links were checked o
 
 ## The short version
 
-Most tools in this space are either **a runtime** (a service or agent process that watches a tracker and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). millwright is neither. It is a deploy tool: it takes one declarative file and wires vendor agents onto GitHub Actions, with GitHub as the only state store and no runtime of its own. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
+Most tools in this space are either **a runtime** (a service or agent process that watches a tracker and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). millwright is neither. It is a deploy tool: it takes one declarative definition and wires the team's existing tracker, event source, and agents together, keeps state in those systems, and has no runtime of its own. The first-release adapters target GitHub Issues, GitHub Actions, Cursor, and Claude. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
 
 ## Comparison
 
@@ -44,9 +44,9 @@ Borrow (implementation inspiration, not naming):
 
 Contrast:
 
-- Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). millwright deploys onto **GitHub Actions + vendor cloud agents** and runs nothing of its own.
+- Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). millwright deploys onto **the team's own event source (first: GitHub Actions) + vendor cloud agents** and runs nothing of its own.
 - Foreman's agents run in sandboxes it controls, so it can broker credentials at a firewall. millwright delegates execution to vendors and can only bound credentials it issues (the app token) and GitHub-side settings.
-- Foreman keeps a "factory brain" memory. millwright keeps state only in GitHub; long-lived memory is out of scope for v0.1.
+- Foreman keeps a "factory brain" memory. millwright keeps state only in the team's tracker and code host; long-lived memory is out of scope for v0.1.
 - Foreman's pipeline is code in the template. millwright's pipeline is data in `millwright.yaml`.
 
 ## GitHub Agentic Workflows (gh-aw)
@@ -65,7 +65,7 @@ Contrast:
 - gh-aw is a set of independent agentic workflows. millwright is a **staged pipeline** with item state that spans many workflows and many vendors.
 - gh-aw runs the agent engine inside the Actions job. millwright also dispatches to vendor cloud agents (Cursor, Claude cloud) that run elsewhere.
 - gh-aw's lock file is the compiled workflow. millwright's lock pins the `mw` version and action SHAs; logic stays in the binary, so the generated YAML stays thin and stable across mw upgrades.
-- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, millwright's GitHub-only niche narrows. millwright's differentiators would remain multi-vendor cloud agents and plan/apply of the whole factory.
+- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what millwright's GitHub adapters do. millwright's differentiators would remain tracker choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
 
 ## OpenAI Symphony
 
@@ -77,12 +77,12 @@ Borrow:
 - **Workflow policy in the repository**, versioned with the code. Same idea as `millwright.yaml`.
 - **Front matter + prompt body.** Same as millwright prompt files.
 - **A run can end at a handoff state** (for example "Human Review"), not only "Done". Same as human stages.
-- **Restart recovery from tracker state without a database.** Same principle as GitHub-as-state.
+- **Restart recovery from tracker state without a database.** Same principle as millwright's state-in-the-tracker rule.
 - **Explicit trust posture**: the spec requires implementations to document theirs. millwright does this in 0007.
 
 Contrast:
 
-- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. millwright has no daemon; GitHub events and the user's Actions drive everything.
+- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. millwright has no daemon; tracker and code host events and the team's own jobs drive everything.
 - Symphony ignores unknown front matter keys for forward compatibility. millwright rejects unknown keys (except `x-*`) because silent typos in security settings are worse than a version error.
 
 ## AgenTopology
@@ -99,7 +99,7 @@ Borrow:
 Contrast:
 
 - A custom language versus plain YAML with a JSON Schema. YAML gets editor support everywhere for free; a custom grammar needs its own tooling.
-- AgenTopology describes agent teams inside a coding session. millwright deploys a delivery pipeline onto GitHub and vendor clouds, with state, identity, and secrets.
+- AgenTopology describes agent teams inside a coding session. millwright deploys a delivery pipeline onto the team's tracker, code host, and vendor clouds, with state, identity, and secrets.
 
 ## OpenAgentPack
 
@@ -115,7 +115,7 @@ Borrow:
 
 Contrast:
 
-- OpenAgentPack keeps a local state file. millwright keeps no local state: markers on resources and an inventory in GitHub, so teammates share the same view without passing a file around.
+- OpenAgentPack keeps a local state file. millwright keeps no local state: markers on resources and an inventory in the team's own systems, so teammates share the same view without passing a file around.
 - OpenAgentPack manages agent definitions on agent platforms. millwright manages a delivery pipeline whose agents are dispatched per item at run time.
 
 ## Cursor Automations and the Cursor Terraform provider
@@ -131,7 +131,7 @@ Borrow:
 
 Contrast:
 
-- An automation moves the trigger into Cursor. millwright keeps triggers in GitHub Actions so the whole pipeline, across vendors, is visible and ordered in one place. Automation mode is an open question in [0004](specs/0004-providers.md#cursor-cloud-agents).
+- An automation moves the trigger into Cursor. millwright keeps triggers in the team's own event source so the whole pipeline, across vendors, is visible and ordered in one place. Automation mode is an open question in [0004](specs/0004-providers.md#cursor-cloud-agents).
 
 ## Claude Code Action and Claude cloud scheduled tasks
 

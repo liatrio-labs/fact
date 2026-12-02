@@ -5,6 +5,8 @@
 
 The bar is the best current CLIs: [uv](https://docs.astral.sh/uv/) (fast, clear progress, good errors), [jj](https://jj-vcs.github.io/jj/) (safe by default, undo-friendly), [gh](https://cli.github.com/) (consistent nouns and verbs, `--json`), [Railway CLI](https://docs.railway.com/guides/cli) (guided setup), [Terraform plan](https://developer.hashicorp.com/terraform/cli/commands/plan) and [Pulumi preview](https://www.pulumi.com/docs/iac/cli/commands/pulumi_preview/) (trustworthy diffs), and the guidelines at [clig.dev](https://clig.dev/).
 
+Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitHub Actions, Cursor, Claude). Commands, flags, output structure, errors, and exit codes are the same for every adapter; only resource names and adapter-specific sections change.
+
 ## Rules
 
 1. **Human first, machine on request.** Default output is for people. `--json` gives a stable, versioned document on stdout. Nothing else goes to stdout in JSON mode.
@@ -24,7 +26,7 @@ The bar is the best current CLIs: [uv](https://docs.astral.sh/uv/) (fast, clear 
 | --- | --- | --- |
 | `-C, --directory <dir>` | | Run as if started in `<dir>`. |
 | `--config <path>` | `MW_CONFIG` | Path to `millwright.yaml`. |
-| `--repo <owner/name>` | `MW_REPO` | Override the repository. |
+| `--repo <name>` | `MW_REPO` | Override the target repository of the repository adapter. |
 | `--json` | | Machine-readable output on stdout. Implies `--no-input`. |
 | `--color <auto\|always\|never>` | `NO_COLOR`, `CLICOLOR_FORCE` | Color control. |
 | `--no-input` | `MW_NO_INPUT`, `CI` | Never prompt. |
@@ -41,29 +43,30 @@ The bar is the best current CLIs: [uv](https://docs.astral.sh/uv/) (fast, clear 
 | `mw init` | optional | local files | Interactive wizard. Writes `millwright.yaml` and prompts. |
 | `mw validate` | no | no | Parse, shape, semantics, security lint. |
 | `mw plan` | read | no (optional plan file) | Desired versus actual. |
-| `mw apply` | read/write | GitHub + local files | Make actual match desired. |
+| `mw apply` | read/write | adapters' systems + local files | Make actual match desired. |
 | `mw status [item]` | read | no | What is in flight. |
 | `mw doctor` | read | no | Check environment, auth, permissions, providers. |
-| `mw run stage <id>` | read/write | GitHub, provider | Run one stage for one item. Used by workflows. |
-| `mw run signal` | read/write | GitHub | Route a GitHub event. Used by workflows. |
-| `mw reconcile` | read/write | GitHub | Timeouts, stuck items, provider polling. Used by the scheduled workflow. |
-| `mw retry <item>` | read/write | GitHub | Restart the failed stage of an item. |
-| `mw cancel <item>` | read/write | GitHub, provider | Stop an item and cancel provider runs where supported. |
-| `mw secrets list\|set\|check` | read/write | GitHub | Manage referenced secrets. Values never touch disk. |
-| `mw app create\|show\|rotate-key` | read/write | GitHub | GitHub App lifecycle (also done by `apply`). |
-| `mw destroy` | read/write | GitHub + local files | Remove everything mw owns, nothing else. |
+| `mw run stage <id>` | read/write | tracker, code host, agent | Run one stage for one task. Used by generated jobs. |
+| `mw run signal` | read/write | tracker, code host | Route an event from the tracker or code host. Used by generated jobs. |
+| `mw reconcile` | read/write | tracker, code host, agent | Timeouts, stuck tasks, provider polling, polled intake. Used by the scheduled job. |
+| `mw retry <item>` | read/write | tracker | Restart the failed stage of a task. |
+| `mw cancel <item>` | read/write | tracker, agent | Stop a task and cancel provider runs where supported. |
+| `mw secrets list\|set\|check` | read/write | event adapter's secret store | Manage referenced secrets. Values never touch disk. |
+| `mw app create\|show\|rotate-key` | read/write | GitHub | GitHub adapter only: GitHub App lifecycle (also done by `apply`). |
+| `mw destroy` | read/write | adapters' systems + local files | Remove everything mw owns, nothing else. |
 | `mw explain <code>` | no | no | Long explanation of an error or lint code. |
 | `mw schema` | no | no | Print the JSON Schema. |
 | `mw completions <shell>` | no | no | Shell completions (bash, zsh, fish, powershell, elvish). |
 | `mw self update` | read | binary | Update `mw` when installed by the standalone installer. |
-| `mw import` | read | local files | Later. Generate `millwright.yaml` from existing workflows and labels. |
+| `mw import` | read | local files | Later. Generate `millwright.yaml` from an existing hand-built setup (for GitHub: workflows and labels). |
 | `mw migrate` | no | local files | Later. Rewrite config to a new schema major version. |
+| `mw eval` | read/write | agent, scratch repository | Later. Run a stage prompt against a fixed task corpus and score it. See [0009](0009-testing-and-evals.md#mw-eval-evals-for-teams). |
 
 ### `mw init`
 
 Interactive wizard built on cliclack-style prompts. Detects what it can and asks only the rest.
 
-Flags: `--template <name>` (`standard`, `plan-code-review`, `code-review`, `minimal`), `--agent <cursor|claude>` (repeatable), `--intake-label <name>`, `--stage-marker <label|project>`, `--force` (overwrite existing files), `--no-input` (requires `--template`).
+Flags: `--template <name>` (`standard`, `plan-code-review`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <cursor|claude>` (repeatable), `--intake-label <name>`, `--stage-marker <label|project>`, `--force` (overwrite existing files), `--no-input` (requires `--template`).
 
 ```text
 $ mw init
@@ -71,6 +74,12 @@ $ mw init
 │
 ◇  Detected repository
 │  acme/web (from git remote "origin") · default branch main · private
+│
+◇  Where do you track tasks?
+│  GitHub Issues   (Linear and Jira: planned)
+│
+◇  What runs the factory's jobs?
+│  GitHub Actions
 │
 ◇  Which pipeline do you want to start from?
 │  ● Plan → Code → Review → Human merge   (recommended)
@@ -99,7 +108,7 @@ $ mw init
 └  Next: review the files, then run `mw plan`
 ```
 
-`init` does not touch GitHub. It writes files only, so a developer can try it in a branch and throw it away.
+`init` does not touch any remote system. It writes files only, so a developer can try it in a branch and throw it away.
 
 ### `mw validate`
 
@@ -134,7 +143,7 @@ validate: 1 error, 1 warning (12 ms)
 
 ### `mw plan`
 
-Read-only. Computes desired state from `millwright.yaml` + lock + prompts, reads actual state from GitHub and providers, and prints the difference.
+Read-only. Computes desired state from `millwright.yaml` + lock + prompts, reads actual state from each adapter's system, and prints the difference. Output is grouped by adapter.
 
 Flags:
 
@@ -268,7 +277,7 @@ Run `mw apply` again to continue.                                            (ex
 
 ### `mw status [item]`
 
-Reads labels, state comments, and linked PRs. Flags: `--watch` (refresh every 10 s, with a compact redraw; plain lines when not a TTY), `--all` (include finished items from the last 7 days), `--stage <id>`.
+Reads stage markers, task records, and linked pull requests through the adapters (for GitHub: labels, state comments, PRs). Flags: `--watch` (refresh every 10 s, with a compact redraw; plain lines when not a TTY), `--all` (include finished items from the last 7 days), `--stage <id>`.
 
 ```text
 $ mw status
@@ -298,7 +307,7 @@ $ mw status 38
 
 ### `mw doctor`
 
-Checks, in order, and prints one line each with `ok`, `warn`, or `fail`, and a fix for each non-ok line. Exit `0` if no `fail`. Checks: `mw` version versus lock; config valid; GitHub auth (who, scopes); repository access level; Actions enabled; default `GITHUB_TOKEN` permissions; "Allow GitHub Actions to create and approve pull requests" setting (only when a stage needs it); app exists, permissions match, installed on the repo; every referenced secret and variable exists; branch protection or ruleset on the default branch; generated workflows on the default branch match the lock; each provider's key is valid (an authenticated read call) and the configured model exists; capability table per provider.
+Checks, in order, and prints one line each with `ok`, `warn`, or `fail`, and a fix for each non-ok line. Exit `0` if no `fail`. Neutral checks: `mw` version versus lock; config valid; adapters compatible; credentials found for each system; every referenced secret and variable exists; generated jobs on the running branch match the lock; each agent key is valid (an authenticated read call) and the configured model exists; capability table per adapter. Each adapter adds its own checks. GitHub adapters: GitHub auth (who, scopes); repository access level; Actions enabled; default `GITHUB_TOKEN` permissions; "Allow GitHub Actions to create and approve pull requests" setting (only when a stage needs it); app exists, permissions match, installed on the repo; branch protection or ruleset on the default branch; push ruleset on `.github/workflows/**` (MW-S017).
 
 ```text
 $ mw doctor
@@ -320,27 +329,27 @@ $ mw doctor
 
 ### `mw run stage <id>` and `mw run signal`
 
-Run inside GitHub Actions. Read the event from `GITHUB_EVENT_PATH`. Flags: `--item <n>` (required outside Actions), `--phase <prepare|finish>` (for adapters that wrap an Actions step), `--local` (run against GitHub from a laptop with the user's credentials, for debugging), `--dry-run` (compute and print what the stage would do; no writes). Output is GitHub-flavoured: groups (`::group::`), masks (`::add-mask::`) for every secret value and minted token, and a job summary in `$GITHUB_STEP_SUMMARY` that links the item, the handoff, and the provider run.
+Run inside a job the event adapter started. The event adapter reads the triggering event from the job environment. Flags: `--item <id>` (required outside a job), `--phase <prepare|finish>` (for agent adapters that wrap a job step), `--local` (run from a laptop with the user's credentials, for debugging), `--dry-run` (compute and print what the stage would do; no writes). Log output uses the event source's conventions. GitHub Actions adapter: the event comes from `GITHUB_EVENT_PATH`; output uses groups (`::group::`), masks (`::add-mask::`) for every secret value and minted token, and a job summary in `$GITHUB_STEP_SUMMARY` that links the task, the handoff, and the provider run.
 
 ### `mw secrets`
 
 ```text
 $ mw secrets set MW_ANTHROPIC_API_KEY
 ? Value for MW_ANTHROPIC_API_KEY (input hidden) ********
-  ✓ set secret MW_ANTHROPIC_API_KEY on acme/web (encrypted with the repository public key)
+  ✓ set secret MW_ANTHROPIC_API_KEY on acme/web (Actions secret, encrypted with the repository public key)
 ```
 
 `set` reads from a hidden prompt, or from stdin when stdin is not a TTY (`op read ... | mw secrets set NAME`). It never accepts the value as an argument (shell history). `list` shows referenced secrets with `exists`/`missing` and the stages that use each one. `check` exits non-zero if any is missing.
 
 ### `mw destroy`
 
-Plans the deletion of every resource in the inventory and every generated file, prints it, and requires typing the factory name (or `--yes`). It never deletes resources without an ownership marker or inventory entry. The GitHub App is deleted only if mw created it; GitHub requires deleting an app in the browser, so mw opens the settings page and waits.
+Plans the deletion of every resource in the inventory and every generated file, prints it, and requires typing the factory name (or `--yes`). It never deletes resources without an ownership marker or inventory entry. Bot identities are deleted only if mw created them. GitHub adapter: GitHub requires deleting an app in the browser, so mw opens the settings page and waits.
 
 ## Errors
 
 Every error has:
 
-1. A stable code. `MW0xxx` for config and usage, `MW1xxx` for GitHub, `MW2xxx` for providers, `MW-Sxxx` for security lint.
+1. A stable code. `MW0xxx` for config and usage, `MW1xxx` for coordination, repository, and event adapters, `MW2xxx` for agent adapters, `MW-Sxxx` for security lint.
 2. A one-line summary in plain words: what went wrong, not what the code was doing.
 3. Where: a source snippet with a span for config errors; the resource address and API call for remote errors.
 4. Why, when it is not obvious (`note:`).
@@ -383,14 +392,14 @@ Rendering uses [annotate-snippets](https://github.com/rust-lang/annotate-snippet
 | `2` | Usage error: bad flags, or input needed with `--no-input`. |
 | `3` | Config invalid (`validate` errors, or another command found the config invalid). |
 | `4` | Authentication or permission problem. |
-| `5` | Remote error (GitHub or provider) after retries. |
+| `5` | Remote error (any adapter's system) after retries. |
 | `6` | Apply incomplete. Safe to rerun. |
 | `7` | Blocked by a missing prerequisite (secret, installation, manual provider step). |
 | `8` | `plan --exit-code` only: there are changes. |
 | `9` | Saved plan is stale (`apply --plan`). |
 | `130` | Interrupted (Ctrl-C). |
 
-`mw run stage` exits `0` when the stage ran and recorded an outcome, including `failure` outcomes, because the failure is reported on the item, not as a red workflow. It exits non-zero only when mw itself could not do its job (auth, API outage, bug), so a red Actions run always means "mw needs attention", not "the agent's code was bad".
+`mw run stage` exits `0` when the stage ran and recorded an outcome, including `failure` outcomes, because the failure is reported on the task, not as a failed job. It exits non-zero only when mw itself could not do its job (auth, API outage, bug), so a failed job always means "mw needs attention", not "the agent's code was bad".
 
 ## `--json`
 

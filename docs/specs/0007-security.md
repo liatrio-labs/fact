@@ -3,7 +3,7 @@
 - Status: Draft
 - Applies to: v0.1
 
-A software factory reads text written by strangers, runs agents that can execute code, and holds credentials that can change a repository. This spec defines the security model: what mw checks before deploy (the per-stage lint), what it enforces at run time, and the risks that remain.
+A software factory reads text written by strangers, runs agents that can execute code, and holds credentials that can change a repository. This spec defines the security model: what mw checks before deploy (the per-agent-file lint), what it enforces at run time, and the risks that remain.
 
 ## Model
 
@@ -11,25 +11,25 @@ millwright does not try to make agents trustworthy. It assumes any agent can be 
 
 1. **Bound authority structurally.** Tokens, permissions, branch rules, and stage transitions limit outcomes regardless of what an agent decides.
 2. **Gate entry by people.** Only people with a minimum repository role can start the factory or move items.
-3. **Mark untrusted text.** Text from issues, comments, PRs, and other agents is delimited, attributed, and filtered before an agent sees it.
+3. **Mark untrusted text.** Text from tasks, comments, pull requests, and other agents is delimited, attributed, and filtered before an agent sees it.
 4. **Keep a human before anything ships.** v0.1 has no merge path without a person.
-5. **Check designs before they deploy.** The lint flags stage configurations that combine dangerous capabilities.
+5. **Check designs before they deploy.** The lint flags agent files whose effective settings, and place in the flow graph, combine dangerous capabilities.
 
-## The lethal trifecta, per stage
+## The lethal trifecta, per agent file
 
-Simon Willison's [lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/): an agent that has (1) access to private data, (2) exposure to untrusted content, and (3) a way to communicate externally can be made to send the private data to an attacker. mw evaluates the three legs for every agent stage from the config, the repository, and the provider's capabilities:
+Simon Willison's [lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/): an agent that has (1) access to private data, (2) exposure to untrusted content, and (3) a way to communicate externally can be made to send the private data to an attacker. mw evaluates the three legs for every agent file from its effective frontmatter (after `_factory.md` defaults and profiles), its upstream stages in the inferred graph, the repository, and the provider's capabilities:
 
 | Leg | mw marks it present when |
 | --- | --- |
-| **Private data** | The repository is private or internal; or the stage receives any secret (MCP credentials, env); or the stage's provider runs with access to other private repositories (for example, a Cursor environment with multiple repos). |
-| **Untrusted input** | `coordination.comments.include_from: anyone`; or the stage reads PRs from forks or from authors without write access; or `intake.require_permission: none`; or the stage reads `ci_logs` from untrusted PRs. Issue bodies are **vouched** (not untrusted) when the intake label was applied by someone with at least `triage`, because that person chose to hand the issue to the factory. Agent-written handoffs from earlier stages inherit the worst trust level of their inputs. |
+| **Private data** | The repository is private or internal; or the agent receives any secret (MCP credentials, hook `env` does not count because hooks run outside the agent); or the stage's provider runs with access to other private repositories (for example, a Cursor environment with multiple repos). |
+| **Untrusted input** | `coordination.comments.include_from: anyone`; or the stage reads PRs from forks or from authors without write access; or `intake.require_permission: none`; or the stage reads `ci_logs` from untrusted PRs. Issue bodies are **vouched** (not untrusted) when the intake label was applied by someone with at least `triage`, because that person chose to hand the issue to the factory. Agent-written handoffs from upstream agent files inherit the worst trust level of their inputs, following the graph edges. |
 | **External communication** | The provider gives the agent general network egress (Cursor and Claude cloud agents do by default); or the agent can post to a public place (comments on a public repository, PRs on a public repository); or the stage has MCP servers that send data elsewhere. |
 
-Rule `MW-S001` is an **error** when all three legs are present in one stage. To pass, change the design so one leg is absent (the usual fix is keeping `include_from: collaborators` and permission-gated intake, which removes untrusted input), or accept the risk explicitly with a reason and an expiry date under `security.accept`. `mw validate` prints the three legs and which config lines cause each.
+Rule `MW-S001` is an **error** when all three legs are present in one agent file. To pass, change the design so one leg is absent (the usual fix is keeping `include_from: collaborators` and permission-gated intake, which removes untrusted input), or accept the risk explicitly with a reason and an expiry date under `security.accept`. `mw validate` prints the three legs and which lines, in which files, cause each.
 
 ```text
-error[MW-S001]: stage `plan` has all three legs of the lethal trifecta
-  --> millwright.yaml:9:20
+error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
+  --> .millwright/agents/_factory.md:9:20
    |
  9 |     include_from: anyone
    |                   ^^^^^^ untrusted input: any GitHub user's comments reach the agent
@@ -45,23 +45,23 @@ error[MW-S001]: stage `plan` has all three legs of the lethal trifecta
 
 | Rule | Severity | Check |
 | --- | --- | --- |
-| `MW-S001` | error | Lethal trifecta in one agent stage. |
+| `MW-S001` | error | Lethal trifecta in one agent file. |
 | `MW-S002` | error | Intake does not check the labeler's permission (`require_permission: none`). |
 | `MW-S003` | error | `allowed_bots: "*"` or any wildcard bot allowance. mw never generates it; the rule exists for `x-` overrides and future providers. |
-| `MW-S004` | error | A stage would run untrusted PR code in a job that has secrets (for example a deterministic `run` on a fork PR head with secrets in `env`). |
+| `MW-S004` | error | A stage would run untrusted PR code in a job that has secrets (for example a `run:` hook on a fork PR head with secrets in `env`). |
 | `MW-S005` | warning | An agent stage has `contents: write` and reads untrusted input. |
 | `MW-S006` | error | A secret is referenced by a stage that does not use it (mw generates per-stage env; this catches config that lists extra secrets). |
 | `MW-S007` | error | An action in `events.setup` is not pinned to a full commit SHA. |
-| `MW-S008` | error | No `human` stage between the first PR-producing stage and the end of the pipeline. |
+| `MW-S008` | error | A path in the inferred graph reaches the end with outcome `done` after a pull request exists, without passing an `approval` gate with `wait_for: pr_merged` or `pr_approval`. |
 | `MW-S009` | warning (`plan`, `doctor`) | The default branch has no branch protection or ruleset that requires pull requests. |
-| `MW-S010` | warning | `millwright.yaml`, `.millwright/`, or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. |
+| `MW-S010` | warning | The factory directory (`.millwright/agents/`) or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. |
 | `MW-S011` | warning (error on public repos) | `comments.include_from: anyone`. |
 | `MW-S012` | error | A generated job would need permissions broader than the stage's computed set. (Guards mw's own generator; tested in CI.) |
 | `MW-S013` | error | A prompt renders untrusted context without the `untrusted` filter. |
 | `MW-S014` | error | Org secret shared with all repositories. |
-| `MW-S015` | warning | Agent stage without `timeout`, or `max_agent_runs_per_item` above 20. Unbounded agents are a cost and abuse risk. |
+| `MW-S015` | warning | Agent file without an effective `timeout`, or `max_agent_runs_per_item` above 20. Unbounded agents are a cost and abuse risk. |
 | `MW-S016` | error | A risk acceptance is expired, or has no reason. |
-| `MW-S017` | warning | An agent stage uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
+| `MW-S017` | warning | An agent file uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
 
 `mw explain <rule>` gives the long form: the attack, an example, and the fixes. Rules have stable ids; new rules ship as warnings for one minor release before they can become errors.
 
@@ -79,7 +79,7 @@ error[MW-S001]: stage `plan` has all three legs of the lethal trifecta
 
 ## Prompt injection
 
-Agents read issue bodies, comments, PR descriptions, diffs, CI logs, and other agents' handoffs. Any of these can contain instructions. mw does not claim to prevent injection. It reduces exposure and bounds the result.
+Agents read task descriptions, comments, pull request descriptions, diffs, CI logs, and other agents' handoffs. Any of these can contain instructions. mw does not claim to prevent injection. It reduces exposure and bounds the result.
 
 Reduce exposure:
 
@@ -99,12 +99,14 @@ Reduce exposure:
 Bound the result:
 
 - **Agents cannot choose transitions.** The next stage comes from the outcome and the config's `on` map. An agent can produce an outcome only from its stage's fixed outcome set.
-- **Agents cannot move items.** Only the factory app and people with write access change stage labels. mw reverts stage label changes by anyone below write and by any other bot.
-- **Factory changes stop the item.** mw checks every agent PR diff before it completes the stage. If the diff touches a factory path (`.github/workflows/**`, `millwright.yaml`, `millwright.lock`, `.millwright/**`), mw sets `mw:paused` on the item and lists the paths in a comment on the item and on the PR. The item moves only after a person with write access reviews and comments `/mw resume`. This check runs in mw and does not depend on any agent's GitHub permissions. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities) for what it does and does not prevent.
+- **Agents cannot move tasks.** Only the factory identity and people with sufficient permission change stage markers. mw reverts stage marker changes by anyone else, including other bots. (GitHub adapter: write access; stage labels.)
+- **Factory changes stop the item.** mw checks every agent PR diff before it completes the stage. If the diff touches a factory path (`.github/workflows/**`, the factory directory, including `millwright.lock`), mw sets `mw:paused` on the item and lists the paths in a comment on the item and on the PR. The item moves only after a person with write access reviews and comments `/mw resume`. This check runs in mw and does not depend on any agent's GitHub permissions. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities) for what it does and does not prevent.
 - **Budgets.** `max_agent_runs_per_item`, `max_agent_runs_per_day`, loop limits, and timeouts cap cost and repeated attempts.
 - **Draft PRs.** Agent PRs open as drafts by default, so nothing is presented as ready without a human step.
 
 ## Workflow files and vendor identities
+
+This section applies to the GitHub adapters. Other code hosts and event sources get the same analysis in their adapter specs.
 
 The factory app never has the `workflows` permission, so tokens mw mints cannot push workflow changes. That is not true of every agent. Cursor agents push through Cursor's GitHub App, which [requests Actions and workflows access](https://cursor.com/docs/integrations/github). Cursor documents that the token inside the agent VM is narrower than its app and cannot dispatch or re-run workflows. It does not document whether that token can push changes to `.github/workflows/`. Claude cloud tasks push through the Claude GitHub App, which mw also does not control. Treat both as able to push workflow files to a branch until shown otherwise.
 
@@ -123,6 +125,8 @@ Controls, strongest first:
 **OPEN (Q-VENDOR-WORKFLOWS):** whether Cursor's in-VM token and the Claude GitHub App can push workflow changes. Test it in the Cursor and Claude cloud slices. If one cannot, `MW-S017` stops firing for that provider.
 
 ## Workflow hardening
+
+This section applies to the GitHub Actions event adapter. Every event adapter must document the equivalent rules for its system.
 
 mw-generated workflows follow GitHub's [security hardening guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions) and avoid the [pwn request](https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/) pattern:
 
