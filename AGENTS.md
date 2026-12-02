@@ -42,6 +42,7 @@ Current layout:
 Cargo.toml                    Workspace manifest. Lints and shared package data live here.
 LICENSE                       MIT.
 deny.toml                     cargo-deny policy: advisories, licenses, bans, sources.
+clippy.toml                   Clippy settings. Tests may use unwrap, expect, and panic.
 crates/millwright-cli/        The `mw` binary.
 docs/prfaq.md                 The product narrative.
 docs/specs/                   Design specs, numbered 0001 and up.

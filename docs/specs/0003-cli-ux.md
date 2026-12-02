@@ -35,7 +35,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `-q, --quiet` | | Only errors and results. |
 | `-v, --verbose` (repeatable) | `MW_LOG` | More detail on stderr. `-vv` includes HTTP request lines (never bodies or headers with credentials). `MW_LOG` takes a `tracing` filter. |
 | `-h, --help` | | Help. Short help with `-h`, long help with `--help`. |
-| `-V, --version` | | Version, commit, build date, target. |
+| `-V, --version` | | Prints `mw <version>` on one line, for example `mw 0.1.0`. Commit, build date, and target are not printed yet; slice 37 adds them with reproducible builds. |
 
 ## Commands
 

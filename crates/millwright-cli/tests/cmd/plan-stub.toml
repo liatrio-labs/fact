@@ -1,0 +1,3 @@
+bin.name = "mw"
+args = ["plan"]
+status.code = 1

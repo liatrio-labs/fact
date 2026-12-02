@@ -1,0 +1,83 @@
+//! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
+
+use crate::cli::Command;
+use crate::output::Output;
+use std::io::Write;
+
+/// Exit code of a command that has no implementation yet (spec 0003, exit code 1).
+const NOT_IMPLEMENTED: u8 = 1;
+
+/// Run one command and return the process exit code.
+pub(crate) fn run<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
+    not_implemented(command, output)
+}
+
+fn not_implemented<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
+    output.error(
+        &format!("`mw {}` is not yet implemented", command.path()),
+        &["mw v0.1 is built one slice at a time; see docs/roadmap.md"],
+    );
+    NOT_IMPLEMENTED
+}
+
+#[cfg(test)]
+mod tests {
+    use anstream::AutoStream;
+    use anstream::ColorChoice;
+    use clap::Parser;
+
+    use super::*;
+    use crate::cli::Cli;
+
+    fn stub_message(args: &[&str]) -> String {
+        let cli = Cli::try_parse_from(args).map_err(|error| error.to_string());
+        let Ok(cli) = cli else {
+            return format!("parse failed: {cli:?}");
+        };
+        let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+        let mut output = Output::new(plain(), plain());
+        let code = run(&cli.command, &mut output);
+        assert_eq!(code, NOT_IMPLEMENTED);
+        String::from_utf8(output.into_parts().1.into_inner()).unwrap_or_default()
+    }
+
+    #[test]
+    fn every_command_names_itself_in_its_stub_message() {
+        let cases = [
+            ("init", "init"),
+            ("validate", "validate"),
+            ("plan", "plan"),
+            ("apply", "apply"),
+            ("status", "status"),
+            ("graph", "graph"),
+            ("doctor", "doctor"),
+            ("retry 3", "retry"),
+            ("cancel 3", "cancel"),
+            ("destroy", "destroy"),
+            ("secrets list", "secrets list"),
+            ("secrets set NAME", "secrets set"),
+            ("secrets check", "secrets check"),
+            ("app create", "app create"),
+            ("app show", "app show"),
+            ("app rotate-key", "app rotate-key"),
+            ("auth login github", "auth login"),
+            ("auth status github", "auth status"),
+            ("auth logout github", "auth logout"),
+            ("explain MW0402", "explain"),
+            ("schema", "schema"),
+            ("completions bash", "completions"),
+            ("run stage coder", "run stage"),
+            ("run signal", "run signal"),
+            ("reconcile", "reconcile"),
+            ("self update", "self update"),
+        ];
+        for (line, expected) in cases {
+            let args: Vec<&str> = std::iter::once("mw").chain(line.split(' ')).collect();
+            let message = stub_message(&args);
+            assert!(
+                message.starts_with(&format!("error: `mw {expected}` is not yet implemented\n")),
+                "{line}: {message}"
+            );
+        }
+    }
+}

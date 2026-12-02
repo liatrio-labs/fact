@@ -1,0 +1,12 @@
+```console
+$ mw stauts
+? 2
+error: unrecognized subcommand 'stauts'
+
+  tip: a similar subcommand exists: 'status'
+
+Usage: mw [OPTIONS] <COMMAND>
+
+For more information, try '--help'.
+
+```

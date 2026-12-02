@@ -1,0 +1,2200 @@
+```console
+$ mw init --help
+Set up a factory directory with starter agent files
+
+Usage: mw init [OPTIONS]
+
+Options:
+      --template <NAME>
+          Starter pipeline to write
+
+          Possible values:
+          - standard:    Plan, code, review, human merge
+          - code-review: Code, review, human merge
+          - minimal:     One agent, then human merge
+
+      --tracker <TRACKER>
+          Where tasks are tracked
+
+          Possible values:
+          - github-issues: GitHub Issues
+
+      --events <EVENTS>
+          What runs the factory's jobs
+
+          Possible values:
+          - github-actions: GitHub Actions
+
+      --agent <AGENT>
+          Agent provider to use. Repeatable
+
+          Possible values:
+          - cursor: Cursor
+          - claude: Claude
+
+      --intake-label <NAME>
+          The label that starts the factory
+
+      --stage-marker <KIND>
+          How stages are tracked on a task
+
+          Possible values:
+          - label:         Labels on the task
+          - project-field: A field on a project item
+
+      --force
+          Overwrite existing files
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw init
+  mw init --template standard --agent claude --no-input
+  mw init --template minimal --force
+
+```
+
+```console
+$ mw validate --help
+Check the agent files, the flow graph, and the org policy
+
+Usage: mw validate [OPTIONS]
+
+Options:
+      --strict
+          Treat warnings as errors
+
+      --locked
+          Fail if millwright.lock does not match the files
+
+      --policy <REPO//PATH[@REF]|FILE>
+          Use this org policy instead of the owner's default
+
+      --ignore-policy
+          Skip the org policy layer. The required check still fails
+
+      --rule <ID>
+          Run one rule. Repeatable
+
+      --format <FORMAT>
+          Output format
+
+          Possible values:
+          - human:  For people
+          - json:   One JSON document
+          - sarif:  SARIF, for code scanning
+          - github: GitHub workflow commands, for inline annotations
+          
+          [default: human]
+
+      --watch
+          Run again when a file in the directory changes
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw validate
+  mw validate --strict --format github
+  mw validate --rule MW0402
+
+```
+
+```console
+$ mw plan --help
+Show what apply would change, without changing anything
+
+Usage: mw plan [OPTIONS]
+
+Options:
+      --out <FILE>
+          Save the plan as JSON for `mw apply --plan`
+
+      --diff
+          Show full unified diffs for changed files and long values
+
+      --target <ADDRESS>
+          Limit the plan to one resource address or prefix. Repeatable
+
+      --refresh-only
+          Report drift only; plan no changes
+
+      --staged
+          Preview the writes each agent may make
+
+      --item <ID>
+          With --staged, show the writes recorded for one task
+
+      --explain <AGENT>
+          Show one agent's effective settings and where each came from
+
+      --exit-code
+          Exit 8 when there are changes, 0 when there are none
+
+      --format <FORMAT>
+          Output format
+
+          Possible values:
+          - human:    For people
+          - json:     One JSON document
+          - markdown: Markdown, for a pull request comment
+          
+          [default: human]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw plan
+  mw plan --out plan.json
+  mw plan --exit-code --format markdown
+
+```
+
+```console
+$ mw apply --help
+Make the real systems match the factory directory
+
+Usage: mw apply [OPTIONS]
+
+Options:
+      --plan <FILE>
+          Apply a saved plan. Refused if the real state changed since
+
+      --target <ADDRESS>
+          Limit the apply to one resource address or prefix. Repeatable
+
+      --policy <REPO//PATH[@REF]|FILE>
+          Use this org policy instead of the owner's default
+
+      --ignore-policy
+          Apply despite policy errors. The lock records it
+
+      --pr
+          Commit generated files to a new branch and open a pull request
+
+      --skip-local
+          Change remote systems only; write no local files
+
+      --skip-remote
+          Write local files only; change no remote system
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw apply
+  mw apply --plan plan.json --yes
+  mw apply --pr
+
+```
+
+```console
+$ mw status --help
+Show what is in flight
+
+Usage: mw status [OPTIONS] [ITEM]
+
+Arguments:
+  [ITEM]
+          A task to show in detail
+
+Options:
+      --watch
+          Refresh every 10 seconds
+
+      --all
+          Include items finished in the last 7 days
+
+      --stage <ID>
+          Show one stage only
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw status
+  mw status 38
+  mw status --watch --stage coder
+
+```
+
+```console
+$ mw graph --help
+Print the flow graph inferred from the triggers
+
+Usage: mw graph [OPTIONS]
+
+Options:
+      --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text:    Plain text
+          - mermaid: A Mermaid diagram
+          - dot:     Graphviz DOT
+          - json:    One JSON document
+          
+          [default: text]
+
+      --intent
+          Add each agent's intent
+
+      --settings
+          Add each effective setting with the file and line it came from
+
+      --out <FILE>
+          Write the graph to a file instead of stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw graph
+  mw graph --format mermaid --out flow.mmd
+  mw graph --intent --settings
+
+```
+
+```console
+$ mw doctor --help
+Check the environment, credentials, and permissions
+
+Usage: mw doctor [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw doctor
+  mw doctor --json
+
+```
+
+```console
+$ mw retry --help
+Restart the failed stage of a task
+
+Usage: mw retry [OPTIONS] <ITEM>
+
+Arguments:
+  <ITEM>
+          The task, for example an issue number
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw retry 30
+
+```
+
+```console
+$ mw cancel --help
+Stop a task and cancel provider runs where supported
+
+Usage: mw cancel [OPTIONS] <ITEM>
+
+Arguments:
+  <ITEM>
+          The task, for example an issue number
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw cancel 30
+
+```
+
+```console
+$ mw destroy --help
+Remove everything mw owns, and nothing else
+
+Usage: mw destroy [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw destroy
+  mw destroy --yes
+
+```
+
+```console
+$ mw secrets --help
+Manage the secrets that agent files reference
+
+Usage: mw secrets [OPTIONS] <COMMAND>
+
+Commands:
+  list   Show referenced secrets and whether each exists
+  set    Set a secret. The value comes from a hidden prompt or stdin, never an argument
+  check  Exit non-zero if any referenced secret is missing
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw secrets list
+  mw secrets check
+
+```
+
+```console
+$ mw secrets list --help
+Show referenced secrets and whether each exists
+
+Usage: mw secrets list [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw secrets list
+  mw secrets list --json
+
+```
+
+```console
+$ mw secrets set --help
+Set a secret. The value comes from a hidden prompt or stdin, never an argument
+
+Usage: mw secrets set [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The secret name, for example MW_ANTHROPIC_API_KEY
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw secrets set MW_ANTHROPIC_API_KEY
+  op read op://vault/anthropic/key | mw secrets set MW_ANTHROPIC_API_KEY
+
+```
+
+```console
+$ mw secrets check --help
+Exit non-zero if any referenced secret is missing
+
+Usage: mw secrets check [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw secrets check
+
+```
+
+```console
+$ mw app --help
+Manage the GitHub App of the factory
+
+Usage: mw app [OPTIONS] <COMMAND>
+
+Commands:
+  create      Create the GitHub App
+  show        Show the app, its permissions, and its installation
+  rotate-key  Replace the app's private key
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw app show
+  mw app create --headless
+
+```
+
+```console
+$ mw app create --help
+Create the GitHub App
+
+Usage: mw app create [OPTIONS]
+
+Options:
+      --headless
+          Print a URL to open on any machine, then paste the code back
+
+      --shared
+          Create one org-wide app that several factories share
+
+      --org <ORG>
+          The organization that owns a shared app
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw app create
+  mw app create --headless
+  mw app create --shared --org acme
+
+```
+
+```console
+$ mw app show --help
+Show the app, its permissions, and its installation
+
+Usage: mw app show [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw app show
+  mw app show --json
+
+```
+
+```console
+$ mw app rotate-key --help
+Replace the app's private key
+
+Usage: mw app rotate-key [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw app rotate-key
+
+```
+
+```console
+$ mw auth --help
+Manage local credentials
+
+Usage: mw auth [OPTIONS] <COMMAND>
+
+Commands:
+  login   Sign in with the device flow
+  status  Show who is signed in
+  logout  Remove the stored credential
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw auth login github
+  mw auth status github
+
+```
+
+```console
+$ mw auth login --help
+Sign in with the device flow
+
+Usage: mw auth login [OPTIONS] <SYSTEM>
+
+Arguments:
+  <SYSTEM>
+          The system
+
+          Possible values:
+          - github: GitHub
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw auth login github
+
+```
+
+```console
+$ mw auth status --help
+Show who is signed in
+
+Usage: mw auth status [OPTIONS] <SYSTEM>
+
+Arguments:
+  <SYSTEM>
+          The system
+
+          Possible values:
+          - github: GitHub
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw auth status github
+  mw auth status github --json
+
+```
+
+```console
+$ mw auth logout --help
+Remove the stored credential
+
+Usage: mw auth logout [OPTIONS] <SYSTEM>
+
+Arguments:
+  <SYSTEM>
+          The system
+
+          Possible values:
+          - github: GitHub
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw auth logout github
+
+```
+
+```console
+$ mw explain --help
+Explain an error or lint code at length
+
+Usage: mw explain [OPTIONS] <CODE>
+
+Arguments:
+  <CODE>
+          The code, for example MW0402 or MW-S009
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw explain MW0402
+  mw explain MW-S009
+
+```
+
+```console
+$ mw schema --help
+Print the JSON Schema for agent files or _factory.md
+
+Usage: mw schema [OPTIONS] [KIND]
+
+Arguments:
+  [KIND]
+          Which schema to print
+
+          Possible values:
+          - agent:   Frontmatter of an agent file
+          - factory: Frontmatter of `_factory.md`
+
+Options:
+      --out <DIR>
+          Write both schema files to this directory
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw schema agent
+  mw schema --out schema/v1
+
+```
+
+```console
+$ mw completions --help
+Print shell completions
+
+Usage: mw completions [OPTIONS] <SHELL>
+
+Arguments:
+  <SHELL>
+          The shell
+
+          Possible values:
+          - bash:       Bash
+          - zsh:        Zsh
+          - fish:       Fish
+          - powershell: PowerShell
+          - elvish:     Elvish
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw completions zsh > ~/.zfunc/_mw
+  mw completions bash
+
+```
+
+```console
+$ mw run --help
+Run a stage or route a signal. Used by generated jobs
+
+Usage: mw run [OPTIONS] <COMMAND>
+
+Commands:
+  stage   Run one phase of one stage for one task
+  signal  Route an event from the tracker or code host
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw run stage coder --phase prepare
+  mw run signal
+
+```
+
+```console
+$ mw run stage --help
+Run one phase of one stage for one task
+
+Usage: mw run stage [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The stage, which is the agent file name without `.md`
+
+Options:
+      --item <ID>
+          The task. Required outside a job
+
+      --phase <PHASE>
+          Which job of the stage this is
+
+          Possible values:
+          - prepare: Read the task and decide whether to run
+          - agent:   Run the agent with read-only credentials
+          - collect: Gather the agent's result
+          - finish:  Apply the writes the agent file allows
+
+      --local
+          Run from a laptop with your credentials, for debugging
+
+      --dry-run
+          Compute and print what would happen; write nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw run stage coder --phase prepare
+  mw run stage coder --item 38 --local --dry-run
+
+```
+
+```console
+$ mw run signal --help
+Route an event from the tracker or code host
+
+Usage: mw run signal [OPTIONS]
+
+Options:
+      --local
+          Run from a laptop with your credentials, for debugging
+
+      --dry-run
+          Compute and print what would happen; write nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw run signal
+  mw run signal --local --dry-run
+
+```
+
+```console
+$ mw reconcile --help
+Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job
+
+Usage: mw reconcile [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw reconcile
+  mw reconcile --json
+
+```
+
+```console
+$ mw self --help
+Update mw itself
+
+Usage: mw self [OPTIONS] <COMMAND>
+
+Commands:
+  update  Update mw when it was installed by the standalone installer
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw self update
+
+```
+
+```console
+$ mw self update --help
+Update mw when it was installed by the standalone installer
+
+Usage: mw self update [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set by CI=true
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need the network exit 7
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw self update
+
+```

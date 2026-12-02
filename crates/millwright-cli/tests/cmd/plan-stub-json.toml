@@ -1,0 +1,3 @@
+bin.name = "mw"
+args = ["--json", "plan"]
+status.code = 1
