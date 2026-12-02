@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use millwright_config::discover::{FACTORY_DIR, read_factory_dir};
-use millwright_config::inherit::{Layer, Origin, Plain, Setting, Value, merge};
+use millwright_config::inherit::{Layer, Origin, Plain, ProfileUse, Setting, Value, merge};
 use millwright_config::{SourceFile, resolve};
 use proptest::prelude::*;
 
@@ -35,6 +35,28 @@ fn effective_settings_show_where_each_value_came_from() {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn null_removes_the_inherited_profile_and_limit() {
+    let resolved = resolve(&load("null-removes").expect("the fixture directory reads"));
+    assert!(
+        resolved.report.findings.is_empty(),
+        "{:?}",
+        resolved.report.findings
+    );
+    let agent = resolved.agents.first().expect("one agent resolves");
+    assert_eq!(agent.profile, ProfileUse::None);
+    assert!(
+        agent.get("model").is_none(),
+        "the profile's model still applied"
+    );
+    let limits = agent.get("limits").expect("max-turns is still set");
+    let Value::Map(inner) = &limits.value else {
+        panic!("limits stays a map");
+    };
+    assert!(inner.iter().all(|setting| setting.key != "timeout"));
+    assert!(inner.iter().any(|setting| setting.key == "max-turns"));
 }
 
 #[test]

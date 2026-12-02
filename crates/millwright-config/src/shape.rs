@@ -7,7 +7,7 @@ use millwright_diag::{Diagnostic, codes};
 
 use crate::agent::AgentFile;
 use crate::grammar::{GrammarError, parse_amount, parse_duration};
-use crate::keys::{self, AGENT_KEYS, FACTORY_KEYS, RENAMED_KEYS};
+use crate::keys::{self, AGENT_KEYS, AGENT_LIMIT_KEYS, FACTORY_KEYS, RENAMED_KEYS};
 use crate::node::{Entry, Node};
 use crate::parse::position;
 use crate::source::Source;
@@ -134,12 +134,18 @@ fn check_intent(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic>
 
 pub(crate) fn check_limits(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
     match &entry.value.value {
+        Node::Other(serde_json::Value::Null) => {}
         Node::Map(limits) => {
             for limit in limits {
-                match limit.key.value.as_str() {
+                let key = limit.key.value.as_str();
+                let removed = is_null(&limit.value.value);
+                match key {
+                    _ if keys::is_ignored(key) => {}
+                    "timeout" | "cooldown" | "budget" | "max-turns" if removed => {}
                     "timeout" | "cooldown" => check_form(source, limit, Form::Duration, findings),
                     "budget" => check_form(source, limit, Form::Amount, findings),
-                    _ => {}
+                    "max-turns" => check_count(source, limit, findings),
+                    _ => findings.push(unknown_limit(source, limit)),
                 }
             }
         }
@@ -151,6 +157,45 @@ pub(crate) fn check_limits(source: &Source, entry: &Entry, findings: &mut Vec<Di
             other.kind(),
         )),
     }
+}
+
+fn unknown_limit(source: &Source, entry: &Entry) -> Diagnostic {
+    let key = entry.key.value.as_str();
+    let help = match keys::closest(key, AGENT_LIMIT_KEYS) {
+        Some(suggestion) => format!("did you mean `{suggestion}`?"),
+        None => format!(
+            "limits are {}; a key that starts with `x-` is ignored",
+            AGENT_LIMIT_KEYS.join(", ")
+        ),
+    };
+    source
+        .finding(
+            &codes::MW0410,
+            format!("unknown limit `{key}`"),
+            key_range(source, entry),
+        )
+        .help(help)
+}
+
+/// A whole number of turns.
+pub(crate) fn check_count(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
+    let is_count = matches!(
+        &entry.value.value,
+        Node::Other(serde_json::Value::Number(number)) if number.is_u64()
+    );
+    if !is_count {
+        findings.push(wrong_type(
+            source,
+            entry.key.value.as_str(),
+            value_range(source, entry),
+            "a whole number",
+            entry.value.value.kind(),
+        ));
+    }
+}
+
+fn is_null(node: &Node) -> bool {
+    matches!(node, Node::Other(serde_json::Value::Null))
 }
 
 /// The two value forms that `limits` uses.
@@ -262,8 +307,9 @@ fn check_unknown(agent: &AgentFile, entry: &Entry, findings: &mut Vec<Diagnostic
 }
 
 /// A setting that must be text.
+/// Text, or `null`, which removes an inherited profile.
 pub(crate) fn check_text(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
-    if text(&entry.value.value).is_none() {
+    if text(&entry.value.value).is_none() && !is_null(&entry.value.value) {
         findings.push(wrong_type(
             source,
             entry.key.value.as_str(),

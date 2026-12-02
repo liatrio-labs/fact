@@ -299,7 +299,7 @@ fn check_factory_limits(source: &Source, entry: &Entry, findings: &mut Vec<Diagn
         let key = limit.key.value.as_str();
         match key {
             "max-items-in-flight" | "max-runs-per-item" | "max-runs-per-day" => {
-                check_count(source, limit, findings);
+                shape::check_count(source, limit, findings);
             }
             "budget-per-day" => shape::check_form(source, limit, Form::Amount, findings),
             _ if AGENT_LIMIT_KEYS.contains(&key) => findings.push(
@@ -327,22 +327,6 @@ fn check_factory_limits(source: &Source, entry: &Entry, findings: &mut Vec<Diagn
                 );
             }
         }
-    }
-}
-
-fn check_count(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
-    let is_count = matches!(
-        &entry.value.value,
-        Node::Other(serde_json::Value::Number(number)) if number.is_u64()
-    );
-    if !is_count {
-        findings.push(shape::wrong_type(
-            source,
-            entry.key.value.as_str(),
-            shape::value_range(source, entry),
-            "a whole number",
-            entry.value.value.kind(),
-        ));
     }
 }
 
