@@ -105,6 +105,9 @@ registry! {
     MW0423 = "MW0423", Error, "no factory directory found, or it cannot be read",
         "mw looks for `.millwright/agents/` in the current directory, then in each parent up to the version-control root. Run `mw` inside the repository, pass `--dir <path>` (or `MW_DIR`) to name the directory, or create the directory with `mw init`.";
 
+    MW0424 = "MW0424", Error, "setting has a value that is not allowed",
+        "The key has the right type, but the value is not one that mw accepts. Examples are a `version` other than `1`, which this mw cannot read, and a factory `name` that is not lowercase letters, digits, and `-`, starting with a letter, in at most 32 characters. The message says what is allowed.";
+
     MW0500 = "MW0500", Error, "org policy rule violated",
         "The factory breaks a rule of the org policy, such as an allowed provider or model, the required human merge, or a budget cap. The platform team owns the policy file. Change the factory to comply, or ask the platform team for a waiver.";
 

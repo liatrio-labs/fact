@@ -91,7 +91,7 @@ pub(crate) struct GlobalArgs {
     )]
     pub(crate) color: ColorWhen,
 
-    /// Never prompt. Also set by CI=true.
+    /// Never prompt. Also set when CI is set.
     #[arg(long, env = "MW_NO_INPUT", value_parser = BoolishValueParser::new(), global = true)]
     pub(crate) no_input: bool,
 

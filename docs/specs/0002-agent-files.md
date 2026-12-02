@@ -553,8 +553,9 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0421` | A setting has the wrong type, such as a number where text is expected, or a frontmatter that is not a map of settings. |
 | `MW0422` | A duration or an amount does not match its grammar. Durations take one unit (`90m`, not `1h30m`); amounts take `usd` (`5usd`, `0.50usd`). |
 | `MW0423` | No factory directory was found from the working directory up to the repository root, or the directory cannot be read. |
+| `MW0424` | A setting has a value mw does not accept: `_factory.md` `version` is not `1`, or `name` is not a valid factory name. |
 
-The codes `MW0417` to `MW0423` cover the file and parse checks of layers 1 and 2, and the value checks of layer 3, which the frontmatter splitter, the YAML parser, and the grammars need before the rules above can run.
+The codes `MW0417` to `MW0424` cover the file and parse checks of layers 1 and 2, and the value checks of layer 3, which the frontmatter splitter, the YAML parser, and the grammars need before the rules above can run.
 
 ## Adapter settings
 

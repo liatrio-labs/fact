@@ -19,6 +19,8 @@ pub struct Source {
     pub frontmatter: Range<usize>,
     /// The opening fence, as a byte range in `text`.
     pub opening: Range<usize>,
+    /// The prompt after the closing fence, as a byte range in `text`.
+    pub body: Range<usize>,
 }
 
 impl Source {
@@ -26,6 +28,25 @@ impl Source {
     #[must_use]
     pub fn frontmatter_text(&self) -> &str {
         self.text.get(self.frontmatter.clone()).unwrap_or_default()
+    }
+
+    /// Whether the prompt has no text besides white space.
+    #[must_use]
+    pub fn body_is_empty(&self) -> bool {
+        self.text
+            .get(self.body.clone())
+            .is_none_or(|body| body.trim().is_empty())
+    }
+
+    /// A position inside the frontmatter, as a 1-based line and column in the whole file.
+    #[must_use]
+    pub fn file_position(&self, position: Position) -> Position {
+        let offset = self.offset(position);
+        let before = self.text.get(..offset).unwrap_or_default();
+        let line = before.matches('\n').count() as u64 + 1;
+        let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+        let column = before.get(line_start..).unwrap_or_default().chars().count() as u64 + 1;
+        Position { line, column }
     }
 
     /// The byte offset in `text` of a position inside the frontmatter.

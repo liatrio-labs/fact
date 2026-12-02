@@ -36,6 +36,25 @@ pub const FACTORY_KEYS: &[&str] = &[
     "security",
 ];
 
+/// Keys that both an agent file and `_factory.md` have, with their own meaning in each.
+pub const SHARED_KEYS: &[&str] = &["name", "limits"];
+
+/// Agent keys that never pass down from `defaults` or a profile. Each one belongs to one agent:
+/// `outputs` so that every agent's writes are visible in its own file, and the rest because
+/// they say what that agent is and when it starts.
+pub const NOT_INHERITABLE: &[&str] = &["outputs", "name", "description", "intent", "trigger"];
+
+/// The keys of the factory-wide `limits` in `_factory.md`.
+pub const FACTORY_LIMIT_KEYS: &[&str] = &[
+    "max-items-in-flight",
+    "max-runs-per-item",
+    "max-runs-per-day",
+    "budget-per-day",
+];
+
+/// The keys of a per-agent `limits`.
+pub const AGENT_LIMIT_KEYS: &[&str] = &["timeout", "max-turns", "budget", "cooldown"];
+
 /// Keys from Claude Code subagent files that mw spells differently.
 pub const RENAMED_KEYS: &[(&str, &str)] = &[
     ("maxTurns", "limits.max-turns"),
@@ -49,6 +68,18 @@ pub const IGNORED_PREFIX: &str = "x-";
 #[must_use]
 pub fn is_agent_key(key: &str) -> bool {
     AGENT_KEYS.contains(&key)
+}
+
+/// Whether `key` is a top-level key of `_factory.md`.
+#[must_use]
+pub fn is_factory_key(key: &str) -> bool {
+    FACTORY_KEYS.contains(&key) || SHARED_KEYS.contains(&key)
+}
+
+/// Whether `key` passes down from `defaults` and profiles to agent files.
+#[must_use]
+pub fn is_inheritable(key: &str) -> bool {
+    is_agent_key(key) && !NOT_INHERITABLE.contains(&key)
 }
 
 /// Whether `key` is ignored by mw.

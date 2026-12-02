@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0417]: `_factory.md` does not start with frontmatter
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | version: 1
+  | ^^^^^^^^^^
+  |
+  = help: start the file with a line that is exactly `---`, then the settings, then another line that is exactly `---`
+  = help: for the long form, run `mw explain MW0417`

@@ -8,6 +8,6 @@ error[MW0418]: the frontmatter is not valid YAML
 2 | description: [unclosed
   |              ^^^^^^^^^
   |
-  = note: unclosed bracket '[' at line 1, column 14
+  = note: unclosed bracket '[' at line 2, column 14
   = help: fix the syntax where the parser stopped
   = help: for the long form, run `mw explain MW0418`

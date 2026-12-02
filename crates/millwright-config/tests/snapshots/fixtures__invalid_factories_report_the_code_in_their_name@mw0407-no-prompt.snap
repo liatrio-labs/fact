@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0407]: `coder.md` has no prompt
+ --> .millwright/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: write the agent's prompt after the closing `---`
+  = help: for the long form, run `mw explain MW0407`

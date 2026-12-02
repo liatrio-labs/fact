@@ -76,7 +76,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -168,7 +168,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -265,7 +265,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -349,7 +349,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -425,7 +425,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -508,7 +508,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -571,7 +571,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -637,7 +637,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -702,7 +702,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -763,7 +763,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -831,7 +831,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -893,7 +893,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -959,7 +959,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1021,7 +1021,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1088,7 +1088,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1159,7 +1159,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1222,7 +1222,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1284,7 +1284,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1351,7 +1351,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1420,7 +1420,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1488,7 +1488,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1557,7 +1557,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1622,7 +1622,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1695,7 +1695,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1768,7 +1768,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1835,7 +1835,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1919,7 +1919,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -1987,7 +1987,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -2049,7 +2049,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -2115,7 +2115,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -2176,7 +2176,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 

@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0418]: the frontmatter is not valid YAML
+ --> .millwright/agents/_factory.md:3:11
+  |
+3 | defaults: [unclosed
+  |           ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 3, column 11
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `mw explain MW0418`
