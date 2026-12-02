@@ -211,9 +211,6 @@ fn sorted<'s, 'a>(stages: &'s [Stage<'a>]) -> Vec<&'s Stage<'a>> {
 pub fn analyze(stages: &[Stage<'_>], factory: Option<&FactoryFile>) -> (Graph, Vec<Diagnostic>) {
     let graph = infer(stages);
     let mut findings = Vec::new();
-    if stages.is_empty() {
-        return (graph, findings);
-    }
     let sorted = sorted(stages);
     let by_id: BTreeMap<&str, &Stage<'_>> =
         sorted.iter().map(|stage| (stage.id(), *stage)).collect();

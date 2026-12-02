@@ -101,6 +101,15 @@ fn in_order(files: &[SourceFile], keys: &[u32]) -> Vec<SourceFile> {
         .collect()
 }
 
+#[test]
+fn a_factory_with_no_agents_has_no_intake() {
+    for files in [Vec::new(), vec![factory()]] {
+        let resolved = resolve(&files);
+        assert_eq!(count(&resolved, "MW0401"), 1);
+        assert_eq!(resolved.report.findings.len(), 1);
+    }
+}
+
 proptest! {
     #[test]
     fn inference_and_findings_do_not_depend_on_file_order((files, keys) in random_factory()) {
