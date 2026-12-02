@@ -192,19 +192,57 @@ pub enum Applied {
     Unchanged,
 }
 
-/// The changes that bring `have` to `want`. Pure. It never deletes: removing a resource needs
-/// the inventory, which proves that mw created it.
+/// Who made a resource that was found on the provider side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    /// An ownership marker or the inventory proves that mw created it.
+    Mine,
+    /// No proof. A person or another tool made it. mw does not change it.
+    Foreign,
+}
+
+/// A resource found on the provider side, with the proof of who made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    /// What was found.
+    pub resource: Resource,
+    /// Whether mw made it.
+    pub ownership: Ownership,
+}
+
+/// The result of comparing the wanted resources with the found ones.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Diff {
+    /// The steps that bring the resources that mw owns, or that do not exist, to their desired
+    /// state.
+    pub changes: Vec<Change>,
+    /// Addresses where a resource exists that mw did not create. These get no change. Plan
+    /// shows them as conflicts.
+    pub foreign: Vec<String>,
+}
+
+/// Compare `want` with `have`. Pure. It never deletes: removing a resource needs the
+/// inventory, which proves that mw created it. It never updates a resource that mw did not
+/// create.
 #[must_use]
-pub fn diff(want: &[Resource], have: &[Resource]) -> Vec<Change> {
-    want.iter()
-        .filter_map(
-            |wanted| match have.iter().find(|found| found.address == wanted.address) {
-                None => Some(Change::Create(wanted.clone())),
-                Some(found) if found.body != wanted.body => Some(Change::Update(wanted.clone())),
-                Some(_) => None,
-            },
-        )
-        .collect()
+pub fn diff(want: &[Resource], have: &[Observed]) -> Diff {
+    let mut result = Diff::default();
+    for wanted in want {
+        match have
+            .iter()
+            .find(|found| found.resource.address == wanted.address)
+        {
+            None => result.changes.push(Change::Create(wanted.clone())),
+            Some(found) if found.ownership == Ownership::Foreign => {
+                result.foreign.push(wanted.address.clone());
+            }
+            Some(found) if found.resource.body != wanted.body => {
+                result.changes.push(Change::Update(wanted.clone()));
+            }
+            Some(_) => {}
+        }
+    }
+    result
 }
 
 /// How far a task has come in its stage.
@@ -541,18 +579,53 @@ mod tests {
         }
     }
 
+    fn found(address: &str, body: &str, ownership: Ownership) -> Observed {
+        Observed {
+            resource: resource(address, body),
+            ownership,
+        }
+    }
+
     #[test]
     fn diff_creates_missing_and_updates_changed_and_never_deletes() {
         let want = [resource("a", "1"), resource("b", "2"), resource("c", "3")];
-        let have = [resource("b", "old"), resource("c", "3"), resource("x", "9")];
+        let have = [
+            found("b", "old", Ownership::Mine),
+            found("c", "3", Ownership::Mine),
+            found("x", "9", Ownership::Mine),
+        ];
         assert_eq!(
             diff(&want, &have),
-            vec![
-                Change::Create(resource("a", "1")),
-                Change::Update(resource("b", "2")),
-            ]
+            Diff {
+                changes: vec![
+                    Change::Create(resource("a", "1")),
+                    Change::Update(resource("b", "2")),
+                ],
+                foreign: vec![],
+            }
         );
-        assert_eq!(diff(&want, &want), vec![]);
+        let same = [
+            found("a", "1", Ownership::Mine),
+            found("b", "2", Ownership::Mine),
+            found("c", "3", Ownership::Mine),
+        ];
+        assert_eq!(diff(&want, &same), Diff::default());
+    }
+
+    #[test]
+    fn diff_never_updates_a_resource_that_mw_did_not_create() {
+        let want = [resource("a", "1"), resource("b", "2")];
+        let have = [
+            found("a", "other content", Ownership::Foreign),
+            found("b", "2", Ownership::Foreign),
+        ];
+        assert_eq!(
+            diff(&want, &have),
+            Diff {
+                changes: vec![],
+                foreign: vec!["a".to_owned(), "b".to_owned()],
+            }
+        );
     }
 
     #[test]

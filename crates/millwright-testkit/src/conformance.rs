@@ -16,10 +16,10 @@ use std::time::Duration;
 use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, Comment,
     CoordinationProvider, Dispatch, Event, EventProvider, Handoff, HandoffRef, HookAction, JobEnv,
-    JobRole, Limits, NewPullRequest, Permission, PrRef, PrState, Provider, ProviderError,
-    ProviderKind, RawEvent, Reconcile, RenderInput, RepositoryProvider, Review, RunCx, RunRef,
-    RunStatus, Stage, StageJobs, StageMarker, StageStatus, TaskContext, TaskId, TaskRecord, Trust,
-    Verdict, WriteAccess, block_on, diff,
+    JobRole, Limits, NewPullRequest, Ownership, Permission, PrRef, PrState, Provider,
+    ProviderError, ProviderKind, RawEvent, Reconcile, RenderInput, RepositoryProvider, Review,
+    RunCx, RunRef, RunStatus, Stage, StageJobs, StageMarker, StageStatus, TaskContext, TaskId,
+    TaskRecord, Trust, Verdict, WriteAccess, block_on, diff,
 };
 
 /// What a check found.
@@ -321,10 +321,10 @@ async fn apply_twice<P: Reconcile>(provider: &P) -> Probe {
     if want.is_empty() {
         return broken("desired() returned no resources");
     }
-    for change in diff(&want, &[]) {
+    for change in diff(&want, &[]).changes {
         provider.apply(&change).await?;
     }
-    for change in diff(&want, &[]) {
+    for change in diff(&want, &[]).changes {
         let again = provider.apply(&change).await?;
         if again != Applied::Unchanged {
             return broken(format!(
@@ -335,9 +335,12 @@ async fn apply_twice<P: Reconcile>(provider: &P) -> Probe {
     }
     if provider.require(Capability::DriftRead).is_ok() {
         let have = provider.observe(&want).await?;
+        if have.iter().any(|found| found.ownership != Ownership::Mine) {
+            return broken("a resource that mw created is not reported as owned by mw");
+        }
         let left = diff(&want, &have);
-        if !left.is_empty() {
-            return broken(format!("{} changes remain after apply", left.len()));
+        if !left.changes.is_empty() || !left.foreign.is_empty() {
+            return broken(format!("{} changes remain after apply", left.changes.len()));
         }
     }
     held()
@@ -349,7 +352,7 @@ async fn observe_scope<P: Reconcile>(provider: &P) -> Probe {
     let wanted: BTreeSet<&str> = want.iter().map(|r| r.address.as_str()).collect();
     ensure(
         have.iter()
-            .all(|found| wanted.contains(found.address.as_str())),
+            .all(|found| wanted.contains(found.resource.address.as_str())),
         || "observe returned a resource that was not asked for".to_owned(),
     )
 }
