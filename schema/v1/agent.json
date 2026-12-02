@@ -1,0 +1,598 @@
+{
+  "$defs": {
+    "AddLabelsOptions": {
+      "additionalProperties": false,
+      "description": "Options of the `add-labels` output.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "labels": {
+          "description": "The only labels the agent may choose.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "max": {
+          "default": null,
+          "description": "Most writes of this kind per run, from 1 to 10.",
+          "maximum": 10,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "staged": {
+          "description": "Preview only: record the proposed write, but do not apply it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "labels"
+      ],
+      "type": "object"
+    },
+    "AgentLimits": {
+      "additionalProperties": false,
+      "description": "Per-run limits of one agent. A duration or an amount can be `none`, which lint flags.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "budget": {
+          "default": null,
+          "description": "Most spend for one run, for example `5usd`.",
+          "pattern": "^(\\d+(\\.\\d{1,2})?usd|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cooldown": {
+          "default": null,
+          "description": "Least time between two runs of this agent on the same task, for example `1m`.",
+          "pattern": "^(\\d+(s|m|h|d)|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max-turns": {
+          "default": null,
+          "description": "Most agent turns in one run.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout": {
+          "default": null,
+          "description": "Wall-clock time for the agent phase, for example `30m`.",
+          "pattern": "^(\\d+(s|m|h|d)|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CommentOptions": {
+      "additionalProperties": false,
+      "description": "Options of the `comment` output.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "max": {
+          "default": null,
+          "description": "Most writes of this kind per run, from 1 to 10.",
+          "maximum": 10,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "staged": {
+          "description": "Preview only: record the proposed write, but do not apply it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OpenPrOptions": {
+      "additionalProperties": false,
+      "description": "Options of the `open-pr` output.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "branch": {
+          "default": null,
+          "description": "Branch name template. It must start with `mw/`.",
+          "pattern": "^mw/",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "draft": {
+          "description": "Open the pull request as a draft. Defaults to `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labels": {
+          "description": "Labels that mw adds to the pull request.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "max": {
+          "default": null,
+          "description": "Pull requests per run. mw opens one in v1.",
+          "maximum": 1,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "staged": {
+          "description": "Preview only: record the proposed write, but do not apply it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Outputs": {
+      "additionalProperties": false,
+      "description": "The writes an agent may cause, by kind.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "add-labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AddLabelsOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Labels on the task, from an allowlist."
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommentOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Comments on the task."
+        },
+        "open-pr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenPrOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A pull request from an `mw/` branch."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A review on the task's pull request."
+        }
+      },
+      "type": "object"
+    },
+    "ReviewOptions": {
+      "additionalProperties": false,
+      "description": "Options of the `review` output.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "max": {
+          "default": null,
+          "description": "Most writes of this kind per run, from 1 to 10.",
+          "maximum": 10,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "staged": {
+          "description": "Preview only: record the proposed write, but do not apply it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Frontmatter of an agent file under `.millwright/agents/`.",
+  "patternProperties": {
+    "^x-": true
+  },
+  "properties": {
+    "adapter": {
+      "default": null,
+      "description": "Settings that only the agent's adapter understands.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "approval": {
+      "default": null,
+      "description": "Human gates around the stage.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "auth": {
+      "default": null,
+      "description": "Credential references for the adapter. Never values.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "context": {
+      "default": null,
+      "description": "What the prompt may read beyond the task facts: `handoffs`, `task`, `pr-diff`,\n`ci-logs`, or `files: [glob]`.",
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "description": {
+      "description": "What the agent does, in one line of at most 120 characters.",
+      "maxLength": 120,
+      "minLength": 1,
+      "pattern": "^[^\\n]*\\n?$",
+      "type": "string"
+    },
+    "hooks": {
+      "default": null,
+      "description": "Deterministic actions before and after the agent.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "intent": {
+      "default": null,
+      "description": "Why the agent exists and what a good result looks like, in at most 500 characters.",
+      "maxLength": 500,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "limits": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentLimits"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Per-run limits: `timeout`, `max-turns`, `budget`, `cooldown`."
+    },
+    "mcp-servers": {
+      "default": null,
+      "description": "MCP servers, with secret references in headers or env.",
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "model": {
+      "description": "Vendor model id, passed through. `inherit` means \"use the profile or default\".",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "default": null,
+      "description": "Optional. If present, it must equal the file name without `.md`.",
+      "pattern": "^[a-z][a-z0-9-]{0,23}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "outputs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Outputs"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The writes this agent may cause. Missing means none. Not inheritable."
+    },
+    "profile": {
+      "description": "A profile from `_factory.md`. Its keys apply before this file's keys.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "provider": {
+      "default": null,
+      "description": "The agent adapter.",
+      "enum": [
+        "claude-code-action",
+        "cursor",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tools": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Tool allowlist, as a list or a comma-separated string, for adapters that can restrict tools."
+    },
+    "trigger": {
+      "anyOf": [
+        {
+          "anyOf": [
+            {
+              "const": "intake"
+            },
+            {
+              "pattern": "^[a-z][a-z0-9-]{0,23}\\.(done|failed|needs-info|changes-requested|rejected)$",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^x-": true
+              },
+              "properties": {
+                "max-loops": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "on": {
+                  "pattern": "^[a-z][a-z0-9-]{0,23}\\.(done|failed|needs-info|changes-requested|rejected)$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "on"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^x-": true
+              },
+              "properties": {
+                "command": {
+                  "not": {
+                    "enum": [
+                      "/mw approve",
+                      "/mw reject",
+                      "/mw retry",
+                      "/mw pause",
+                      "/mw resume",
+                      "/mw cancel"
+                    ]
+                  },
+                  "pattern": "^/mw [a-z][a-z0-9-]*$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^x-": true
+              },
+              "properties": {
+                "event": {
+                  "enum": [
+                    "check_suite.completed",
+                    "pull_request.synchronize",
+                    "pull_request_review.submitted",
+                    "issue_comment.created"
+                  ]
+                }
+              },
+              "required": [
+                "event"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^x-": true
+              },
+              "properties": {
+                "schedule": {
+                  "pattern": "^\\S+( \\S+){4}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schedule"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "const": "intake"
+              },
+              {
+                "pattern": "^[a-z][a-z0-9-]{0,23}\\.(done|failed|needs-info|changes-requested|rejected)$",
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^x-": true
+                },
+                "properties": {
+                  "max-loops": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "on": {
+                    "pattern": "^[a-z][a-z0-9-]{0,23}\\.(done|failed|needs-info|changes-requested|rejected)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "on"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^x-": true
+                },
+                "properties": {
+                  "command": {
+                    "not": {
+                      "enum": [
+                        "/mw approve",
+                        "/mw reject",
+                        "/mw retry",
+                        "/mw pause",
+                        "/mw resume",
+                        "/mw cancel"
+                      ]
+                    },
+                    "pattern": "^/mw [a-z][a-z0-9-]*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^x-": true
+                },
+                "properties": {
+                  "event": {
+                    "enum": [
+                      "check_suite.completed",
+                      "pull_request.synchronize",
+                      "pull_request_review.submitted",
+                      "issue_comment.created"
+                    ]
+                  }
+                },
+                "required": [
+                  "event"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "patternProperties": {
+                  "^x-": true
+                },
+                "properties": {
+                  "schedule": {
+                    "pattern": "^\\S+( \\S+){4}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "schedule"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      ],
+      "description": "What starts this stage."
+    }
+  },
+  "required": [
+    "description",
+    "trigger"
+  ],
+  "title": "millwright agent file frontmatter",
+  "type": "object"
+}

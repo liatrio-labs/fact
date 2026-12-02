@@ -9,6 +9,7 @@ mod explain;
 mod graph;
 mod output;
 mod policy;
+mod schema;
 mod validate;
 
 use std::process::ExitCode;

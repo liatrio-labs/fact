@@ -812,7 +812,7 @@ pub(crate) struct ExplainArgs {
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
     /// Which schema to print.
-    #[arg(value_enum, value_name = "KIND")]
+    #[arg(value_enum, value_name = "KIND", required_unless_present = "out")]
     pub(crate) kind: Option<SchemaKind>,
 
     /// Write both schema files to this directory.
