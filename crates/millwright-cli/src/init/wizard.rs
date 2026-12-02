@@ -50,7 +50,7 @@ pub(super) fn ask(heading: &str, detected: &str, known: Known) -> io::Result<Ans
             .interact()?,
     };
     let agents = if known.agents.is_empty() {
-        vec![coder_provider(template)?]
+        providers_in_use(template, coder_provider(template)?)
     } else {
         known.agents
     };
@@ -68,6 +68,17 @@ pub(super) fn ask(heading: &str, detected: &str, known: Known) -> io::Result<Ans
         agents,
         label,
     })
+}
+
+/// The providers that a coder choice puts to work. Claude plans and reviews, so Cursor as the
+/// coder brings Claude along when the template has those stages.
+fn providers_in_use(template: Template, coder: AgentProvider) -> Vec<AgentProvider> {
+    let others = roles(template).iter().any(|role| *role != Role::Coder);
+    if coder == AgentProvider::Cursor && others {
+        vec![AgentProvider::Claude, coder]
+    } else {
+        vec![coder]
+    }
 }
 
 /// Claude plans and reviews. The question is who writes code, so Cursor can join without

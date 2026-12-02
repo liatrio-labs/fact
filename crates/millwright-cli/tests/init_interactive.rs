@@ -199,3 +199,36 @@ fn an_edited_file_is_only_overwritten_when_the_person_says_yes() {
     assert_ne!(fs::read_to_string(&coder).expect("coder"), "mine\n");
     validates(&dir);
 }
+
+#[test]
+fn cursor_as_the_coder_keeps_claude_for_the_other_stages() {
+    let dir = project("cursor-standard");
+    let ran = wizard(
+        &dir,
+        "",
+        &[
+            (PIPELINE, &[ENTER]),
+            (CODER, &[DOWN, ENTER]),
+            (LABEL, &[ENTER]),
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.output);
+    let agents = dir.join(".millwright/agents");
+    let coder = fs::read_to_string(agents.join("coder.md")).expect("coder file");
+    let reviewer = fs::read_to_string(agents.join("reviewer.md")).expect("reviewer file");
+    assert!(coder.contains("profile: cursor\n"), "{coder}");
+    assert!(reviewer.contains("profile: claude\n"), "{reviewer}");
+    validates(&dir);
+}
+
+#[test]
+fn ctrl_c_at_the_overwrite_question_stops_with_130() {
+    let dir = project("overwrite-ctrl-c");
+    assert_eq!(wizard(&dir, ALL_FLAGS, &[]).code, 0);
+    let coder = dir.join(".millwright/agents/coder.md");
+    fs::write(&coder, "mine\n").expect("edit");
+
+    let ran = wizard(&dir, ALL_FLAGS, &[("Overwrite?", &[CTRL_C])]);
+    assert_eq!(ran.code, 130, "{}", ran.output);
+    assert_eq!(fs::read_to_string(&coder).expect("coder"), "mine\n");
+}

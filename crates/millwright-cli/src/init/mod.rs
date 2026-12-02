@@ -121,22 +121,25 @@ pub(crate) fn run<O: Write, E: Write>(
 
     let label = display_path(&dir, &base);
     let files = render::render(&choices);
-    let planned = match write::plan(&dir, files.clone(), args.force) {
+    let force = args.force || global.yes;
+    let planned = match write::plan(&dir, files.clone(), force) {
         Ok(planned) => planned,
-        Err(Blocked::Exists(names))
-            if interactive && wizard::confirm_overwrite(&names).unwrap_or(false) =>
-        {
-            match write::plan(&dir, files, true) {
+        Err(Blocked::Exists(names)) if interactive => match wizard::confirm_overwrite(&names) {
+            Ok(true) => match write::plan(&dir, files, true) {
                 Ok(planned) => planned,
                 Err(blocked) => return blocked_exit(&blocked, &label, output),
-            }
-        }
-        Err(blocked) => {
-            if interactive {
+            },
+            Ok(false) => {
                 wizard::stop("Nothing written");
+                return blocked_exit(&Blocked::Exists(names), &label, output);
             }
-            return blocked_exit(&blocked, &label, output);
-        }
+            Err(error) if wizard::cancelled(&error) => {
+                wizard::stop("Cancelled. Nothing was written.");
+                return INTERRUPTED;
+            }
+            Err(error) => return runtime(output, "could not read your answer", &error),
+        },
+        Err(blocked) => return blocked_exit(&blocked, &label, output),
     };
     if let Err(blocked) = write::apply(&dir, &planned) {
         return blocked_exit(&blocked, &label, output);

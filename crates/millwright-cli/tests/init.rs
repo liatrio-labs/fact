@@ -166,6 +166,21 @@ fn an_edited_file_blocks_the_run_and_nothing_is_written_until_force() {
 }
 
 #[test]
+fn yes_answers_the_overwrite_question_like_force() {
+    let dir = project("yes");
+    init(&dir, &["--template", "minimal"]).assert().success();
+    fs::write(agents(&dir).join("coder.md"), "edited\n").expect("edit");
+
+    init(&dir, &["--template", "minimal", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "overwrote .millwright/agents/coder.md",
+        ));
+    assert_validates_clean(&dir);
+}
+
+#[test]
 fn without_a_template_and_without_a_terminal_it_asks_for_the_flag() {
     let dir = project("needs-template");
     init(&dir, &[]).assert().code(2).stdout("").stderr(
