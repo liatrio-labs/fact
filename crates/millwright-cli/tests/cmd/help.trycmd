@@ -67,7 +67,7 @@ Global options:
           [default: auto]
 
       --no-input
-          Never prompt. Also set by CI=true
+          Never prompt. Also set when CI is set
           
           [env: MW_NO_INPUT=]
 
@@ -132,7 +132,7 @@ Global options:
       --repo <NAME>      Override the target repository of the repository adapter [env: MW_REPO=]
       --json             Print one machine-readable JSON document on stdout. Implies --no-input
       --color <WHEN>     When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto` [default: auto] [possible values: auto, always, never]
-      --no-input         Never prompt. Also set by CI=true [env: MW_NO_INPUT=]
+      --no-input         Never prompt. Also set when CI is set [env: MW_NO_INPUT=]
       --offline          Make no network requests. Commands that need the network exit 7 [env: MW_OFFLINE=]
   -y, --yes              Answer yes to confirmations
   -q, --quiet            Print only errors and results
