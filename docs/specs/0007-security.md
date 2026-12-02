@@ -55,8 +55,8 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 | `MW-S006` | error | core | A secret is referenced by a stage that does not use it (mw generates per-stage env; this catches config that lists extra secrets). |
 | `MW-S007` | error | GitHub Actions adapter | An action in `events.setup` is not pinned to a full commit SHA. |
 | `MW-S008` | error | core | A path in the inferred graph reaches the end with outcome `done` after a pull request exists, without passing an `approval` gate with `wait-for: pr-merged` or `pr-approval`. |
-| `MW-S009` | warning (`plan`, `doctor`) | GitHub adapter | The default branch has no branch protection or ruleset that requires pull requests. |
-| `MW-S010` | warning | GitHub adapter | The factory directory (`.millwright/agents/`) or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. |
+| `MW-S009` | warning (`plan`, `doctor`) | GitHub adapter | The default branch has no branch protection or ruleset that requires pull requests. `doctor` reads `GET /rules/branches/{branch}` and `GET /branches/{branch}/protection`. A "Branch not protected" answer counts as readable. If either call is forbidden, `doctor` warns that it cannot tell and does not report `MW-S009`. |
+| `MW-S010` | warning | GitHub adapter | The factory directory (`.millwright/agents/`) or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. `doctor` reads the first of `.github/CODEOWNERS`, `CODEOWNERS`, and `docs/CODEOWNERS` that exists, which is the order GitHub uses. The last matching rule wins, and a rule with no owner removes ownership. |
 | `MW-S011` | warning (error on public repos) | core | `comments.include-from: anyone`. |
 | `MW-S012` | error | GitHub Actions adapter | A generated job would need permissions broader than the stage's computed set. (Guards mw's own generator; tested in CI.) |
 | `MW-S013` | error | core | A prompt renders untrusted context without the `untrusted` filter. |
@@ -131,7 +131,7 @@ Controls, strongest first:
 
 1. **Push ruleset (recommended).** A repository push ruleset with "Restrict file paths" on `.github/workflows/**` blocks the push itself, for every identity not on the bypass list. Add the people who run `mw apply` to the bypass list, and no apps. [Push rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) are available for private and internal repositories on GitHub Team and above, not on public repositories. mw does not create the ruleset, because that needs `administration`. `mw doctor` checks for it where the API allows and prints the exact settings.
 2. **The mw diff check.** It stops the item and alerts a human, as described above. It runs after the push, so it cannot stop a workflow run that the push already started.
-3. **Lint `MW-S017`.** It warns when an agent stage uses a provider that pushes with its own GitHub identity and no push ruleset is confirmed.
+3. **Lint `MW-S017`.** It warns when an agent stage uses a provider that pushes with its own GitHub identity and no push ruleset is confirmed. `doctor` confirms a ruleset when it is `active`, restricts `.github/workflows/**`, and has no `Integration` (app) bypass actor. A ruleset in `evaluate` mode or one that an app can bypass is not confirmed, and `doctor` says which. If the rulesets are not readable, `doctor` warns that it cannot tell and does not report `MW-S017`.
 
 **OPEN (Q-VENDOR-WORKFLOWS):** whether Cursor's in-VM token and the Claude GitHub App can push workflow changes. Test Cursor in the Cursor adapter slice ([roadmap](../roadmap.md#slices) slice 28). Test the Claude GitHub App when the `claude-cloud` adapter is built, after v0.1. If one cannot, `MW-S017` stops firing for that provider. Until `claude-cloud` is tested, treat it as able to.
 

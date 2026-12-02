@@ -38,7 +38,7 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 | --- | --- | --- |
 | 12 | GitHub client: auth resolution (`GH_TOKEN`/`GITHUB_TOKEN`, keychain, optional `gh auth token`), `mw auth login github` with millwright's OAuth client id (device flow), retries with backoff, rate-limit reporting, redaction. Record and replay in the test kit. Decide octocrab versus a thin reqwest client. | Replay tests, including the device flow's pending, slow-down, and expired responses; redaction tests with token-shaped strings in error bodies. CI adds gitleaks, including on cassettes. |
 | 13 | Conformance suite per provider kind, run against the fakes. | The fakes pass every suite. Capability tables drive which tests run. |
-| 14 | `mw doctor` (read-only subset): auth, repository access, Actions settings, branch protection, secrets existence, enforced limits per agent; the repository-state lint rules `MW-S009` (branch protection) and `MW-S010` (CODEOWNERS) and the push-ruleset check behind `MW-S017`. | Replay snapshots, including one finding each for `MW-S009`, `MW-S010`, and `MW-S017`; gated run against a sandbox repository recorded in the PR. |
+| 14 | `mw doctor` (read-only subset): auth, repository access, Actions settings, branch protection, secrets existence, enforced limits per agent; the repository-state lint rules `MW-S009` (branch protection) and `MW-S010` (CODEOWNERS) and the push-ruleset check behind `MW-S017`. | Replay snapshots, including one finding each for `MW-S009`, `MW-S010`, and `MW-S017`; gated run against a sandbox repository recorded in the PR. Built from synthetic cassettes (`acme/web`); the gated sandbox run is an unchecked TODO in the PR and does not block the merge. |
 
 ### Factory state
 
