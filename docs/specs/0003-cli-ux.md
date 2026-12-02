@@ -117,7 +117,7 @@ Behavior:
 
 ### `mw validate`
 
-Flags: `--strict` (warnings are errors), `--locked` (fail if `millwright.lock` does not match the files), `--policy <repo>//<path>[@ref]|<file>` (use this policy instead of the owner's default), `--ignore-policy` (skip the policy layer; the required check still fails), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)).
+Flags: `--strict` (warnings are errors: each warning is shown as an error, counted as an error, and exits 3), `--locked` (fail if `millwright.lock` does not match the files), `--policy <repo>//<path>[@ref]|<file>` (use this policy instead of the owner's default), `--ignore-policy` (skip the policy layer; the required check still fails), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)).
 
 `--format github` prints [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) so findings show inline on PRs. `--format sarif` feeds code scanning.
 
