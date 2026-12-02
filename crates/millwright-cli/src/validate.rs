@@ -340,14 +340,17 @@ fn print_json<O: Write, E: Write>(
     Ok(())
 }
 
+/// Findings that say the factory could not be read. A filter never hides them, because a run
+/// that read nothing has validated nothing.
+const UNREAD: [&str; 2] = ["MW0420", "MW0423"];
+
 /// Keeps the findings of the named rules. No rules keeps every finding. Every layer still runs,
 /// because a later layer needs the facts of the earlier ones.
 fn only_rules(mut report: Report, rules: &[String]) -> Report {
     if !rules.is_empty() {
         report.findings.retain(|finding| {
-            rules
-                .iter()
-                .any(|rule| finding.code().id.eq_ignore_ascii_case(rule))
+            let id = finding.code().id;
+            UNREAD.contains(&id) || rules.iter().any(|rule| id.eq_ignore_ascii_case(rule))
         });
     }
     report

@@ -350,3 +350,12 @@ fn an_unknown_rule_exits_two_and_suggests_the_closest() {
         .stderr(predicate::str::contains("unknown rule `MW-S01`"))
         .stderr(predicate::str::contains("did you mean"));
 }
+
+#[test]
+fn a_rule_filter_never_hides_a_factory_that_could_not_be_read() {
+    mw().current_dir(fixture("valid", "minimal"))
+        .args(["validate", "--dir", "no-such-factory", "--rule", "MW0402"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("error[MW0423]"));
+}
