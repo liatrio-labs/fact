@@ -63,7 +63,7 @@ impl RetryPolicy {
         jitter: &dyn Jitter,
     ) -> Duration {
         if let Some(delay) = retry_after {
-            return delay.min(MAX_RETRY_AFTER);
+            return delay;
         }
         let shift = attempt.min(16);
         let factor = 1_u32 << shift;
@@ -604,6 +604,18 @@ impl GitHubClient {
             .then(|| self.retry.delay_for(attempt, None, self.jitter.as_ref()))
     }
 
+    /// The wait before the next attempt, or `None` when retries are spent or the server asks for
+    /// a wait longer than we are willing to block (retrying earlier would break its guidance).
+    fn retry_delay(&self, attempt: u32, retry_after: Option<Duration>) -> Option<Duration> {
+        if attempt >= self.retry.max_retries || retry_after.is_some_and(|d| d > MAX_RETRY_AFTER) {
+            return None;
+        }
+        Some(
+            self.retry
+                .delay_for(attempt, retry_after, self.jitter.as_ref()),
+        )
+    }
+
     fn observe_response(
         &self,
         method: Method,
@@ -641,12 +653,8 @@ impl GitHubClient {
         let message = extract_github_message(&response.body);
         match classify_retry(response.status, response, self.clock.now()) {
             RetryDecision::RateLimit(retry_after) => {
-                if attempt < self.retry.max_retries {
-                    ErrorOutcome::Retry(self.retry.delay_for(
-                        attempt,
-                        retry_after,
-                        self.jitter.as_ref(),
-                    ))
+                if let Some(delay) = self.retry_delay(attempt, retry_after) {
+                    ErrorOutcome::Retry(delay)
                 } else {
                     ErrorOutcome::Fail(GitHubError::RateLimited {
                         method,
@@ -658,12 +666,8 @@ impl GitHubClient {
                 }
             }
             RetryDecision::ServerError(retry_after) => {
-                if attempt < self.retry.max_retries {
-                    ErrorOutcome::Retry(self.retry.delay_for(
-                        attempt,
-                        retry_after,
-                        self.jitter.as_ref(),
-                    ))
+                if let Some(delay) = self.retry_delay(attempt, retry_after) {
+                    ErrorOutcome::Retry(delay)
                 } else {
                     ErrorOutcome::Fail(GitHubError::Api {
                         status: response.status,
@@ -1078,6 +1082,24 @@ mod tests {
         assert_eq!(client.stats().calls, 2);
         assert_eq!(client.stats().retries, 1);
         assert_eq!(*sleeper.0.lock().unwrap(), vec![Duration::from_secs(3)]);
+    }
+
+    #[test]
+    fn fails_without_retrying_when_retry_after_exceeds_the_wait_cap() {
+        let transport = Arc::new(QueueTransport::new(vec![Ok(HttpResponse {
+            status: 429,
+            headers: headers(&[("retry-after", "3600")]),
+            body: r#"{"message":"secondary rate limit"}"#.to_owned(),
+        })]));
+        let sleeper = Arc::new(SleepRecorder::default());
+        let client = GitHubClient::with_transport(SecretString::new("tok_test"), transport)
+            .with_sleeper(sleeper.clone())
+            .with_jitter(Arc::new(ZeroJitter));
+
+        let err = block_on(client.authenticated_user()).unwrap().unwrap_err();
+        assert!(matches!(err, GitHubError::RateLimited { retries: 0, .. }));
+        assert_eq!(client.stats().calls, 1);
+        assert!(sleeper.0.lock().unwrap().is_empty());
     }
 
     #[test]
