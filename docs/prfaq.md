@@ -95,7 +95,7 @@ The primary customer is an app developer on a small team. This developer sets up
 
 **Which adapters ship in the first release?**
 
-[CONFIRM] The current spec draft lists GitHub Issues and Projects for tasks, and GitHub Actions for events. For agents, it lists Cursor cloud agents and Claude through [claude-code-action](https://github.com/anthropics/claude-code-action). Linear, Vercel boards, Devin, and Copilot are on the later list. Jira is on no list yet. The press release names Linear and Jira as customer choices. If the first release ships without them, we must change the launch date or the press release.
+The current spec draft lists GitHub Issues and Projects for tasks, and GitHub Actions for events. For agents, it lists Cursor cloud agents and Claude through [claude-code-action](https://github.com/anthropics/claude-code-action). Linear, Vercel boards, Devin, and Copilot are on the later list. Jira is on no list yet.
 
 **Who are the competitors, and how is millwright different?**
 
@@ -139,7 +139,7 @@ All numbers in this section are targets, not results. Leadership must approve th
 **What decisions are still open?**
 
 1. How do platform teams put guardrails on factories? The options are a policy layer, base "blueprint" factories that teams extend, or both. We have not decided.
-2. Which trackers, event sources, and agents ship first? See the [CONFIRM] adapter list above.
+2. Which trackers, event sources, and agents ship first? See the adapter list above.
 3. Does `mw` call existing Terraform providers or use its own Rust adapters? We must decide before the adapter specs.
 4. How does millwright connect to Liatrio's business? This document proposes no revenue model.
 5. What is the real launch date? April 13, 2027 is a placeholder until an estimate exists.
