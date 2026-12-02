@@ -56,13 +56,21 @@ pub fn human_wrapped(diagnostic: &Diagnostic, style: Style, width: Option<usize>
     let limit = text_start(&plain).map_or(MIN_TEXT_WIDTH, |start| {
         width.saturating_sub(start).max(MIN_TEXT_WIDTH)
     });
-    let fits = |text: &String| text.split('\n').all(|line| line.chars().count() <= limit);
-    if notes.iter().all(fits) && help.iter().all(fits) {
+    let title_limit = width
+        .saturating_sub(title_prefix(diagnostic).chars().count())
+        .max(MIN_TEXT_WIDTH);
+    let fits =
+        |text: &String, limit: usize| text.split('\n').all(|line| line.chars().count() <= limit);
+    if fits(&redact(diagnostic.summary()), title_limit)
+        && notes.iter().all(|text| fits(text, limit))
+        && help.iter().all(|text| fits(text, limit))
+    {
         return render_human(diagnostic, style, &notes, &help);
     }
     let wrapped =
         |texts: &[String]| -> Vec<String> { texts.iter().map(|text| wrap(text, limit)).collect() };
-    render_human(diagnostic, style, &wrapped(&notes), &wrapped(&help))
+    let title = wrap(&redact(diagnostic.summary()), title_limit);
+    render_with_title(diagnostic, style, &title, &wrapped(&notes), &wrapped(&help))
 }
 
 /// The column where the text of a `help:` line starts in a plain rendering. It depends on the
@@ -74,9 +82,34 @@ fn text_start(plain: &str) -> Option<usize> {
     })
 }
 
+/// What comes before the title text on its first line, such as `warning[MW0502]: `.
+fn title_prefix(diagnostic: &Diagnostic) -> String {
+    let level = match diagnostic.severity() {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    format!("{level}[{}]: ", diagnostic.code().id)
+}
+
 fn render_human(
     diagnostic: &Diagnostic,
     style: Style,
+    notes: &[String],
+    help: &[String],
+) -> String {
+    render_with_title(
+        diagnostic,
+        style,
+        &redact(diagnostic.summary()),
+        notes,
+        help,
+    )
+}
+
+fn render_with_title(
+    diagnostic: &Diagnostic,
+    style: Style,
+    summary: &str,
     notes: &[String],
     help: &[String],
 ) -> String {
@@ -84,7 +117,6 @@ fn render_human(
         Severity::Error => Level::ERROR,
         Severity::Warning => Level::WARNING,
     };
-    let summary = redact(diagnostic.summary());
     let snippet = diagnostic.location().and_then(|location| match location {
         Location::Source(span) => Some((
             redact(span.source()),
@@ -95,11 +127,7 @@ fn render_human(
         Location::Remote { .. } => None,
     });
 
-    let mut group = Group::with_title(
-        level
-            .primary_title(summary.as_str())
-            .id(diagnostic.code().id),
-    );
+    let mut group = Group::with_title(level.primary_title(summary).id(diagnostic.code().id));
     if let Some((source, path, label, range)) = &snippet {
         let mut annotation = AnnotationKind::Primary.span(range.clone());
         if let Some(label) = label {

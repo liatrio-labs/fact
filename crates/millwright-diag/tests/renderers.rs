@@ -1,7 +1,7 @@
 //! Snapshots of each renderer. Read every changed snapshot before you accept it.
 
 use millwright_diag::{
-    Diagnostic, Location, SourceSpan, Style, codes, github, human, human_wrapped, json,
+    Diagnostic, Location, Severity, SourceSpan, Style, codes, github, human, human_wrapped, json,
 };
 
 const CODER_MD: &str = "---\ndescription: Writes the code.\nintent: Turn the spec into a change.\n---\n\nYou write code.\n\nTrigger:\n  - planer.done\n";
@@ -232,4 +232,20 @@ fn wrapped_text_never_breaks_inside_a_word_and_fits_the_width() {
         }
         assert_eq!(messages, expected, "width {width}");
     }
+}
+
+#[test]
+fn human_wraps_a_long_title_under_its_first_word() {
+    let diagnostic = Diagnostic::new(
+        &codes::MW0502,
+        "cannot read the policy `acme/.github//millwright/policy.md`: mw is offline and nothing is cached",
+    )
+    .with_severity(Severity::Warning)
+    .help("run `mw validate` online once");
+    let rendered = human_wrapped(&diagnostic, Style::Plain, Some(80));
+    assert!(
+        rendered.lines().all(|line| line.chars().count() <= 80),
+        "{rendered}"
+    );
+    insta::assert_snapshot!(rendered);
 }
