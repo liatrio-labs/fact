@@ -91,6 +91,12 @@ One suite per provider kind, written once against the trait and run against ever
 | Events | Rendered jobs: one per agent file, three jobs per stage, read-only agent job, permissions minimal, secrets per stage, concurrency per task; current-event parsing for each supported event. |
 | Agents | Dispatch is idempotent where declared; status and cancel; result parsing; proposals carried, never applied by the adapter; each declared limit enforced or reported as unsupported. |
 
+The suites live in `millwright_testkit::conformance`: `coordination`, `repository`, `events`, `agents`, and `reconcile`. Each takes the adapter and a fixtures value that names the facts the suite needs (an existing task, branch, pull request, or run). A check does not depend on the adapter's other capabilities when it can avoid that. Each suite returns a `Report` with one result for each capability.
+
+The table drives each check. The check expects `native` and `emulated` capabilities to work, `manual` ones to return `ProviderError::Manual`, and `unsupported` ones to return `ProviderError::Unsupported`. A check is `Skipped` when the adapter refuses a different capability that the check needs first, for example `run.schedule` when `run.on_event` is `manual`. An adapter that does more or less than its table says fails.
+
+The fakes in `millwright_testkit` (`FakeCoordination`, `FakeRepository`, `FakeEvents`, `FakeAgents`) keep real state and pass every suite with every capability at every level.
+
 Each adapter's declared capability table drives the suite: a capability declared `native` must pass its tests; one declared `unsupported` must make mw refuse the feature with `MW0411` or warn with `MW0415`.
 
 ## Idempotency, drift, and ownership tests
