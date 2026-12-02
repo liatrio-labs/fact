@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use millwright_adapters::auth::{
@@ -70,12 +71,36 @@ pub(crate) fn cassette_path(name: &str) -> PathBuf {
         .join(format!("{name}.json"))
 }
 
+/// A private copy of a fixture factory, so that a test that applies workflow files writes into
+/// a directory of its own and not into the repository.
 pub(crate) fn factory_path(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    static COPIES: AtomicUsize = AtomicUsize::new(0);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/plan")
-        .join(name)
-        .display()
-        .to_string()
+        .join(name);
+    let target = std::env::temp_dir()
+        .join("mw-fixtures")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            COPIES.fetch_add(1, Ordering::Relaxed)
+        ))
+        .join(name);
+    copy_directory(&source, &target);
+    target.display().to_string()
+}
+
+fn copy_directory(source: &Path, target: &Path) {
+    std::fs::create_dir_all(target).expect("create the fixture copy");
+    for entry in std::fs::read_dir(source).expect("read the fixture") {
+        let entry = entry.expect("read a fixture entry");
+        let to = target.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_directory(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), &to).expect("copy a fixture file");
+        }
+    }
 }
 
 pub(crate) fn deps(token: bool, transport: Option<Arc<dyn HttpTransport>>) -> AuthDeps {

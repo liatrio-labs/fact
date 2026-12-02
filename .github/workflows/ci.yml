@@ -104,6 +104,29 @@ jobs:
         run: zizmor .github/workflows/
       - name: Validate cliff.toml
         run: git-cliff --config cliff.toml --unreleased -o /dev/null
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The workflows that `mw apply` writes must pass the same linters as this repository's own.
+      - name: Lint the workflows that mw generates
+        run: |
+          set -euo pipefail
+          cargo build --locked -p millwright-cli
+          mw="${PWD}/target/debug/mw"
+          for fixture in \
+            crates/millwright-config/tests/fixtures/factories/valid/* \
+            crates/millwright-cli/tests/fixtures/plan/{factory,changed,rich,quiet}; do
+            work="${RUNNER_TEMP}/generated/$(basename "${fixture}")"
+            mkdir -p "${work}"
+            cp -r "${fixture}/." "${work}/"
+            echo "::group::${fixture}"
+            (cd "${work}" \
+              && "${mw}" --repo acme/web --yes apply --skip-remote > /dev/null \
+              && actionlint .github/workflows/*.yml \
+              && zizmor --offline .github/workflows/)
+            echo "::endgroup::"
+          done
 
   gitleaks:
     name: gitleaks

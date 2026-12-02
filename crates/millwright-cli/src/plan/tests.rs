@@ -23,15 +23,40 @@ fn replay(name: &str) -> Arc<ReplayTransport> {
 }
 
 fn plan(args: &[&str], factory: &str, deps: &AuthDeps) -> (u8, String, String) {
-    let directory = factory_path(factory);
-    let mut line = vec![
+    plan_in(&factory_path(factory), args, deps)
+}
+
+/// Writes the workflow files into a copy of a factory, as `mw apply --skip-remote` does.
+fn write_workflows(directory: &str) {
+    let cli = Cli::try_parse_from([
         "mw",
         "--directory",
-        &directory,
+        directory,
         "--repo",
         "acme/web",
-        "plan",
-    ];
+        "--yes",
+        "apply",
+        "--skip-remote",
+    ])
+    .expect("the command line parses");
+    let Command::Apply(apply_args) = &cli.command else {
+        panic!("not an apply command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain());
+    let mut prompter = crate::apply::LivePrompter::new(&cli.global);
+    let code = crate::apply::run_with_deps(
+        apply_args,
+        &cli.global,
+        &deps(false, None),
+        &mut prompter,
+        &mut output,
+    );
+    assert_eq!(code, 0);
+}
+
+fn plan_in(directory: &str, args: &[&str], deps: &AuthDeps) -> (u8, String, String) {
+    let mut line = vec!["mw", "--directory", directory, "--repo", "acme/web", "plan"];
     line.extend_from_slice(args);
     let cli = Cli::try_parse_from(&line).expect("the command line parses");
     let Command::Plan(plan_args) = &cli.command else {
@@ -80,6 +105,17 @@ fn a_new_factory_shows_its_authority_and_what_apply_would_create() {
 fn versionless(text: &str) -> String {
     let mut document: serde_json::Value = serde_json::from_str(text).expect("stdout is JSON");
     document["mw_version"] = "[version]".into();
+    // A workflow file embeds the mw version, so its digest changes with every release.
+    for change in document["changes"].as_array_mut().into_iter().flatten() {
+        let workflow = change["address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("github-actions."));
+        if workflow {
+            for field in change["fields"].as_array_mut().into_iter().flatten() {
+                field["after"] = "[digest]".into();
+            }
+        }
+    }
     serde_json::to_string_pretty(&document).expect("the document prints")
 }
 
@@ -92,7 +128,11 @@ fn json_of_a_new_factory_is_the_plan_document() {
 
 #[test]
 fn a_factory_that_matches_github_has_no_changes() {
-    let (code, out, err) = online("plan-unchanged", &["--exit-code"], "factory");
+    let directory = factory_path("factory");
+    write_workflows(&directory);
+    let transport = replay("plan-unchanged");
+    let deps = deps(true, Some(Arc::clone(&transport)));
+    let (code, out, err) = plan_in(&directory, &["--exit-code"], &deps);
     assert_eq!(code, 0, "{out}{err}");
     insta::assert_snapshot!("unchanged_human", out);
 }
@@ -126,7 +166,7 @@ fn json_counts_each_action_and_names_the_reason() {
             summary["update"].as_u64(),
             summary["delete"].as_u64()
         ),
-        (Some(3), Some(2), Some(1)),
+        (Some(8), Some(2), Some(1)),
         "{summary}"
     );
     let reasons: Vec<(String, String, String)> = document["changes"]

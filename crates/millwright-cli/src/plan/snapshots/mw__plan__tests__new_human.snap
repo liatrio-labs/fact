@@ -27,10 +27,17 @@ mw will make these changes to acme/web:
   + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
   + create   label mw                  (coder: open-pr labels)
 
+  Workflows (written to your working tree; commit and merge them to take effect)
+  + create   workflow mw-signal           (.github/workflows/mw-signal.yml)
+  + create   workflow mw-stage-planner    (.github/workflows/mw-stage-planner.yml)
+  + create   workflow mw-stage-coder      (.github/workflows/mw-stage-coder.yml)
+  + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
+  + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
+
   Not managed (ignored)
     2 labels exist that mw did not create. `--verbose` lists them.
 
-Plan: 10 to create, 0 to change, 0 to delete, 1 to adopt.
+Plan: 15 to create, 0 to change, 0 to delete, 1 to adopt.
 Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or
   set coordination.intake.label.
 

@@ -13,10 +13,12 @@ use std::fs;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
-use millwright_adapters::github::RepoRole;
+use millwright_adapters::actions;
+use millwright_adapters::github::{GitHubClient, RepoRole};
 use millwright_adapters::http::block_on;
 use millwright_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
 use millwright_adapters::plan::{Action, Desired, labels};
+use millwright_adapters::pull::{self, FileChange};
 use millwright_config::plan::FactoryShape;
 use millwright_diag::{Diagnostic, codes};
 
@@ -24,11 +26,11 @@ use self::document::ApplyDocument;
 pub(crate) use self::prompt::{LivePrompter, Prompter};
 use crate::auth::AuthDeps;
 use crate::cli::{ApplyArgs, GlobalArgs};
-use crate::commands;
 use crate::output::Output;
 use crate::plan::document::{PlanDocument, rfc3339};
 use crate::plan::{self, Computed, Remote, remote_failure};
 use crate::policy::home_repo;
+use crate::workflows::{self, Local};
 
 const USAGE: u8 = 2;
 const AUTH_ERROR: u8 = 4;
@@ -57,24 +59,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     prompter: &mut dyn Prompter,
     output: &mut Output<O, E>,
 ) -> u8 {
-    if args.pr {
-        return commands::not_implemented("mw apply --pr", output);
-    }
     plan::with_factory(global, output, |found, resolved, shape, graph, output| {
-        if args.skip_remote {
-            output.hint("  Nothing to write: this mw applies labels, which are remote.");
-            return 0;
-        }
-        if global.offline {
-            output.diagnostic(
-                &Diagnostic::new(
-                    &codes::MW0707,
-                    "`mw apply` changes GitHub and cannot run offline",
-                )
-                .help("run it without --offline; `mw plan --staged` works offline"),
-            );
-            return BLOCKED;
-        }
         let Some(repo) = home_repo(&found.dir, global.repo.as_deref()) else {
             output.diagnostic(
                 &Diagnostic::new(&codes::MW0003, "cannot tell which repository to apply to").help(
@@ -83,6 +68,30 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             );
             return RUNTIME;
         };
+        let local = if args.skip_local {
+            Local::none()
+        } else {
+            match workflows::read(found, shape, repo.name()) {
+                Ok(local) => local,
+                Err(diagnostics) => {
+                    for diagnostic in &diagnostics {
+                        output.diagnostic(diagnostic);
+                    }
+                    return RUNTIME;
+                }
+            }
+        };
+        let needs_github = args.pr || !args.skip_remote;
+        if global.offline && needs_github {
+            output.diagnostic(
+                &Diagnostic::new(
+                    &codes::MW0707,
+                    "`mw apply` changes GitHub and cannot run offline",
+                )
+                .help("run it without --offline, or use `--skip-remote` to write the workflow files only"),
+            );
+            return BLOCKED;
+        }
         let session = Session {
             args,
             global,
@@ -91,6 +100,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             shape,
             graph,
             findings: &resolved.report.findings,
+            local: &local,
         };
         session.run(prompter, output)
     })
@@ -104,6 +114,7 @@ struct Session<'a> {
     shape: &'a FactoryShape,
     graph: &'a millwright_config::graph::Graph,
     findings: &'a [Diagnostic],
+    local: &'a Local,
 }
 
 impl Session<'_> {
@@ -112,36 +123,39 @@ impl Session<'_> {
         prompter: &mut dyn Prompter,
         output: &mut Output<O, E>,
     ) -> u8 {
-        let client = match plan::client(self.global, self.deps) {
-            Ok(client) => client,
-            Err((diagnostic, exit)) => {
-                output.diagnostic(&diagnostic);
-                return exit;
-            }
-        };
-        let read_started = Instant::now();
-        let remote = plan::read_remote(&client.client, self.repo, false);
-        for line in client.traces() {
-            output.hint(&line);
-        }
-        let remote = match remote {
-            Ok(remote) => remote,
-            Err((diagnostic, exit)) => {
-                output.diagnostic(&diagnostic);
-                return exit;
-            }
-        };
-        output.hint(&plan::read_line(self.repo, read_started, &client.client));
-
-        let computed = Computed::new(self.shape, &remote, &self.args.target, false);
         let repository = self.repo.to_string();
+        let client = if self.args.skip_remote && !self.args.pr {
+            None
+        } else {
+            match plan::client(self.global, self.deps) {
+                Ok(client) => Some(client),
+                Err((diagnostic, exit)) => {
+                    output.diagnostic(&diagnostic);
+                    return exit;
+                }
+            }
+        };
+        let remote = match (&client, self.args.skip_remote) {
+            (Some(client), false) => match self.read_remote(client, output) {
+                Ok(remote) => Some(remote),
+                Err(code) => return code,
+            },
+            _ => None,
+        };
+
+        let computed = match &remote {
+            Some(remote) => Computed::new(self.shape, remote, self.local, &self.args.target, false),
+            None => Computed::local_only(self.local, &self.args.target),
+        };
         let model = computed.model(&repository, self.shape, false, self.global.verbose);
         let json = self.global.json;
         if !json {
             plan::print_lines(&plan::render::human_before_apply(&model), true, output);
         }
         if !computed.plan.has_changes() {
-            self.tidy_journal(&client.client, &remote);
+            if let (Some(client), Some(remote)) = (&client, &remote) {
+                self.tidy_journal(&client.client, remote);
+            }
             if json {
                 return print_json(&ApplyDocument::new(&repository, "", Vec::new()), output);
             }
@@ -152,7 +166,8 @@ impl Session<'_> {
         {
             return code;
         }
-        if remote.role.is_some_and(|role| role < RepoRole::Write) {
+        let role = remote.as_ref().and_then(|remote| remote.role);
+        if role.is_some_and(|role| role < RepoRole::Write) {
             output.diagnostic(
                 &Diagnostic::new(
                     &codes::MW0604,
@@ -160,7 +175,7 @@ impl Session<'_> {
                 )
                 .note(format!(
                     "{repository} gives it {} access",
-                    remote.role.map_or("no", RepoRole::as_str)
+                    role.map_or("no", RepoRole::as_str)
                 ))
                 .help("use a token with write access, or ask an owner of the repository to apply"),
             );
@@ -168,10 +183,12 @@ impl Session<'_> {
         }
 
         let now = self.deps.clock.now();
-        if let Some(code) = self.check_journal(&remote, now, prompter, output) {
+        if let Some(remote) = &remote
+            && let Some(code) = self.check_journal(remote, now, prompter, output)
+        {
             return code;
         }
-        let steps = self.steps(&computed, &remote);
+        let steps = self.steps(&computed, remote.as_ref());
         let count = steps
             .iter()
             .filter(|step| step.change.action != Action::Blocked)
@@ -195,7 +212,35 @@ impl Session<'_> {
             }
         }
         let steps = Self::agree_to_adoptions(steps, prompter);
-        self.write(&client.client, &remote, &steps, now, output)
+        self.write(
+            client.as_ref().map(|client| &client.client),
+            remote.as_ref(),
+            &steps,
+            now,
+            output,
+        )
+    }
+
+    fn read_remote<O: Write, E: Write>(
+        &self,
+        client: &plan::Client,
+        output: &mut Output<O, E>,
+    ) -> Result<Remote, u8> {
+        let started = Instant::now();
+        let remote = plan::read_remote(&client.client, self.repo, false);
+        for line in client.traces() {
+            output.hint(&line);
+        }
+        match remote {
+            Ok(remote) => {
+                output.hint(&plan::read_line(self.repo, started, &client.client));
+                Ok(remote)
+            }
+            Err((diagnostic, exit)) => {
+                output.diagnostic(&diagnostic);
+                Err(exit)
+            }
+        }
     }
 
     /// With nothing to do, a journal from a stopped apply no longer says anything true. This
@@ -232,7 +277,7 @@ impl Session<'_> {
         block_on(apply::clear_journal(client, &context, &stamp)).ok();
     }
 
-    fn steps(&self, computed: &Computed, remote: &Remote) -> Vec<Step> {
+    fn steps(&self, computed: &Computed, remote: Option<&Remote>) -> Vec<Step> {
         let wanted: Vec<_> = self.shape.labels.iter().map(plan::wanted).collect();
         let desired: Vec<Desired> = labels::desired(&wanted);
         computed
@@ -250,11 +295,13 @@ impl Session<'_> {
                         .adopt
                         .iter()
                         .any(|pattern| change.address.matches(pattern)),
-                id: remote
-                    .labels
-                    .iter()
-                    .find(|label| label.name == change.address.name())
-                    .and_then(|label| label.node_id.clone()),
+                id: remote.and_then(|remote| {
+                    remote
+                        .labels
+                        .iter()
+                        .find(|label| label.name == change.address.name())
+                        .and_then(|label| label.node_id.clone())
+                }),
                 change: change.clone(),
             })
             .collect()
@@ -363,32 +410,102 @@ impl Session<'_> {
 
     fn write<O: Write, E: Write>(
         &self,
-        client: &millwright_adapters::github::GitHubClient,
-        remote: &Remote,
+        client: Option<&GitHubClient>,
+        remote: Option<&Remote>,
         steps: &[Step],
         now: SystemTime,
         output: &mut Output<O, E>,
     ) -> u8 {
         let started = self.deps.clock.now();
+        let apply_id = clock::apply_id(now, &self.repo.to_string());
+        let (files, labels): (Vec<Step>, Vec<Step>) = steps
+            .iter()
+            .cloned()
+            .partition(|step| step.change.address.adapter() == actions::ADAPTER);
+        let width = steps
+            .iter()
+            .map(|step| step.change.address.short().len())
+            .max()
+            .unwrap_or(0);
+        output.hint("");
+        let mut reports = Vec::new();
+        if !labels.is_empty()
+            && let (Some(client), Some(remote)) = (client, remote)
+        {
+            match self.write_labels(client, remote, &labels, &apply_id, now, width, output) {
+                Ok(done) => reports.extend(done),
+                Err(code) => return code,
+            }
+        }
+        if !files.is_empty() {
+            match self.write_files(client, &files, &apply_id, width, output) {
+                Ok(done) => reports.extend(done),
+                Err(code) => return code,
+            }
+        }
+        let took = self
+            .deps
+            .clock
+            .now()
+            .duration_since(started)
+            .unwrap_or(Duration::ZERO);
+        finish(
+            &self.repo.to_string(),
+            &apply_id,
+            &reports,
+            took,
+            self.global,
+            output,
+        )
+    }
+
+    fn show<O: Write, E: Write>(
+        &self,
+        report: &StepReport,
+        width: usize,
+        output: &mut Output<O, E>,
+    ) {
+        let text = line(report, width);
+        if self.global.json {
+            output.hint(&text);
+        } else {
+            output.result(&text);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call site; a struct would only rename them"
+    )]
+    fn write_labels<O: Write, E: Write>(
+        &self,
+        client: &GitHubClient,
+        remote: &Remote,
+        steps: &[Step],
+        apply_id: &str,
+        now: SystemTime,
+        width: usize,
+        output: &mut Output<O, E>,
+    ) -> Result<Vec<StepReport>, u8> {
+        let _ = now;
         let by = match block_on(client.authenticated_user()) {
             Ok(Ok(user)) => user.login,
-            Ok(Err(error)) => return fail(&remote_failure(&error), output),
+            Ok(Err(error)) => return Err(fail(&remote_failure(&error), output)),
             Err(error) => {
                 output.diagnostic(
                     &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
                         .note(error.to_string()),
                 );
-                return RUNTIME;
+                return Err(RUNTIME);
             }
         };
-        let apply_id = clock::apply_id(now, &self.repo.to_string());
         let factory = self.shape.name.clone().unwrap_or_default();
         let context = Context {
             owner: self.repo.owner(),
             repo: self.repo.name(),
             factory: &factory,
             by: &by,
-            apply_id: &apply_id,
+            apply_id,
             mw_version: env!("CARGO_PKG_VERSION"),
         };
         let entries = remote
@@ -396,47 +513,161 @@ impl Session<'_> {
             .as_ref()
             .map(|inventory| inventory.entries.clone())
             .unwrap_or_default();
-        let width = steps
-            .iter()
-            .map(|step| step.change.address.short().len())
-            .max()
-            .unwrap_or(0);
-        output.hint("");
         let clock = self.deps.clock.clone();
         let stamp = move || rfc3339(clock.now());
-        let json = self.global.json;
-        let mut shown = |report: &StepReport| {
-            let text = line(report, width);
-            if json {
-                output.hint(&text);
-            } else {
-                output.result(&text);
-            }
-        };
+        let mut shown = |report: &StepReport| self.show(report, width, output);
         let outcome = block_on(apply::run(
             client, &context, steps, &entries, &stamp, &mut shown,
         ));
-        let repository = self.repo.to_string();
         match outcome {
-            Ok(Ok(reports)) => {
-                let took = self
-                    .deps
-                    .clock
-                    .now()
-                    .duration_since(started)
-                    .unwrap_or(Duration::ZERO);
-                finish(&repository, &apply_id, &reports, took, self.global, output)
-            }
+            Ok(Ok(reports)) => Ok(reports),
             Ok(Err((error, reports))) => {
                 Self::stopped(&error, &reports, steps, output);
-                INCOMPLETE
+                Err(INCOMPLETE)
             }
             Err(error) => {
                 output.diagnostic(
                     &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
                         .note(error.to_string()),
                 );
-                RUNTIME
+                Err(RUNTIME)
+            }
+        }
+    }
+
+    /// Writes the workflow files to the working tree, or with `--pr` to a branch of a pull
+    /// request. A file that was not adopted is left alone.
+    fn write_files<O: Write, E: Write>(
+        &self,
+        client: Option<&GitHubClient>,
+        steps: &[Step],
+        apply_id: &str,
+        width: usize,
+        output: &mut Output<O, E>,
+    ) -> Result<Vec<StepReport>, u8> {
+        let mut reports = Vec::new();
+        let mut jobs: Vec<(&Step, Option<&str>)> = Vec::new();
+        for step in steps {
+            let skipped = match step.change.action {
+                Action::Adopt if !step.adopt => Some(Outcome::Skipped(
+                    "not written by mw; use --adopt to replace it".to_owned(),
+                )),
+                Action::Blocked | Action::Manual => Some(Outcome::Skipped(String::new())),
+                _ => None,
+            };
+            if let Some(outcome) = skipped {
+                let report = StepReport {
+                    address: step.change.address.clone(),
+                    action: step.change.action,
+                    outcome,
+                };
+                self.show(&report, width, output);
+                reports.push(report);
+                continue;
+            }
+            let text = match step.change.action {
+                Action::Delete => None,
+                _ => self
+                    .local
+                    .workflows
+                    .iter()
+                    .find(|workflow| workflow.name == step.change.address.name())
+                    .map(|workflow| workflow.text.as_str()),
+            };
+            jobs.push((step, text));
+        }
+        if jobs.is_empty() {
+            return Ok(reports);
+        }
+        let place = if self.args.pr {
+            let Some(client) = client else {
+                return Err(RUNTIME);
+            };
+            let files: Vec<FileChange> = jobs
+                .iter()
+                .map(|(step, text)| FileChange {
+                    path: format!("{}/{}.yml", actions::DIRECTORY, step.change.address.name()),
+                    text: text.map(str::to_owned),
+                })
+                .collect();
+            self.open_pull_request(client, apply_id, &files, output)?
+        } else {
+            for (step, text) in &jobs {
+                let name = step.change.address.name();
+                if let Err(error) = workflows::write(&self.local.root, name, *text) {
+                    output.diagnostic(
+                        &Diagnostic::new(
+                            &codes::MW0003,
+                            format!("cannot write {}/{name}.yml", actions::DIRECTORY),
+                        )
+                        .note(error.to_string()),
+                    );
+                    return Err(INCOMPLETE);
+                }
+            }
+            String::new()
+        };
+        for (step, _) in jobs {
+            let note = if place.is_empty() {
+                format!("{}/{}.yml", actions::DIRECTORY, step.change.address.name())
+            } else {
+                place.clone()
+            };
+            let report = StepReport {
+                address: step.change.address.clone(),
+                action: step.change.action,
+                outcome: Outcome::Done(note),
+            };
+            self.show(&report, width, output);
+            reports.push(report);
+        }
+        Ok(reports)
+    }
+
+    fn open_pull_request<O: Write, E: Write>(
+        &self,
+        client: &GitHubClient,
+        apply_id: &str,
+        files: &[FileChange],
+        output: &mut Output<O, E>,
+    ) -> Result<String, u8> {
+        let branch = format!("mw/deploy-{apply_id}");
+        let title = "chore: update millwright workflows";
+        let mut body = String::from(
+            "These workflow files are generated by `mw apply --pr` from the factory files. Do not edit them; change the factory files and run `mw apply` again.\n\n",
+        );
+        for file in files {
+            let verb = if file.text.is_some() {
+                "write"
+            } else {
+                "delete"
+            };
+            let _ = writeln!(body, "- {verb} `{}`", file.path);
+        }
+        let opened = block_on(pull::open(
+            client,
+            self.repo.owner(),
+            self.repo.name(),
+            &branch,
+            files,
+            title,
+            &body,
+        ));
+        match opened {
+            Ok(Ok(opened)) => {
+                output.hint(&format!("  Opened pull request {}", opened.url));
+                Ok(format!("pull request #{}", opened.number))
+            }
+            Ok(Err(error)) => {
+                output.diagnostic(&remote_failure(&error).0);
+                Err(INCOMPLETE)
+            }
+            Err(error) => {
+                output.diagnostic(
+                    &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
+                        .note(error.to_string()),
+                );
+                Err(RUNTIME)
             }
         }
     }
@@ -550,7 +781,19 @@ fn finish<O: Write, E: Write>(
         output.hint("  Fix what blocks them, then run `mw apply` again.");
         return BLOCKED;
     }
-    output.hint("  Next: `mw plan` should now show no changes.");
+    let wrote_files = reports.iter().any(|report| {
+        report.address.adapter() == actions::ADAPTER
+            && matches!(&report.outcome, Outcome::Done(note) if note.starts_with(actions::DIRECTORY))
+    });
+    if wrote_files {
+        output.hint(
+            "  Next: commit and merge the workflow files; they take effect on the default branch:",
+        );
+        output.hint("    git add .github/workflows && git commit -m \"chore: deploy factory\"");
+        output.hint("  (or run `mw apply --pr` to open the pull request for you)");
+    } else {
+        output.hint("  Next: `mw plan` should now show no changes.");
+    }
     0
 }
 

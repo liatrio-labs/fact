@@ -682,7 +682,7 @@ pub(crate) struct ApplyArgs {
     #[arg(long, value_name = "ADDRESS")]
     pub(crate) adopt: Vec<String>,
 
-    /// Commit generated files to a new branch and open a pull request. Not built yet.
+    /// Commit the generated workflow files to a new branch and open a pull request.
     #[arg(long)]
     pub(crate) pr: bool,
 

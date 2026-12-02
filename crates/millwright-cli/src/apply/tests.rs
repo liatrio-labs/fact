@@ -57,11 +57,20 @@ fn deps(fake: &FakeGitHub) -> AuthDeps {
 }
 
 fn apply(args: &[&str], factory: &str, fake: &FakeGitHub, prompter: &mut Script) -> Run {
-    let directory = factory_path(factory);
+    let mut line = args.to_vec();
+    line.push("--skip-local");
+    apply_files(&line, factory, fake, prompter)
+}
+
+fn apply_files(args: &[&str], factory: &str, fake: &FakeGitHub, prompter: &mut Script) -> Run {
+    apply_in(&factory_path(factory), args, fake, prompter)
+}
+
+fn apply_in(directory: &str, args: &[&str], fake: &FakeGitHub, prompter: &mut Script) -> Run {
     let mut line = vec![
         "mw",
         "--directory",
-        &directory,
+        directory,
         "--repo",
         "acme/web",
         "apply",
@@ -350,20 +359,225 @@ fn json_output_is_one_document_with_a_schema() {
     assert_eq!(document["summary"]["done"], 11);
 }
 
-#[test]
-fn pr_mode_is_not_built_yet() {
-    let github = fake();
-    let run = apply(&["--pr"], "factory", &github, &mut Script::none());
-    assert_eq!(run.code, 1);
-    assert_eq!(github.requests().len(), 0);
+fn workflow_names(directory: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(format!("{directory}/.github/workflows"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
 }
 
 #[test]
-fn skip_remote_writes_nothing() {
+fn skip_remote_writes_the_workflow_files_and_touches_nothing_remote() {
     let github = fake();
-    let run = apply(&["--skip-remote"], "factory", &github, &mut Script::none());
-    assert_eq!(run.code, 0);
-    assert_eq!(github.requests().len(), 0);
+    let directory = factory_path("factory");
+    let first = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    assert_eq!(github.requests().len(), 0, "no request is made");
+    assert_eq!(
+        workflow_names(&directory),
+        [
+            "mw-reconcile.yml",
+            "mw-signal.yml",
+            "mw-stage-coder.yml",
+            "mw-stage-planner.yml",
+            "mw-stage-reviewer.yml"
+        ]
+    );
+    assert!(first.out.contains("✓ create"), "{}", first.out);
+
+    let second = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(second.code, 0);
+    assert!(second.out.contains("No changes"), "{}", second.out);
+}
+
+#[test]
+fn skip_local_writes_no_file() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let run = apply_in(
+        &directory,
+        &["--yes", "--skip-local"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert_eq!(workflow_names(&directory).len(), 0);
+    assert!(github.labels().len() >= 10);
+}
+
+#[test]
+fn a_full_apply_creates_the_labels_and_writes_the_files() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let run = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert_eq!(workflow_names(&directory).len(), 5);
+    assert!(github.labels().len() >= 10);
+    let document = apply_in(
+        &directory,
+        &["--yes", "--json"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(document.code, 0);
+}
+
+#[test]
+fn a_hand_edited_workflow_is_reported_as_drift_and_restored() {
+    let github = fake();
+    let directory = factory_path("factory");
+    apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    let path = format!("{directory}/.github/workflows/mw-stage-coder.yml");
+    let text = std::fs::read_to_string(&path).expect("the workflow exists");
+    std::fs::write(
+        &path,
+        text.replace("timeout-minutes: 5", "timeout-minutes: 500"),
+    )
+    .expect("the file is written");
+
+    let run = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.out.contains("restore"), "{}", run.out);
+    let restored = std::fs::read_to_string(&path).expect("the workflow exists");
+    assert_eq!(restored, text);
+}
+
+#[test]
+fn a_workflow_that_mw_did_not_write_is_not_replaced_without_adopt() {
+    let github = fake();
+    let directory = factory_path("factory");
+    std::fs::create_dir_all(format!("{directory}/.github/workflows")).expect("directory");
+    let path = format!("{directory}/.github/workflows/mw-signal.yml");
+    std::fs::write(&path, "name: mine\non: push\njobs: {}\n").expect("file");
+
+    let refused = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(refused.code, 0, "{}\n{}", refused.out, refused.err);
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("file")
+            .contains("name: mine"),
+        "the file is untouched"
+    );
+    assert!(refused.out.contains("--adopt"), "{}", refused.out);
+
+    let adopted = apply_in(
+        &directory,
+        &["--yes", "--skip-remote", "--adopt", "workflow.mw-signal"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(adopted.code, 0, "{}\n{}", adopted.out, adopted.err);
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("file")
+            .starts_with("# Generated by millwright"),
+        "the file is replaced"
+    );
+}
+
+#[test]
+fn a_workflow_for_a_removed_stage_is_deleted() {
+    let github = fake();
+    let directory = factory_path("factory");
+    apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    let stale = format!("{directory}/.github/workflows/mw-stage-old.yml");
+    std::fs::write(
+        &stale,
+        "# Generated by millwright. Do not edit; change .millwright/agents/old.md and run `mw apply`.\n# mw:owned factory=acme-web stage=old source=.millwright/agents/old.md digest=sha256:00\nname: old\n",
+    )
+    .expect("file");
+    let run = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.out.contains("✓ delete"), "{}", run.out);
+    assert!(!std::path::Path::new(&stale).exists(), "the file is gone");
+}
+
+#[test]
+fn pr_opens_a_pull_request_with_the_files_and_leaves_the_working_tree_alone() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let run = apply_in(
+        &directory,
+        &["--yes", "--pr", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert_eq!(workflow_names(&directory).len(), 0);
+    let pulls = github.pulls();
+    assert_eq!(pulls.len(), 1, "{pulls:?}");
+    let files = github.branch_files(&pulls[0].head);
+    assert_eq!(files.len(), 5, "{files:?}");
+    assert!(
+        files
+            .iter()
+            .all(|(path, _)| path.starts_with(".github/workflows/mw-")),
+        "{files:?}"
+    );
+    assert!(run.err.contains("Opened pull request"), "{}", run.err);
+    assert!(run.out.contains("pull request #"), "{}", run.out);
+}
+
+#[test]
+fn offline_blocks_everything_but_a_files_only_apply() {
+    let github = fake();
+    let blocked = apply_files(
+        &["--yes", "--offline"],
+        "factory",
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(blocked.code, 7);
+    let directory = factory_path("factory");
+    let files = apply_in(
+        &directory,
+        &["--yes", "--offline", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(files.code, 0, "{}\n{}", files.out, files.err);
+    assert_eq!(workflow_names(&directory).len(), 5);
 }
 
 fn saved_plan(factory: &str, github: &FakeGitHub, name: &str) -> String {
@@ -397,7 +611,12 @@ fn saved_plan(factory: &str, github: &FakeGitHub, name: &str) -> String {
 fn a_saved_plan_that_still_matches_is_applied() {
     let github = fake();
     let path = saved_plan("factory", &github, "matches");
-    let run = yes(&["--plan", &path], "factory", &github);
+    let run = apply_files(
+        &["--yes", "--plan", &path],
+        "factory",
+        &github,
+        &mut Script::none(),
+    );
     fs::remove_file(&path).ok();
     assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
     assert_eq!(github.labels().len(), 11);
@@ -408,7 +627,12 @@ fn a_saved_plan_that_no_longer_matches_is_refused() {
     let github = fake();
     let path = saved_plan("factory", &github, "stale");
     github.put_label("mw:running", "ededed", "someone added this");
-    let run = yes(&["--plan", &path], "factory", &github);
+    let run = apply_files(
+        &["--yes", "--plan", &path],
+        "factory",
+        &github,
+        &mut Script::none(),
+    );
     fs::remove_file(&path).ok();
     assert_eq!(run.code, 9, "{}\n{}", run.out, run.err);
     assert!(run.err.contains("MW0603"), "{}", run.err);

@@ -2,7 +2,8 @@
 
 use std::fmt::Write as _;
 
-use millwright_adapters::plan::{Action, Change, FieldChange, Reason};
+use millwright_adapters::actions;
+use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
 use millwright_config::plan::{AgentShape, AuthorityChange, FactoryShape, WHY_STATUS, Write};
 use serde::Serialize;
 
@@ -180,9 +181,20 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
         ));
     }
     lines.push(String::new());
+    let (files, other): (Vec<&Change>, Vec<&Change>) = other
+        .into_iter()
+        .partition(|change| is_workflow(&change.address));
     if !other.is_empty() {
         lines.push("  Labels".to_owned());
         rows(&other, false, lines);
+        lines.push(String::new());
+    }
+    if !files.is_empty() {
+        lines.push(
+            "  Workflows (written to your working tree; commit and merge them to take effect)"
+                .to_owned(),
+        );
+        rows(&files, false, lines);
         lines.push(String::new());
     }
     if !drift.is_empty() {
@@ -198,12 +210,38 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
     }
 }
 
+fn is_workflow(address: &Address) -> bool {
+    address.adapter() == actions::ADAPTER
+}
+
 fn not_managed(model: &Model<'_>, lines: &mut Vec<String>) {
-    let names = &model.plan.not_managed;
-    if names.is_empty() {
+    let names: Vec<&Address> = model
+        .plan
+        .not_managed
+        .iter()
+        .filter(|address| !is_workflow(address))
+        .collect();
+    let others: Vec<&Address> = model
+        .plan
+        .not_managed
+        .iter()
+        .filter(|address| is_workflow(address))
+        .collect();
+    if names.is_empty() && others.is_empty() {
         return;
     }
     lines.push("  Not managed (ignored)".to_owned());
+    if !others.is_empty() {
+        lines.push(format!(
+            "    {} workflow {} in .github/workflows that mw did not write.",
+            others.len(),
+            if others.len() == 1 { "file" } else { "files" }
+        ));
+    }
+    if names.is_empty() {
+        lines.push(String::new());
+        return;
+    }
     let noun = if names.len() == 1 { "label" } else { "labels" };
     let verb = if names.len() == 1 { "exists" } else { "exist" };
     if model.verbose == 0 {
@@ -396,7 +434,17 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     for change in plan
         .changes
         .iter()
-        .filter(|change| change.action == Action::Adopt)
+        .filter(|change| change.action == Action::Adopt && is_workflow(&change.address))
+    {
+        lines.push(format!(
+            "Needs a decision: {} exists and mw did not write it. Run `mw apply` to replace it, or move it.",
+            change.address.name()
+        ));
+    }
+    for change in plan
+        .changes
+        .iter()
+        .filter(|change| change.action == Action::Adopt && !is_workflow(&change.address))
     {
         let name = change.address.name();
         let way = if name == model.shape.intake_label {

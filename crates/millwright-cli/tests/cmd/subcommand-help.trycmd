@@ -325,7 +325,7 @@ Options:
           adopts
 
       --pr
-          Commit generated files to a new branch and open a pull request. Not built yet
+          Commit the generated workflow files to a new branch and open a pull request
 
       --skip-local
           Change remote systems only; write no local files

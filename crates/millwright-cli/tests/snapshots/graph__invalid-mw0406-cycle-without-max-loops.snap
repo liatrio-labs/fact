@@ -119,7 +119,7 @@ error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.14",
+  "mw_version": "0.0.15",
   "directory": ".millwright/agents",
   "stages": [
     {
