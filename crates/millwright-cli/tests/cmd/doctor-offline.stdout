@@ -1,5 +1,6 @@
   ok    .millwright/agents valid (2 agents)
   skip  GitHub: checks skipped because of --offline
-  ok    limits: every limit that an agent sets is enforced by its adapter (emulated by mw: timeout for builder)
+  ok    limits: every limit that an agent sets is enforced by its adapter (emulated by mw: timeout
+        for builder)
 
 all checks passed.

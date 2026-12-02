@@ -52,6 +52,8 @@ auth:
 trigger: planner.done
 outputs:
   open-pr: { max: 1 }
+approval:
+  after: { wait-for: pr-merged }
 limits: { timeout: 10m }
 ---
 Build it for {{ item.title }}.
@@ -157,7 +159,10 @@ fn a_limit_that_the_provider_cannot_enforce_is_listed_as_unsupported() {
         .iter()
         .map(|finding| finding.code().id)
         .collect();
-    assert_eq!(ids, ["MW0415"], "validate rejects it before doctor runs");
+    assert!(
+        ids.contains(&"MW0415"),
+        "validate rejects it before doctor runs: {ids:?}"
+    );
     let builder = resolved.agents.first().expect("builder still resolves");
     let limits: Vec<_> = set_limits(builder)
         .into_iter()

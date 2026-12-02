@@ -72,7 +72,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -135,8 +136,8 @@ Global options:
       --color <WHEN>     When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
                          [default: auto] [possible values: auto, always, never]
       --no-input         Never prompt. Also set when CI is set [env: MW_NO_INPUT=]
-      --offline          Make no network requests. Commands that need the network exit 7 [env:
-                         MW_OFFLINE=]
+      --offline          Make no network requests. Commands that need it exit 7; `doctor` and
+                         `validate` skip those steps [env: MW_OFFLINE=]
   -y, --yes              Answer yes to confirmations
   -q, --quiet            Print only errors and results
   -v, --verbose...       More detail on stderr. Repeat for more (-vv includes HTTP request lines)

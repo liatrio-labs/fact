@@ -60,8 +60,18 @@ fn validate(case: &str, policy_file: &str) -> Command {
     command
         .current_dir(factory(case))
         .args(["--repo", "acme/web", "validate", "--policy"])
-        .arg(policy(policy_file));
+        .arg(relative_policy(case, policy_file));
     command
+}
+
+/// The policy as a path from the factory, so a note that names it wraps the same on every checkout.
+fn relative_policy(case: &str, name: &str) -> PathBuf {
+    let up = case.split('/').count() + 5;
+    let mut path = PathBuf::new();
+    for _ in 0..up {
+        path.push("..");
+    }
+    path.join("millwright-cli/tests/fixtures/policy").join(name)
 }
 
 fn json(command: &mut Command, code: i32) -> serde_json::Value {

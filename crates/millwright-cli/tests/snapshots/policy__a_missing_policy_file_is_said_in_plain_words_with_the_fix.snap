@@ -8,5 +8,6 @@ validate: 0 errors, 1 warning in 1 file (<time>)
 --- stderr
 warning[MW0502]: policy file not found: no-such-policy.md
  |
- = help: check the path that you gave to --policy, or write `owner/name//path` for a file in a repository
+ = help: check the path that you gave to --policy, or write `owner/name//path` for a file in a
+         repository
  = help: for the long form, run `mw explain MW0502`

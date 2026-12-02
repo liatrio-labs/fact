@@ -62,7 +62,8 @@ warning[MW0412]: trigger cycle coder → reviewer → coder has an agent without
 1 | ---
   | ^^^
   |
-  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `coder.md`
   = help: for the long form, run `mw explain MW0412`
 warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent without team-set limits
@@ -71,7 +72,8 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent with
 1 | ---
   | ^^^
   |
-  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `reviewer.md`
   = help: for the long form, run `mw explain MW0412`
 
@@ -91,7 +93,8 @@ warning[MW0412]: trigger cycle coder → reviewer → coder has an agent without
 1 | ---
   | ^^^
   |
-  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `coder.md`
   = help: for the long form, run `mw explain MW0412`
 warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent without team-set limits
@@ -100,7 +103,8 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent with
 1 | ---
   | ^^^
   |
-  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `reviewer.md`
   = help: for the long form, run `mw explain MW0412`
 
@@ -124,7 +128,8 @@ warning[MW0412]: trigger cycle coder → reviewer → coder has an agent without
 1 | ---
   | ^^^
   |
-  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `coder.md`
   = help: for the long form, run `mw explain MW0412`
 warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent without team-set limits
@@ -133,14 +138,15 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent with
 1 | ---
   | ^^^
   |
-  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `reviewer.md`
   = help: for the long form, run `mw explain MW0412`
 
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -354,7 +360,8 @@ warning[MW0412]: trigger cycle coder → reviewer → coder has an agent without
 1 | ---
   | ^^^
   |
-  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `coder.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `coder.md`
   = help: for the long form, run `mw explain MW0412`
 warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent without team-set limits
@@ -363,6 +370,7 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent with
 1 | ---
   | ^^^
   |
-  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget 5usd, cooldown 1m)
+  = note: `reviewer.md` sets no `limits`; built-in defaults apply (timeout 30m, max-turns 50, budget
+          5usd, cooldown 1m)
   = help: set `limits` in `reviewer.md`
   = help: for the long form, run `mw explain MW0412`

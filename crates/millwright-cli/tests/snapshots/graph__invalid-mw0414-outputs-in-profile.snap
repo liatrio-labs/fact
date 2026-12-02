@@ -1,6 +1,6 @@
 ---
 source: crates/millwright-cli/tests/graph.rs
-expression: "every_format(&fixture(\"invalid\", &case))"
+expression: drawn
 ---
 $ mw graph --format text --settings  (exit 3)
 --- stderr
@@ -10,7 +10,8 @@ error[MW0414]: `outputs` cannot be set in profile `fast`
 5 |     outputs:
   |     ^^^^^^^
   |
-  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it in the agent file
+  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it
+          in the agent file
   = help: for the long form, run `mw explain MW0414`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -21,7 +22,8 @@ error[MW0414]: `outputs` cannot be set in profile `fast`
 5 |     outputs:
   |     ^^^^^^^
   |
-  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it in the agent file
+  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it
+          in the agent file
   = help: for the long form, run `mw explain MW0414`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -32,7 +34,8 @@ error[MW0414]: `outputs` cannot be set in profile `fast`
 5 |     outputs:
   |     ^^^^^^^
   |
-  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it in the agent file
+  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it
+          in the agent file
   = help: for the long form, run `mw explain MW0414`
 
 $ mw graph --format json --settings  (exit 3)
@@ -43,5 +46,6 @@ error[MW0414]: `outputs` cannot be set in profile `fast`
 5 |     outputs:
   |     ^^^^^^^
   |
-  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it in the agent file
+  = help: `outputs` is never inherited, so every agent's writes are visible in its own file; set it
+          in the agent file
   = help: for the long form, run `mw explain MW0414`

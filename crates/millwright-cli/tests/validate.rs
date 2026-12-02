@@ -151,7 +151,6 @@ fn no_factory_directory_above_the_repository_is_mw0423() {
 fn flags_for_later_layers_exit_one_as_not_yet_implemented() {
     for flags in [
         &["validate", "--locked"][..],
-        &["validate", "--rule", "MW0402"],
         &["validate", "--watch"],
         &["validate", "--format", "sarif"],
     ] {
@@ -290,4 +289,73 @@ fn a_cycle_without_team_set_limits_warns_and_strict_fails() {
         .args(["validate", "--strict"])
         .assert()
         .code(3);
+}
+
+#[test]
+fn rule_shows_only_the_findings_of_that_rule() {
+    let lint = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../millwright-config/tests/fixtures/lint/mw-s001/fail-anyone-comments-and-web-fetch",
+    );
+    let both = mw()
+        .current_dir(&lint)
+        .args(["--repo", "acme/web", "validate"])
+        .assert()
+        .code(3)
+        .get_output()
+        .clone();
+    let both = String::from_utf8_lossy(&both.stderr).into_owned();
+    assert!(
+        both.contains("MW-S001") && both.contains("MW-S011"),
+        "{both}"
+    );
+
+    mw().current_dir(&lint)
+        .args(["--repo", "acme/web", "validate", "--rule", "mw-s001"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("error[MW-S001]"))
+        .stderr(predicate::str::contains("MW-S011").not())
+        .stdout(predicate::str::starts_with(
+            "validate: 1 error, 0 warnings in 2 files (",
+        ));
+
+    mw().current_dir(&lint)
+        .args(["--repo", "acme/web", "validate", "--rule", "MW-S011"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning[MW-S011]"))
+        .stderr(predicate::str::contains("error[MW-S001]").not());
+
+    mw().current_dir(&lint)
+        .args(["--repo", "acme/web", "validate", "--rule", "MW0402"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("MW-S001").not())
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 0 warnings in 2 files (",
+        ));
+}
+
+#[test]
+fn an_unknown_rule_exits_two_and_suggests_the_closest() {
+    mw().current_dir(fixture("valid", "minimal"))
+        .args(["validate", "--rule", "MW0420"])
+        .assert()
+        .success();
+    mw().current_dir(fixture("valid", "minimal"))
+        .args(["validate", "--rule", "MW-S01"])
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(predicate::str::contains("unknown rule `MW-S01`"))
+        .stderr(predicate::str::contains("did you mean"));
+}
+
+#[test]
+fn a_rule_filter_never_hides_a_factory_that_could_not_be_read() {
+    mw().current_dir(fixture("valid", "minimal"))
+        .args(["validate", "--dir", "no-such-factory", "--rule", "MW0402"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("error[MW0423]"));
 }

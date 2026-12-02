@@ -30,7 +30,8 @@ error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret r
   |                    ^^^^^^^^^^^^^^^
   |
   = note: mw cannot tell a secret name from a secret value, so it refuses both
-  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and store the value with `mw secrets set NAME`
+  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and
+          store the value with `mw secrets set NAME`
   = help: for the long form, run `mw explain MW0201`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -45,7 +46,8 @@ error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret r
   |                    ^^^^^^^^^^^^^^^
   |
   = note: mw cannot tell a secret name from a secret value, so it refuses both
-  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and store the value with `mw secrets set NAME`
+  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and
+          store the value with `mw secrets set NAME`
   = help: for the long form, run `mw explain MW0201`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -64,13 +66,14 @@ error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret r
   |                    ^^^^^^^^^^^^^^^
   |
   = note: mw cannot tell a secret name from a secret value, so it refuses both
-  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and store the value with `mw secrets set NAME`
+  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and
+          store the value with `mw secrets set NAME`
   = help: for the long form, run `mw explain MW0201`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -146,5 +149,6 @@ error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret r
   |                    ^^^^^^^^^^^^^^^
   |
   = note: mw cannot tell a secret name from a secret value, so it refuses both
-  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and store the value with `mw secrets set NAME`
+  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and
+          store the value with `mw secrets set NAME`
   = help: for the long form, run `mw explain MW0201`

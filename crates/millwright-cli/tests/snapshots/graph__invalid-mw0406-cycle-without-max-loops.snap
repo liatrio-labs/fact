@@ -62,8 +62,10 @@ error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
 4 | trigger: [planner.done, reviewer.changes-requested]
   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested` starting `coder`
-  = help: bound one edge: in `coder.md`, write that trigger as `{ on: reviewer.changes-requested, max-loops: 3 }`
+  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested`
+          starting `coder`
+  = help: bound one edge: in `coder.md`, write that trigger as
+          `{ on: reviewer.changes-requested, max-loops: 3 }`
   = help: for the long form, run `mw explain MW0406`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -82,8 +84,10 @@ error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
 4 | trigger: [planner.done, reviewer.changes-requested]
   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested` starting `coder`
-  = help: bound one edge: in `coder.md`, write that trigger as `{ on: reviewer.changes-requested, max-loops: 3 }`
+  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested`
+          starting `coder`
+  = help: bound one edge: in `coder.md`, write that trigger as
+          `{ on: reviewer.changes-requested, max-loops: 3 }`
   = help: for the long form, run `mw explain MW0406`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -106,14 +110,16 @@ error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
 4 | trigger: [planner.done, reviewer.changes-requested]
   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested` starting `coder`
-  = help: bound one edge: in `coder.md`, write that trigger as `{ on: reviewer.changes-requested, max-loops: 3 }`
+  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested`
+          starting `coder`
+  = help: bound one edge: in `coder.md`, write that trigger as
+          `{ on: reviewer.changes-requested, max-loops: 3 }`
   = help: for the long form, run `mw explain MW0406`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -327,6 +333,8 @@ error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
 4 | trigger: [planner.done, reviewer.changes-requested]
   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested` starting `coder`
-  = help: bound one edge: in `coder.md`, write that trigger as `{ on: reviewer.changes-requested, max-loops: 3 }`
+  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested`
+          starting `coder`
+  = help: bound one edge: in `coder.md`, write that trigger as
+          `{ on: reviewer.changes-requested, max-loops: 3 }`
   = help: for the long form, run `mw explain MW0406`

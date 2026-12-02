@@ -61,8 +61,10 @@ error[MW0405]: `a` is never started
 4 | trigger: { on: b.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `a.md`
   = help: for the long form, run `mw explain MW0405`
 error[MW0405]: `b` is never started
  --> .millwright/agents/b.md:4:1
@@ -70,8 +72,10 @@ error[MW0405]: `b` is never started
 4 | trigger: { on: a.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `b.md`
   = help: for the long form, run `mw explain MW0405`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -89,8 +93,10 @@ error[MW0405]: `a` is never started
 4 | trigger: { on: b.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `a.md`
   = help: for the long form, run `mw explain MW0405`
 error[MW0405]: `b` is never started
  --> .millwright/agents/b.md:4:1
@@ -98,8 +104,10 @@ error[MW0405]: `b` is never started
 4 | trigger: { on: a.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `b.md`
   = help: for the long form, run `mw explain MW0405`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -121,8 +129,10 @@ error[MW0405]: `a` is never started
 4 | trigger: { on: b.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `a.md`
   = help: for the long form, run `mw explain MW0405`
 error[MW0405]: `b` is never started
  --> .millwright/agents/b.md:4:1
@@ -130,14 +140,16 @@ error[MW0405]: `b` is never started
 4 | trigger: { on: a.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `b.md`
   = help: for the long form, run `mw explain MW0405`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -346,8 +358,10 @@ error[MW0405]: `a` is never started
 4 | trigger: { on: b.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `a.md`
   = help: for the long form, run `mw explain MW0405`
 error[MW0405]: `b` is never started
  --> .millwright/agents/b.md:4:1
@@ -355,6 +369,8 @@ error[MW0405]: `b` is never started
 4 | trigger: { on: a.done, max-loops: 2 }
   | ^^^^^^^
   |
-  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
-  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or
+          `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or
+          remove `b.md`
   = help: for the long form, run `mw explain MW0405`

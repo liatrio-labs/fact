@@ -376,12 +376,16 @@ fn reference_of(found: millwright_config::references::SecretRef) -> Reference {
 
 fn print_human<O: Write, E: Write>(report: &Report, output: &mut Output<O, E>) {
     for check in &report.checks {
-        output.result(&format!("  {:<6}{}", check.status.as_str(), check.summary));
+        output.result_hanging(
+            &format!("  {:<6}", check.status.as_str()),
+            8,
+            &check.summary,
+        );
         for note in &check.notes {
-            output.result(&format!("        note: {note}"));
+            output.result_hanging("        note: ", 14, note);
         }
         for fix in &check.fix {
-            output.result(&format!("        fix: {fix}"));
+            output.result_hanging("        fix: ", 13, fix);
         }
         if let Some(rule) = check.rule {
             output.result(&format!("        see: mw explain {rule}"));
