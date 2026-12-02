@@ -157,7 +157,7 @@ pub trait AgentProvider: Provider {
 Slice 13 puts the neutral half of the traits in `crates/millwright-adapters` (`capability`, `model`, and `provider` modules). The code differs from the sketch in these ways:
 
 - `Provider` has `id`, `kind`, and `capabilities`, and a provided method `require(capability)`. `require` turns the declared level into `Ok`, `ProviderError::Manual`, or `ProviderError::Unsupported`. An adapter calls `require` before each operation that a capability covers. `requires` and `validate` come with the slices that need them.
-- `Reconcile::desired` takes no factory yet, `observe` takes no context, and `diff` is a free function in `model`. `diff` returns creates and updates only. It never returns a delete.
+- `Reconcile::desired` takes no factory yet, `observe` takes no context, and `diff` is a free function in `model`. `observe` returns each resource with an `Ownership` (`Mine` when a marker or the inventory proves that mw created it, else `Foreign`). `diff` returns creates and updates for resources that do not exist or that mw owns. It never returns a delete, and it never updates a `Foreign` resource: it lists the address as foreign, and plan shows a conflict. `apply` refuses to change a resource that mw did not create.
 - `CapabilitySet` must hold a level for each capability of its kind, and no other level. `CapabilitySet::new` rejects a table that does not.
 - `EventsPush` applies to repository adapters only.
 - `RepositoryProvider::open_pr` returns the open pull request of a branch if one exists. `CoordinationProvider::comment_trust` returns `Untrusted` for every comment when `intake.permission` is not available.

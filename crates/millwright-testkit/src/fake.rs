@@ -17,9 +17,10 @@ use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, CapabilitySet, Change,
     Check, CheckState, Comment, CoordinationProvider, Dispatch, Event, EventProvider,
     GeneratedFile, Handoff, HandoffRef, HookAction, JobEnv, JobPlan, JobRole, NewPullRequest,
-    Permission, PrRef, PrState, Provider, ProviderError, ProviderKind, PullRequest, RawEvent,
-    Reconcile, RenderInput, RepositoryProvider, Resource, Review, RunCx, RunRef, RunStatus, Stage,
-    StageMarker, Task, TaskContext, TaskId, TaskRecord, TaskSummary, Trust, WriteAccess,
+    Observed, Ownership, Permission, PrRef, PrState, Provider, ProviderError, ProviderKind,
+    PullRequest, RawEvent, Reconcile, RenderInput, RepositoryProvider, Resource, Review, RunCx,
+    RunRef, RunStatus, Stage, StageMarker, Task, TaskContext, TaskId, TaskRecord, TaskSummary,
+    Trust, WriteAccess,
 };
 
 use crate::conformance::{AgentFixtures, CoordinationFixtures, EventsFixtures, RepositoryFixtures};
@@ -46,7 +47,7 @@ fn raw(name: &str, fields: &[(&str, &str)]) -> RawEvent {
 #[derive(Debug)]
 struct ResourceStore {
     desired: Vec<Resource>,
-    actual: Mutex<BTreeMap<String, String>>,
+    actual: Mutex<BTreeMap<String, (String, Ownership)>>,
 }
 
 impl ResourceStore {
@@ -63,26 +64,43 @@ impl ResourceStore {
         }
     }
 
-    fn observe(&self, want: &[Resource]) -> Vec<Resource> {
+    fn seed_foreign(&self, address: &str, body: &str) {
+        locked(&self.actual).insert(address.to_owned(), (body.to_owned(), Ownership::Foreign));
+    }
+
+    fn observe(&self, want: &[Resource]) -> Vec<Observed> {
         let actual = locked(&self.actual);
         want.iter()
             .filter_map(|wanted| {
-                actual.get(&wanted.address).map(|body| Resource {
-                    address: wanted.address.clone(),
-                    body: body.clone(),
-                })
+                actual
+                    .get(&wanted.address)
+                    .map(|(body, ownership)| Observed {
+                        resource: Resource {
+                            address: wanted.address.clone(),
+                            body: body.clone(),
+                        },
+                        ownership: *ownership,
+                    })
             })
             .collect()
     }
 
-    fn apply(&self, change: &Change) -> Applied {
+    fn apply(&self, change: &Change) -> Result<Applied, ProviderError> {
         let resource = change.resource();
         let mut actual = locked(&self.actual);
-        if actual.get(&resource.address) == Some(&resource.body) {
-            return Applied::Unchanged;
+        match actual.get(&resource.address) {
+            Some((_, Ownership::Foreign)) => Err(ProviderError::Refused {
+                reason: format!("`{}` was not created by mw", resource.address),
+            }),
+            Some((body, Ownership::Mine)) if *body == resource.body => Ok(Applied::Unchanged),
+            _ => {
+                actual.insert(
+                    resource.address.clone(),
+                    (resource.body.clone(), Ownership::Mine),
+                );
+                Ok(Applied::Changed)
+            }
         }
-        actual.insert(resource.address.clone(), resource.body.clone());
-        Applied::Changed
     }
 }
 
@@ -93,6 +111,13 @@ macro_rules! provider_impl {
             #[must_use]
             pub fn new() -> Self {
                 Self::with_capabilities(CapabilitySet::uniform($kind, CapabilityLevel::Native))
+            }
+
+            /// Put a resource at `address` that mw did not create.
+            #[must_use]
+            pub fn with_foreign_resource(self, address: &str, body: &str) -> Self {
+                self.resources.seed_foreign(address, body);
+                self
             }
 
             /// A fake that declares `level` for one capability and `native` for the rest.
@@ -130,14 +155,14 @@ macro_rules! provider_impl {
                 Ok(self.resources.desired.clone())
             }
 
-            async fn observe(&self, want: &[Resource]) -> Result<Vec<Resource>, ProviderError> {
+            async fn observe(&self, want: &[Resource]) -> Result<Vec<Observed>, ProviderError> {
                 self.require(Capability::DriftRead)?;
                 Ok(self.resources.observe(want))
             }
 
             async fn apply(&self, change: &Change) -> Result<Applied, ProviderError> {
                 self.require(Capability::Provision)?;
-                Ok(self.resources.apply(change))
+                self.resources.apply(change)
             }
         }
     };

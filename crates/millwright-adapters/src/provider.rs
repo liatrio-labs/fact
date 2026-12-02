@@ -7,9 +7,9 @@
 use crate::capability::{Capability, CapabilityLevel, CapabilitySet, ProviderKind};
 use crate::model::{
     Actor, AgentStage, Applied, Change, Check, Comment, Dispatch, Event, GeneratedFile, Handoff,
-    HandoffRef, HookAction, JobEnv, NewPullRequest, Permission, PrRef, ProviderError, PullRequest,
-    RawEvent, RenderInput, Resource, Review, RunCx, RunRef, RunStatus, StageMarker, Task,
-    TaskContext, TaskId, TaskRecord, TaskSummary, Trust,
+    HandoffRef, HookAction, JobEnv, NewPullRequest, Observed, Permission, PrRef, ProviderError,
+    PullRequest, RawEvent, RenderInput, Resource, Review, RunCx, RunRef, RunStatus, StageMarker,
+    Task, TaskContext, TaskId, TaskRecord, TaskSummary, Trust,
 };
 
 /// Common to all adapters.
@@ -49,10 +49,13 @@ pub trait Reconcile: Provider {
     /// The resources this adapter wants. Pure.
     fn desired(&self) -> Result<Vec<Resource>, ProviderError>;
 
-    /// Read the current content at the addresses in `want`. Needs `drift.read`.
-    async fn observe(&self, want: &[Resource]) -> Result<Vec<Resource>, ProviderError>;
+    /// Read the current content at the addresses in `want`, with the proof of who made each
+    /// resource: an ownership marker or an inventory entry makes it `Mine`, anything else is
+    /// `Foreign`. Needs `drift.read`.
+    async fn observe(&self, want: &[Resource]) -> Result<Vec<Observed>, ProviderError>;
 
-    /// Apply one change. Applying an already-applied change is a no-op. Needs `provision`.
+    /// Apply one change. Applying an already-applied change is a no-op. Refuses to change a
+    /// resource that mw did not create. Needs `provision`.
     async fn apply(&self, change: &Change) -> Result<Applied, ProviderError>;
 }
 

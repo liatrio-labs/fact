@@ -227,3 +227,47 @@ fn a_check_is_skipped_only_when_a_capability_it_needs_is_refused() {
         ]
     );
 }
+
+#[test]
+fn a_resource_that_mw_did_not_create_is_reported_and_never_changed() {
+    use millwright_adapters::{Applied, Change, Diff, Ownership, Reconcile, block_on, diff};
+
+    let fake = FakeRepository::new();
+    let want = fake.desired().expect("desired");
+    let address = want[0].address.clone();
+    let fake = fake.with_foreign_resource(&address, "somebody else's content");
+
+    let have = block_on(fake.observe(&want))
+        .expect("runs")
+        .expect("observe");
+    assert_eq!(have.len(), 1);
+    assert_eq!(have[0].ownership, Ownership::Foreign);
+
+    assert_eq!(
+        diff(&want, &have),
+        Diff {
+            changes: vec![],
+            foreign: vec![address.clone()],
+        }
+    );
+
+    for change in [
+        Change::Update(want[0].clone()),
+        Change::Create(want[0].clone()),
+    ] {
+        assert!(matches!(
+            block_on(fake.apply(&change)).expect("runs"),
+            Err(ProviderError::Refused { .. })
+        ));
+    }
+    let after = block_on(fake.observe(&want))
+        .expect("runs")
+        .expect("observe");
+    assert_eq!(after, have);
+
+    let mine = FakeRepository::new();
+    assert_eq!(
+        block_on(mine.apply(&Change::Create(want[0].clone()))).expect("runs"),
+        Ok(Applied::Changed)
+    );
+}
