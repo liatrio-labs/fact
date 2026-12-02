@@ -1,0 +1,12 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+Flow: unchanged
+
+No changes. acme/web already matches the factory files.
+
+  Not managed (ignored)
+    2 labels exist that mw did not create. `--verbose` lists them.
+
+Plan: 0 to create, 0 to change, 0 to delete.

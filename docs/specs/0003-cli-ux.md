@@ -172,6 +172,8 @@ Flags:
 | `--exit-code` | Exit `8` when there are changes, `0` when none. |
 | `--format <human\|json\|markdown>` | `markdown` is for posting as a PR comment. |
 
+In v0.1 the plan covers labels only, so the file and app resources of the sample below are not built yet. `--diff` is accepted and changes nothing until files are planned, and `--staged --item` is not built yet.
+
 ```text
 $ mw plan
   Validated .millwright/agents (3 agents, 4 files) in 11 ms

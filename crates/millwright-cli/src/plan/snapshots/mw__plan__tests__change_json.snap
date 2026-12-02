@@ -1,0 +1,186 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: versionless(&out)
+---
+{
+  "authority_baseline": "default_branch",
+  "authority_changes": [
+    {
+      "after": "12usd",
+      "agent": "coder",
+      "before": "8usd",
+      "location": {
+        "column": 40,
+        "line": 13,
+        "path": ".millwright/agents/coder.md"
+      },
+      "path": "limits.budget"
+    },
+    {
+      "after": "1",
+      "agent": "reviewer",
+      "before": null,
+      "location": {
+        "column": 17,
+        "line": 11,
+        "path": ".millwright/agents/reviewer.md"
+      },
+      "path": "outputs.add-labels.max"
+    },
+    {
+      "after": "[needs-tests]",
+      "agent": "reviewer",
+      "before": null,
+      "location": {
+        "column": 25,
+        "line": 11,
+        "path": ".millwright/agents/reviewer.md"
+      },
+      "path": "outputs.add-labels.labels"
+    }
+  ],
+  "changes": [
+    {
+      "action": "update",
+      "address": "github-issues.label.mw:stage:coder",
+      "fields": [
+        {
+          "after": "Task is at agent coder (managed by millwright)",
+          "before": "edited by hand",
+          "path": "description"
+        }
+      ],
+      "help": [],
+      "reason": "drift",
+      "why": [
+        "stage marker"
+      ]
+    },
+    {
+      "action": "update",
+      "address": "github-issues.label.mw:stage:reviewer",
+      "fields": [
+        {
+          "after": "fbca04",
+          "before": "000000",
+          "path": "color"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "stage marker"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.mw:stage:queued",
+      "fields": [
+        {
+          "after": "c5def5",
+          "before": null,
+          "path": "color"
+        },
+        {
+          "after": "Task waits for a free slot (managed by millwright)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "mw:stage:queued",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "drift",
+      "why": [
+        "queued tasks"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.mw",
+      "fields": [
+        {
+          "after": "Used by the factory (managed by millwright)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "mw",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "coder: open-pr labels"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.needs-tests",
+      "fields": [
+        {
+          "after": "Used by the factory (managed by millwright)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "needs-tests",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "reviewer: add-labels allowlist"
+      ]
+    },
+    {
+      "action": "delete",
+      "address": "github-issues.label.mw:stage:legacy",
+      "fields": [],
+      "help": [],
+      "reason": "removed",
+      "why": []
+    }
+  ],
+  "diagnostics": [],
+  "flow": "intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done",
+  "graph_changed": false,
+  "graph_digest": "sha256:bbd8737e3a3086cfe6fe303ff26467abaadcb8112024eada0073cf7f7817c366",
+  "mw_version": "[version]",
+  "not_managed": [
+    "github-issues.label.bug",
+    "github-issues.label.enhancement"
+  ],
+  "observed": {
+    "github-issues.label.factory": "sha256:9b001fc35f44ca2dea9f886d4a384ee78e14b6770b729fac8e68c3ab852a93ef",
+    "github-issues.label.mw:done": "sha256:9f3ae4905a1d05cd889c545e9a8fe4c8817a47dece0a11d0ab2fa3a5148e51ef",
+    "github-issues.label.mw:failed": "sha256:0f0c8d1ddbf61f8373da17335469d3d668663e3764d121e42fe66d236c9b3047",
+    "github-issues.label.mw:paused": "sha256:41c6966ea9f4848652574b50d7ad18cd6169be7f0bec1056702938b643408daf",
+    "github-issues.label.mw:running": "sha256:b63c1a87d2e59855da215c6a7284cbb1db3c261e6fd5db281585cdce8ede4733",
+    "github-issues.label.mw:stage:coder": "sha256:fb9a72ee22f82c030612a27a73d4728df64ba461e2847bed56a0d8caa1466c6b",
+    "github-issues.label.mw:stage:planner": "sha256:1412c5d7c67b0e68e232c77d96e2857a33ff4b6dfecb24d571c6f0f5307d3f36",
+    "github-issues.label.mw:stage:reviewer": "sha256:edf4961f657fc20f466c6201afa7d08fab0851f23b992c07f94db2e2a97b95d1",
+    "github-issues.label.mw:waiting": "sha256:254ebc165d035853341f7124e3e10761f0beed059234e69fd558f80df53f9d1b"
+  },
+  "observed_at": "2026-12-02T00:40:12Z",
+  "permission_changes": [],
+  "repository": "acme/web",
+  "schema": "mw.plan/v1",
+  "summary": {
+    "adopt": 0,
+    "blocked": 0,
+    "create": 3,
+    "delete": 1,
+    "manual": 0,
+    "reclaim": 0,
+    "release": 0,
+    "update": 2
+  }
+}

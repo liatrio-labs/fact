@@ -11,6 +11,7 @@ mod explain;
 mod graph;
 mod init;
 mod output;
+mod plan;
 mod policy;
 mod schema;
 mod validate;

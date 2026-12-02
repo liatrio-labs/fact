@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":77,\"full_name\":\"acme/web\",\"default_branch\":\"main\",\"private\":true,\"visibility\":\"private\",\"archived\":false,\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/ref/mw/inventory"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/labels?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"name\":\"factory\",\"color\":\"ededed\",\"description\":\"Issues for the factory\"},{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"enhancement\",\"color\":\"a2eeef\",\"description\":\"New feature\"}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.millwright/agents?ref=main"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
+    }
+  ]
+}

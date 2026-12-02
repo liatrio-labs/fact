@@ -1,0 +1,40 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+## mw plan for `acme/web`
+
+**Flow:** `intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done`
+
+### Authority changes (review these first)
+
+| Agent | Setting | Before | After |
+| --- | --- | --- | --- |
+| coder | `limits.budget` | `8usd` | `12usd` |
+| reviewer | `outputs.add-labels.max` | none | `1` |
+| reviewer | `outputs.add-labels.labels` | none | `[needs-tests]` |
+
+### Changes
+
+```text
+mw will make these changes to acme/web:
+
+  Labels
+  ~ update   label mw:stage:reviewer
+               color  "000000" → "fbca04"
+  + create   label mw                (coder: open-pr labels)
+  + create   label needs-tests       (reviewer: add-labels allowlist)
+  - delete   label mw:stage:legacy   the files no longer want it
+
+  Drift (changed outside mw; apply restores the declared state)
+  ~ restore  label mw:stage:coder
+               description  "edited by hand" → "Task is at agent coder (managed by millwright)"
+  + recreate label mw:stage:queued   #C5DEF5
+
+  Not managed (ignored)
+    2 labels exist that mw did not create. `--verbose` lists them.
+
+Plan: 3 to create, 2 to change, 1 to delete.
+
+Next: mw apply
+```
