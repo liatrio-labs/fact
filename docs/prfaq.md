@@ -2,17 +2,17 @@
 
 #### App developers on small teams can connect the task tracker and coding agents they already use, and review the factory as code.
 
-DENVER, Colorado (Liatrio blog), April 13, 2027. Liatrio today released millwright, an open-source command-line tool for teams that use AI coding agents. A software factory is the pipeline of AI agents, events, and human approvals that turns a task into merged code. With millwright, a team defines its factory as code: a YAML file plus Markdown prompt files. The team keeps the tools it has. Tasks stay in its tracker, for example Linear, Jira, or GitHub Issues. Events come from its existing CI or webhooks. The agents are the ones the team already pays for, for example Cursor or Claude. The `mw` command shows each change to the factory before it happens, then wires those systems together. millwright adds no new control plane. It has no server and no daemon, and it keeps factory state in the systems the team already uses.
+DENVER, Colorado (Liatrio blog), April 13, 2027. Liatrio today released millwright, an open-source command-line tool for teams that use AI coding agents. A software factory is the pipeline of AI agents, events, and human approvals that turns a task into merged code. With millwright, a team defines its factory as code: one Markdown file for each agent. The team keeps the tools it has. Tasks stay in its tracker, for example Linear, Jira, or GitHub Issues. Events come from its existing CI or webhooks. The agents are the ones the team already pays for, for example Cursor or Claude. The `mw` command shows each change to the factory before it happens, then wires those systems together. millwright adds no new control plane. It has no server and no daemon, and it keeps factory state in the systems the team already uses.
 
 Today, each team builds its software factory by hand. A developer connects a task tracker, CI jobs, an agent vendor, a bot account, secrets, and prompts. That wiring lives in vendor dashboards, scripts, and the memory of the person who set it up. The dashboard parts never go through code review. Over time, the setup drifts away from what the team thinks it runs. A platform team that wants guardrails has no single definition to read or check. Vendor tools do not fix this. Each vendor configures its own agents in its own way. Cursor Automations has no public API to create an automation, so teams click through a web page.
 
-millwright treats the factory as infrastructure code. The file `millwright.yaml` declares where tasks are tracked, which events start work, which agents do the work, and the stages in order. Each stage is a deterministic step, an agent, or a human. Each agent stage has its own prompt file. For example, a developer moves a task to "Ready" in the tracker. A plan agent writes a spec. A code agent opens a pull request. A review agent comments on the pull request. A human merges it.
+millwright treats the factory as infrastructure code. A directory of Markdown files defines the factory, with one file for each agent. The frontmatter of each file names the agent's provider and model, the event that starts it, the writes it can make, its limits, and the human approvals around it. The body of the file is the prompt. An optional `_factory.md` file declares where tasks are tracked and holds shared defaults. millwright reads the triggers in the files and shows the flow as a graph. For example, a developer moves a task to "Ready" in the tracker. A plan agent writes a spec. A code agent opens a pull request. A review agent comments on the pull request. A human merges it.
 
-The command `mw apply` sets up the wiring in the team's existing systems. It creates a bot identity for the factory and stores its keys as secrets in those systems. The YAML file holds secret names, never secret values. Where the event source needs job files, `mw apply` writes small jobs that only call `mw`. millwright marks each resource that it creates, and it never deletes a resource that it did not create. A security lint checks each stage. It flags a stage that combines access to private data, untrusted input, and a path to send data out.
+The command `mw apply` sets up the wiring in the team's existing systems. It creates a bot identity for the factory and stores its keys as secrets in those systems. The agent files hold secret names, never secret values. Where the event source needs job files, `mw apply` writes small jobs that only call `mw`. millwright marks each resource that it creates, and it never deletes a resource that it did not create. An agent cannot write to your systems directly. It proposes writes, and millwright applies only the writes that the agent's file allows. A security lint checks each agent file. It flags an agent that combines access to private data, untrusted input, and a path to send data out.
 
 Today, teams use hand-written scripts, a single vendor's automation settings, or tools tied to one platform. GitHub Agentic Workflows works only inside GitHub. OpenAI Symphony is a service that you host, and it runs only Codex agents. millwright puts the whole factory in one vendor-neutral definition. It connects the tracker, the event source, and the agents that the team picked, and it runs nothing of its own.
 
-"A team's agent pipeline is code, but today it is spread across dashboards that nobody reviews," said Casey Lee, CTO of Liatrio. "We built millwright so the factory is defined as code that the team can read. A change to a prompt or a stage gets the same review as any other change. It uses the systems you already have, and there is no new server to run."
+"A team's agent pipeline is code, but today it is spread across dashboards that nobody reviews," said Casey Lee, CTO of Liatrio. "We built millwright so the factory is defined as code that the team can read. A change to a prompt or an agent gets the same review as any other change. It uses the systems you already have, and there is no new server to run."
 
 To get started, a developer follows six steps:
 
@@ -23,9 +23,9 @@ To get started, a developer follows six steps:
 5. Move a task to the ready state in your tracker.
 6. Run `mw status` to see the stage of each task.
 
-If `mw apply` stops before it finishes, run it again. It continues from where it stopped. A JSON Schema for `millwright.yaml` gives autocomplete in your editor.
+If `mw apply` stops before it finishes, run it again. It continues from where it stopped. JSON Schemas for the agent file frontmatter let editors and CI check the files.
 
-"We plan in Linear and our agents run in Cursor. The glue between them used to be a script that only I understood," said Dana Okafor, lead developer at Juniper Ledger. "Now the whole factory is in `millwright.yaml`. Last week a teammate changed the review prompt, and I approved the diff the same morning." Juniper Ledger is a fictional four-person team, and Dana Okafor is a hypothetical customer.
+"We plan in Linear and our agents run in Cursor. The glue between them used to be a script that only I understood," said Dana Okafor, lead developer at Juniper Ledger. "Now the whole factory is a folder of agent files in our repository. Last week a teammate changed the review prompt, and I approved the diff the same morning." Juniper Ledger is a fictional four-person team, and Dana Okafor is a hypothetical customer.
 
 To start, go to github.com/liatrio-labs/millwright and run `cargo install millwright-cli`.
 
@@ -49,11 +49,11 @@ millwright keeps state in the systems you already use. A status, label, or field
 
 **Where does the factory definition live?**
 
-The definition is a YAML file and a set of Markdown prompt files. You keep them under version control, in the place that suits your team. A change to the factory goes through your normal code review.
+The definition is a directory of Markdown files, one for each agent, plus an optional `_factory.md` file for shared settings. You keep them under version control, in the place that suits your team. A change to the factory goes through your normal code review.
 
 **What happens if a teammate changes a setting by hand?**
 
-`mw plan` compares the live systems with `millwright.yaml` and shows each difference. You then choose one of two actions. You can run `mw apply` to make the systems match the file. Or you can change the file to match the systems.
+`mw plan` compares the live systems with the agent files and shows each difference. You then choose one of two actions. You can run `mw apply` to make the systems match the file. Or you can change the files to match the systems.
 
 **What happens if `mw apply` fails partway?**
 
@@ -65,15 +65,15 @@ No. millwright adds an ownership marker to each resource that it creates. It nev
 
 **How does millwright handle secrets?**
 
-`millwright.yaml` contains only references to secrets. It never contains a secret value. `mw apply` stores the bot identity keys in the secret store of the system that needs them.
+The agent files contain only references to secrets. It never contains a secret value. `mw apply` stores the bot identity keys in the secret store of the system that needs them.
 
 **Does millwright stop prompt injection?**
 
-No. millwright does not solve prompt injection. It does two things to reduce the risk. The security lint flags each stage that combines private data, untrusted input, and a path to send data out. You can also put a human stage before any step that merges or publishes.
+No. millwright does not solve prompt injection. It does two things to reduce the risk. The security lint flags each agent that combines private data, untrusted input, and a path to send data out. Agents can only propose writes, and each agent file limits the kind and number of writes. You can also add a human approval before or after any agent.
 
 **Can my CI system or another agent use `mw`?**
 
-Yes. Each command accepts `--json` and prints machine-readable output. `mw validate` checks the YAML file and the prompt files without a change to any system.
+Yes. Each command accepts `--json` and prints machine-readable output. `mw validate` checks the agent files and the flow graph without a change to any system.
 
 **What does millwright cost?**
 
@@ -132,7 +132,7 @@ I do not know yet. No engineering estimate exists, because the specs are not fin
 All numbers in this section are targets, not results. Leadership must approve them before launch.
 
 - Target: a new user goes from `mw init` to a first agent-opened pull request in 30 minutes or less.
-- Target: a second `mw apply` with no change to the YAML file makes zero changes in 100% of test runs.
+- Target: a second `mw apply` with no change to the agent files makes zero changes in 100% of test runs.
 - Target: `mw apply` never deletes a resource without a millwright ownership marker, in 100% of test runs.
 - Target: 25 teams outside Liatrio run a millwright factory 90 days after launch.
 

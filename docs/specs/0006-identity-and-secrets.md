@@ -35,10 +35,10 @@ Rules that apply to every identity:
 Frontmatter, in agent files and `_factory.md`, never contains a secret value. It names where the value lives:
 
 ```yaml
-api_key: { secret: MW_CURSOR_API_KEY }               # secret in the event adapter's store
-api_key: { secret: MW_CURSOR_API_KEY, scope: org }   # explicit scope, if the store has scopes
+api-key: { secret: MW_CURSOR_API_KEY }               # secret in the event adapter's store
+api-key: { secret: MW_CURSOR_API_KEY, scope: org }   # explicit scope, if the store has scopes
 app_id:  { variable: MW_APP_ID }                     # non-secret variable in the same store
-api_key: { env: CURSOR_API_KEY }                     # local development only
+api-key: { env: CURSOR_API_KEY }                     # local development only
 ```
 
 References can appear in a profile's `auth`, an agent file's `auth` or `mcp` headers, and a hook's `env`. mw collects them per agent file, so each stage's job gets only the secrets its own file (after inheritance) refers to. References resolve in the secret store of the event adapter, because that is where stage jobs run and read them. Credentials for every other system (tracker API keys, agent keys, identity keys) live there too.
@@ -110,9 +110,9 @@ The app has **no webhook** (`hook_attributes.active: false`).
 | `issues` | write | `coordination: github-issues`: stage labels, state comment, handoffs. |
 | `pull_requests` | write | Any stage is pull-request-scoped or opens pull requests. |
 | `contents` | write | A stage creates branches (Cursor `branch.control`) or mw opens pull requests from pushed branches. Otherwise `read`. |
-| `actions` | read | A stage uses the `ci_logs` context or the `ci-green` check. |
+| `actions` | read | A stage uses the `ci-logs` context or the `ci-green` check. |
 | `checks` | read | `ci-green` check, or `check_suite` triggers. |
-| `organization_projects` | write | Only with `stage_marker: project_field` or a `set_status` hook. |
+| `organization_projects` | write | Only with `stage-marker: project-field` or a `set-status` hook. |
 | `workflows` | — | **Never.** A push with a factory-app token that touches `.github/workflows/` fails, which is the intent. This covers only tokens mw mints (mw itself, claude-code-action). Agents that push with their own vendor integration (Cursor, Claude cloud tasks) are not bound by it; see [0007](0007-security.md#workflow-files-and-vendor-identities). |
 | `secrets`, `administration` | — | **Never.** Secrets are written by the person running `mw apply`, with their own credentials. |
 

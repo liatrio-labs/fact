@@ -33,19 +33,22 @@ Rules target frontmatter fields, as effective values after inheritance, and prop
 ```yaml
 # acme/.github/millwright-policy.yaml (illustrative)
 version: 1
-applies_to: { custom_property: { tier: [production] } }
+applies-to: { custom-property: { tier: [production] } }
 require:
-  factory.coordination.intake.require_permission: { at_least: write }
-  graph.approval_before_done_after_pr: true        # some approval gate on every path after a pull request
-  lint_rules_as_errors: [MW-S001, MW-S004, MW-S009]
+  factory.coordination.intake.require-permission: { at-least: write }
+  graph.approval-before-done-after-pr: true       # some approval gate on every path after a pull request
+  lint-rules-as-errors: [MW-S001, MW-S004, MW-S009]
 allow:
   agent.provider: [cursor, claude-code-action]
   agent.model: { cursor: [composer-2], claude-code-action: [sonnet, opus] }
+  agent.outputs: [comment, open-pr, review]       # no add-labels anywhere
   agent.hooks.run: false                          # no arbitrary commands in hooks
 deny:
-  risk_acceptance: [MW-S001]
+  risk-acceptance: [MW-S001]
 limits:
-  factory.limits.max_agent_runs_per_day: { at_most: 100 }
+  agent.limits.budget: { at-most: 10usd }
+  agent.outputs.open-pr.max: { at-most: 1 }
+  factory.limits.max-runs-per-day: { at-most: 100 }
 ```
 
 Enforcement: an org ruleset requires a workflow (owned by the platform team, not generated per repository) that runs `mw validate --policy` on PRs touching factory files.
@@ -83,7 +86,7 @@ Inheritance follows the same merge rules as `_factory.md` defaults ([0002](0002-
 version: 1
 blueprint:
   name: standard
-  final: [coordination.intake.require_permission, security, "reviewer.approval"]
+  final: [coordination.intake.require-permission, security, "reviewer.approval"]
   overridable: ["*.model", "*.timeout", "*.body"]
 ---
 ```
@@ -140,7 +143,7 @@ Options are not exclusive: E complements any of A to D.
 
 - **OPEN (Q-GR-1):** Which guardrails do real platform teams ask for first? Candidate list: allowed providers and models, required human merge, minimum intake permission, budget caps, banned risk acceptances, required lint rules. Interview at least three platform teams.
 - **OPEN (Q-GR-2):** Is onboarding (blueprints) or control (policy) the stronger pull for early adopters?
-- **OPEN (Q-GR-3):** How should list-shaped config (`stages`) merge under `extends`? Replace, append, merge by `id`?
+- **OPEN (Q-GR-3):** Under `extends`, does a team's agent file override a blueprint file with the same id key by key (as drafted above), or must it replace the whole file? Can a team remove a blueprint agent? The roadmap's `imports:` idea (layers may only tighten `outputs`, `limits`, and `approval`, never loosen them) is one answer.
 - **OPEN (Q-GR-4):** Where do platform-owned prompts live, and can app teams override them?
 - **OPEN (Q-GR-5):** Should a policy be able to require a specific `mw` version range?
 - **OPEN (Q-GR-6):** How do exceptions work (a team needs `MW-S001` accepted for one agent file)? Who approves, and where is the approval recorded?

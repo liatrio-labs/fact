@@ -31,13 +31,13 @@ Most tools in this space are either **a runtime** (a service or agent process th
 
 Borrow (implementation inspiration, not naming):
 
-- **Labeler permission check.** Its `.github/ARCHITECTURE.md` notes that GitHub fires `labeled` for labels attached at issue creation, which issue templates let anyone do, so the hook verifies the labeler holds at least triage. Adopted as `intake.require_permission` and lint `MW-S002`.
-- **Stations with structured outputs.** Each station returns JSON validated against a schema; the orchestrator acts on fields, not prose. Adopted as prompt `output.schema` and fixed outcome sets.
+- **Labeler permission check.** Its `.github/ARCHITECTURE.md` notes that GitHub fires `labeled` for labels attached at issue creation, which issue templates let anyone do, so the hook verifies the labeler holds at least triage. Adopted as `intake.require-permission` and lint `MW-S002`.
+- **Stations with structured outputs.** Each station returns JSON validated against a schema; the orchestrator acts on fields, not prose. Adopted as the schema-validated agent result document and fixed outcome sets.
 - **Draft PRs as the unattended ceiling; merge not available at all.** Adopted: drafts by default, no merge in v0.1.
 - **Branch prefix for agent pushes**, refusing `main`/`master`, and the explicit statement that branch protection is still required because the prefix rule lives in the factory's own code. Adopted as the `mw/` prefix and `MW-S009`.
 - **Per-command, narrowly scoped installation tokens** (`repo-read`, `repo-triage`, `repo-push`) that fail closed. Adopted in spirit as per-stage token narrowing.
 - **No workflow-file writes by default** (`FACTORY_ALLOW_WORKFLOW_CHANGES` is off). Adopted: the factory app never gets `workflows`.
-- **Bounded review loop** (at most two revision cycles) and CI-fix attempts counted from the thread. Adopted as `max_loops` and per-item budgets.
+- **Bounded review loop** (at most two revision cycles) and CI-fix attempts counted from the thread. Adopted as `max-loops` and per-item budgets.
 - **A "Residual risks" section** that states what the design does not close. Adopted in [0007](specs/0007-security.md#residual-risks).
 - **Reviewer on a different vendor than the implementer.** Supported naturally: any stage can use any agent.
 - **Handoff artifacts by id** instead of pasting long documents through the orchestrator. Adopted as handoff comments referenced from the state comment.
@@ -47,7 +47,7 @@ Contrast:
 - Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). millwright deploys onto **the team's own event source (first: GitHub Actions) + vendor cloud agents** and runs nothing of its own.
 - Foreman's agents run in sandboxes it controls, so it can broker credentials at a firewall. millwright delegates execution to vendors and can only bound credentials it issues (the app token) and GitHub-side settings.
 - Foreman keeps a "factory brain" memory. millwright keeps state only in the team's tracker and code host; long-lived memory is out of scope for v0.1.
-- Foreman's pipeline is code in the template. millwright's pipeline is data in `millwright.yaml`.
+- Foreman's pipeline is code in the template. millwright's pipeline is data: a directory of agent files whose triggers define the flow.
 
 ## GitHub Agentic Workflows (gh-aw)
 
@@ -57,8 +57,9 @@ Contrast:
 Borrow:
 
 - **Compile to committed Actions YAML.** Same decision as millwright's generated workflows.
-- **Separate the agent from the write.** gh-aw's safe outputs buffer writes and apply them in a different job. millwright's agent stages return outcomes and handoffs that mw validates before it writes labels and comments.
-- **Markdown + frontmatter** for agent instructions. Same as millwright prompts.
+- **Separate the agent from the write.** Adopted as `outputs:`; see [Agent files, safe outputs, and limits](#agent-files-safe-outputs-and-limits).
+- **Markdown + frontmatter**, one file per workflow. Adopted as one file per agent.
+- **Limits in frontmatter** (`timeout-minutes`, `max-turns`). Adopted as `limits:`.
 
 Contrast:
 
@@ -67,6 +68,18 @@ Contrast:
 - gh-aw's lock file is the compiled workflow. millwright's lock pins the `mw` version and action SHAs; logic stays in the binary, so the generated YAML stays thin and stable across mw upgrades.
 - Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what millwright's GitHub adapters do. millwright's differentiators would remain tracker choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
 
+## Agent files, safe outputs, and limits
+
+Three ideas in the agent file format ([0002](specs/0002-agent-files.md)) come straight from GitHub Agentic Workflows and Claude Code subagents.
+
+**One Markdown file per agent, settings in frontmatter, prompt in the body.** gh-aw workflows ([frontmatter reference](https://github.github.com/gh-aw/reference/frontmatter/)) and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) both use this shape, and many developers already write it. millwright reuses the subagent keys that apply, with the same meaning: `name`, `description`, `model`, and `tools` (as a list or a comma-separated string). Two differences: a subagent's `name` need not match its file name, while millwright requires it to, so the file name is the one id; and Claude's `maxTurns` and `hooks` do not carry over (millwright has `limits.max-turns`, and its `hooks` are deterministic tracker actions, not tool-use hooks).
+
+**Safe outputs.** gh-aw's [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) give the agent no write permissions. The agent requests writes through structured output, and separate permission-controlled jobs apply permitted requests, with a `max` per output type (default 1), configured labels, and a `staged: true` preview mode that skips every write. millwright adopts the model as `outputs:` with the same `max`, `labels`, and `staged` options and a smaller set of kinds (`comment`, `open-pr`, `review`, `add-labels`). One deliberate difference: when gh-aw has no `safe-outputs:` section it enables `create-issue` with conservative defaults; millwright enables nothing, so a missing `outputs:` means no writes.
+
+**Limits.** gh-aw puts `timeout-minutes` (default 20) and `max-turns` in frontmatter, and adds budget and per-user rate limits; Claude subagents have `maxTurns`. millwright groups them under `limits:` (`timeout`, `max-turns`, `budget`, `cooldown`), because a millwright stage is usually started by another stage's outcome, and those chains need bounds per run as well as per loop.
+
+Not adopted yet, but next on the [roadmap](roadmap.md#next-after-v01): gh-aw's `network:` allowlist, `imports:`, and safe-output authorization gates.
+
 ## OpenAI Symphony
 
 - Repository: [openai/symphony](https://github.com/openai/symphony). Spec: [SPEC.md](https://github.com/openai/symphony/blob/main/SPEC.md).
@@ -74,9 +87,9 @@ Contrast:
 
 Borrow:
 
-- **Workflow policy in the repository**, versioned with the code. Same idea as `millwright.yaml`.
-- **Front matter + prompt body.** Same as millwright prompt files.
-- **A run can end at a handoff state** (for example "Human Review"), not only "Done". Same as human stages.
+- **Workflow policy in the repository**, versioned with the code. Same idea as the factory directory.
+- **Front matter + prompt body** in one `WORKFLOW.md`. millwright splits it into one file per agent.
+- **A run can end at a handoff state** (for example "Human Review"), not only "Done". Same as approval gates.
 - **Restart recovery from tracker state without a database.** Same principle as millwright's state-in-the-tracker rule.
 - **Explicit trust posture**: the spec requires implementations to document theirs. millwright does this in 0007.
 
@@ -92,7 +105,7 @@ Contrast:
 
 Borrow:
 
-- **Bounded loops in the flow definition** (`max 2`). Same as `max_loops`.
+- **Bounded loops in the flow definition** (`max 2`). Same as `max-loops`.
 - **Validation as a first-class step** with many rules before generating anything.
 - **One declaration, many platform targets** as an explicit goal.
 
@@ -166,7 +179,7 @@ Contrast: single vendor; triggers live in Devin.
 - Docs: [kick off a task](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/kick-off-a-task), [use via the API](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
 - What it is: assign an issue to Copilot (or a third-party coding agent on GitHub) and it opens a draft PR. The REST and GraphQL assignment APIs accept an `agent_assignment` (target repo, base branch, custom instructions, custom agent, model).
 
-Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A millwright Copilot adapter cannot dispatch as the factory app. Tracked as **OPEN (Q-COPILOT-IDENTITY)** in [0004](specs/0004-providers.md#later-providers-notes-for-design-not-v1).
+Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A millwright Copilot adapter cannot dispatch as the factory app. Tracked as **OPEN (Q-COPILOT-IDENTITY)** in [0004](specs/0004-providers.md#later-adapters).
 
 ## Open SWE (now "Robin")
 
@@ -203,7 +216,9 @@ Contrast: safe-settings needs a running app server; millwright does not.
 | Capability contract | OpenAgentPack | native/emulated/manual/unsupported, [0004](specs/0004-providers.md) |
 | Reconcile and drift detection | Terraform refresh, OpenAgentPack, Kubernetes controllers | `plan` refresh, `reconcile` drift issue |
 | Ownership markers, never delete the unknown | safe-settings additive mode | markers + `MW_INVENTORY` |
-| Prompts as Markdown with frontmatter | gh-aw, Symphony | `.millwright/prompts/*.md` |
+| One Markdown file with frontmatter per agent | gh-aw, Claude Code subagents, Symphony | `.millwright/agents/*.md`, [0002](specs/0002-agent-files.md) |
+| Safe outputs: agent proposes, separate job writes | gh-aw | `outputs:` with `max`, `labels`, `staged` |
+| Per-run limits in frontmatter | gh-aw (`timeout-minutes`, `max-turns`), Claude Code subagents (`maxTurns`) | `limits:` |
 | JSON Schema from Rust types | schemars ecosystem; SchemaStore | `mw schema`, SchemaStore entry |
 | Lockfile and versioned blueprints | Cargo, Terraform modules | `millwright.lock`; blueprints are OPEN ([0008](specs/0008-guardrails-open-question.md)) |
 | Per-stage security lint (lethal trifecta) | [Simon Willison](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) | `MW-S001` |
@@ -224,12 +239,12 @@ Versions and dates from crates.io on 2026-12-02.
 | TUI | [ratatui](https://github.com/ratatui/ratatui) | 0.30.2 | Not in v0.1. Maybe for `status --watch`. |
 | Diffs | [similar](https://github.com/mitsuhiko/similar) | 3.2.1 | Use. |
 | JSON Schema generation | [schemars](https://github.com/GREsau/schemars) | 1.2.3 | Use. |
-| JSON Schema validation | [jsonschema](https://github.com/Stranger6667/jsonschema) | 0.64.0 | Use for prompt `output.schema` and agent outputs. |
+| JSON Schema validation | [jsonschema](https://github.com/Stranger6667/jsonschema) | 0.64.0 | Use to validate agent result documents and proposed writes. |
 | GitHub API | [octocrab](https://github.com/XAMPPRocky/octocrab) | 0.54.9 | Evaluate in the GitHub client slice. It covers REST well; mw also needs GraphQL (Projects v2), app JWT auth, installation tokens with `permissions`, secrets encryption, and fine control over retries and redaction. Fallback: a thin `reqwest` client with typed requests for the ~30 endpoints mw uses. |
 | Snapshot tests | [insta](https://github.com/mitsuhiko/insta), [trycmd](https://github.com/assert-rs/trycmd), [assert_cmd](https://github.com/assert-rs/assert_cmd) | 1.49.0 / 1.2.1 / 2.2.2 | insta for rendered plans, workflows, diagnostics; trycmd for end-to-end CLI transcripts in Markdown; assert_cmd for exit codes and env behaviour. |
 | Release | [cargo-dist](https://github.com/axodotdev/cargo-dist) | 0.34.0 | Use for GitHub Releases, installers, checksums, Homebrew tap. |
 | Keychain | [keyring](https://github.com/open-source-cooperative/keyring-rs) | 4.2.0 | Use for `mw auth login` tokens only. |
-| YAML | [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) | 2.2.0 (2026-11) | Use. `serde_yaml` (0.9.34+deprecated) is archived; `serde_yml` is deprecated by its author. Rationale in [0002](specs/0002-config-schema.md#parser-choice). |
+| YAML | [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) | 2.2.0 (2026-11) | Use. `serde_yaml` (0.9.34+deprecated) is archived; `serde_yml` is deprecated by its author. Rationale in [0002](specs/0002-agent-files.md#parser-choice). |
 | Diagnostics | [annotate-snippets](https://github.com/rust-lang/annotate-snippets-rs) | 0.12.18 (2026-11) | Use. [miette](https://github.com/zkat/miette) 7.6.0 was last released 2025-04-27; [ariadne](https://github.com/zesterer/ariadne) is 0.6.0. Rationale in [0003](specs/0003-cli-ux.md#errors). |
 | Templates | [minijinja](https://github.com/mitsuhiko/minijinja) | — | Use for prompt bodies, strict undefined. |
 | Errors | thiserror (libraries), anyhow only at the binary edge | 2.0.21 / 1.0.105 | Use. |

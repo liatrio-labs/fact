@@ -51,7 +51,7 @@ One JSON document per factory, holding an entry per managed resource across all 
   "resources": [
     { "address": "github.app.acme-web-factory", "ownership": "owned", "id": "912345", "slug": "acme-web-factory" },
     { "address": "github.secret.MW_APP_PRIVATE_KEY", "ownership": "owned", "scope": "repo" },
-    { "address": "github-issues.label.mw:stage:plan", "ownership": "owned", "id": "LA_kwDO...", "digest": "sha256:..." },
+    { "address": "github-issues.label.mw:stage:planner", "ownership": "owned", "id": "LA_kwDO...", "digest": "sha256:..." },
     { "address": "github-issues.label.factory", "ownership": "adopted", "id": "LA_kwDO..." }
   ],
   "journal": null
@@ -64,7 +64,7 @@ The event adapter stores the inventory, because it is the one system every facto
 
 ## Resource addresses
 
-Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:plan`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-code`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
+Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-code`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
 
 ## Plan
 
@@ -141,12 +141,13 @@ Each task's stage is the agent file it is at, shown by the tracker's stage marke
 
 ```mermaid
 stateDiagram-v2
-    [*] --> queued: intake (by someone permitted)\nand max_items_in_flight reached
+    [*] --> queued: intake (by someone permitted)\nand max-items-in-flight reached
     [*] --> running: intake (by someone permitted)
     queued --> running: capacity frees up (reconcile or signal)
+    running --> queued: next stage's cooldown not over
     running --> running: outcome triggers the next agent file
-    running --> waiting: approval gate reached,\nor agent returned needs_info
-    waiting --> running: approved, or trusted reply to needs_info
+    running --> waiting: approval gate reached,\nor agent returned needs-info
+    waiting --> running: approved, or trusted reply to needs-info
     waiting --> closed: rejected, and no file is triggered by rejected
     running --> failed: failure, timeout, loop limit, budget, failed hook
     failed --> running: /mw retry or mw retry
@@ -170,27 +171,31 @@ stateDiagram-v2
     [*] --> hooks_before: no approval.before
     approval_before --> hooks_before: approved
     approval_before --> [*]: rejected -> outcome rejected
-    hooks_before --> agent: all hooks passed
+    hooks_before --> agent: all hooks passed, cooldown over
     hooks_before --> [*]: a hook failed -> outcome failed
-    agent --> hooks_after: agent result recorded
+    agent --> outputs: agent result recorded (or limit hit -> failed)
+    outputs --> hooks_after: allowed writes applied, staged writes recorded
     hooks_after --> approval_after: success-like result and approval.after set
     hooks_after --> [*]: otherwise -> agent outcome
     approval_after --> [*]: approved -> done; rejected or changes requested
 ```
 
-Phases that run code or need stage secrets (`hooks_before`, `agent`, `hooks_after`) always run in that stage's own job. Waiting phases (`approval_before`, `approval_after`, an async agent in progress) hold no job. When the awaited event arrives, the signal job records it and re-triggers the stage's job, which continues from the recorded phase.
+The record stores the phase as `approval.before`, `hooks.before`, `agent`, `outputs`, `hooks.after`, or `approval.after`. Phases that run code, write, or need stage secrets always run in that stage's own job, and the agent phase never runs in the same job as the outputs phase, so the agent never holds a write token. Waiting phases (`approval_before`, `approval_after`, an async agent in progress) hold no job. When the awaited event arrives, the signal job records it and re-triggers the stage's job, which continues from the recorded phase.
 
 ### Task record
 
-One factory-authored record per task, created at intake and updated in place. It holds the machine detail: current stage and status, attempts, provider run ids, deadlines, handoff references, budget counters, and an event log. Its schema is neutral and versioned (`mw:state v1`); only its storage differs per adapter.
+One factory-authored record per task, created at intake and updated in place. It holds the machine detail: current stage, phase, and status, attempts, provider run ids, deadlines, each stage's outcome and summary (the handoff), applied, staged, and rejected writes, reported cost, cooldown timestamps, and an event log. Its schema is neutral and versioned (`mw:state v1`); only its storage differs per adapter.
 
 ```json
 {"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1,
- "stages":{"planner":{"outcome":"done","attempts":1,"handoff":"2291"},
+ "stages":{"planner":{"outcome":"done","attempts":1,"summary":"Spec with 4 acceptance criteria.",
+                      "writes":[{"kind":"comment","id":"2291","applied":true}],"cost_usd":0.41},
            "coder":{"attempts":1,"approval_before":{"by":"alice","at":"2026-12-02T00:11:40Z"},
-                    "provider":"cursor","run":"bc-7f3e...","branch":"mw/38-dark-mode-toggle",
-                    "started_at":"2026-12-02T00:12:09Z","deadline":"2026-12-02T02:12:09Z"}},
- "agent_runs":2,"graph_digest":"sha256:e41b...","events":[["2026-12-02T00:10:01Z","intake","alice"]]}
+                    "provider":"claude-code-action","run":"13800291","branch":"mw/38-dark-mode-toggle",
+                    "started_at":"2026-12-02T00:12:09Z","deadline":"2026-12-02T00:57:09Z",
+                    "last_run_ended_at":null}},
+ "agent_runs":2,"cost_usd_today":3.10,"graph_digest":"sha256:e41b...",
+ "events":[["2026-12-02T00:10:01Z","intake","alice"]]}
 ```
 
 mw trusts a record only if the factory identity authored it. A record from anyone else is ignored and reported.
@@ -205,7 +210,7 @@ None of the target systems offers transactions across a task's marker and record
 
 Every job re-reads the current state and acts on that, never on the event payload alone. So an event source that drops or merges queued jobs loses nothing: the next job, or `reconcile`, sees the current state and does what is needed.
 
-Factory-wide limits (`max_items_in_flight`, `max_agent_runs_per_day`) are checked by reading current state. Two tasks can race past a limit by one. This is acceptable and documented; the limits are budgets, not security controls.
+Factory-wide limits (`max-items-in-flight`, `max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) are checked by reading current state. Two tasks can race past a limit by one. This is acceptable and documented; the limits are budgets, not security controls.
 
 ### Run-time transition protocol
 
@@ -218,14 +223,15 @@ Every `mw run stage` and `mw run signal` invocation does:
 5. Do the work of the current phase (approval request, hook actions, agent dispatch).
 6. Write the result: handoff, phase result in the task record; when the stage has an outcome, emit `<id>.<outcome>` and change the stage marker to the triggered agent file, last.
 
-Because the stage marker change is last, a job that dies after step 4 leaves the task in `running` with a deadline. `reconcile` finds it past the deadline, checks the provider (an agent may have finished; a pull request may exist), and either completes the transition or marks `failure` with reason `interrupted`. Dispatch is idempotent (Cursor `agentId`, record checks for others), so retrying step 5 does not start a second agent.
+Because the stage marker change is last, a job that dies after step 4 leaves the task in `running` with a deadline. `reconcile` finds it past the deadline, checks the provider (an agent may have finished; a pull request may exist), and either completes the transition or marks it `failed` with reason `interrupted`. Dispatch is idempotent (Cursor `agentId`, record checks for others), so retrying step 5 does not start a second agent.
 
 ### Reconcile
 
 `mw reconcile` runs on a schedule on the team's own event source. It is the only "background" process, and it holds no state of its own:
 
 - Tasks `running` past their deadline: check provider status; complete, fail, or cancel.
-- Tasks with `completion: event` whose provider run ended in error: mark `failure`.
+- Tasks whose async provider run ended in error: mark the stage `failed`.
+- Queued tasks whose agent's `cooldown` has passed: start the stage.
 - Queued tasks: start them when capacity frees up.
 - Tasks with a stage marker but no run recorded for the current attempt (a dropped job, or an outage): re-trigger the stage through the event adapter without giving the reconcile job any stage's secrets.
 - Intake for trackers without `events.push`: find tasks that newly match the intake rule.
@@ -268,21 +274,23 @@ This section applies when `coordination` is `github-issues`, `repository` is `gi
 
 ### `MW_INVENTORY`
 
-A repository (or organization, if `secrets_scope: org`) Actions variable holding the inventory JSON. GitHub limits a variable to 48 KB, which holds several hundred entries; v0.1 factories need about 20.
+A repository (or organization, if `secrets-scope: org`) Actions variable holding the inventory JSON. GitHub limits a variable to 48 KB, which holds several hundred entries; v0.1 factories need about 20.
 
 Reading Actions variables through the REST API needs a token with variables read access, which a developer with only read access to the repository may not have. Then `mw plan` falls back to markers only and says so. Alternatives for Q-INVENTORY-HOME: a factory-owned issue or a ref (`refs/mw/inventory`) holding the JSON. Decide after the label slice.
 
 ### State comment
 
-The task record is one comment per issue, authored by the factory app, created at intake and edited in place. The visible part is a short table for humans. The hidden part is the record.
+The task record is one comment per issue, authored by the factory app, created at intake and edited in place. The visible part is for humans: the current stage's `description` and `intent`, then one row per agent with its `description`, status, and the writes it made or may make (staged and rejected writes are listed too). The hidden part is the record. Agent-written text never appears in this comment; only mw-written facts do.
 
 ```markdown
-**millwright** · factory `acme-web`
+**millwright** · factory `acme-web` · now at **coder**: Implement the approved spec and open a draft pull request.
+> Turn an approved spec into the smallest change that meets its acceptance criteria, with tests, so a maintainer reviews one focused pull request.
 
-| Stage | Status | Attempt | Detail |
+| Stage | What it does | Status | Detail |
 | --- | --- | --- | --- |
-| planner | done | 1 | [spec](#issuecomment-2291) |
-| coder | running | 1 | [Cursor agent](https://cursor.com/agents/bc-7f3e…) on `mw/38-dark-mode-toggle` |
+| planner | Write a spec with acceptance criteria on the task. | done | wrote [spec](#issuecomment-2291) · $0.41 |
+| coder | Implement the approved spec and open a draft pull request. | running | approved by @bob · [run 13800104](https://github.com/acme/web/actions/runs/13800104) · may write: open-pr ≤1, comment ≤1 |
+| reviewer | Review the pull request against the spec. | — | |
 
 <!-- mw:state v1
 {"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1, ...}

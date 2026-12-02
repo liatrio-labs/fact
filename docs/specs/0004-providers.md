@@ -40,7 +40,7 @@ Capabilities by kind (v1 list; adapters may add more):
 | coordination | `task_record` | Store a factory-owned, machine-readable record per task that only the factory identity can author. |
 | coordination | `handoff` | Post a visible handoff that the next stage can find. |
 | coordination | `comment_filter` | Tell trusted comments from untrusted ones. |
-| coordination | `approval.signal` | Map an approval gate's `wait_for: signal` to a tracker action (label, workflow state). |
+| coordination | `approval.signal` | Map an approval gate's `wait-for: signal` to a tracker action (label, workflow state). |
 | coordination | `labels`, `status.set`, `assign` | Hook actions: change labels, move the task to a status or workflow state, assign people. |
 | coordination | `events.push` | Deliver task events to the event adapter without polling. |
 | repository | `branch.create`, `pr.open`, `pr.read`, `pr.review`, `checks.read` | Code host operations stages need. |
@@ -58,6 +58,8 @@ Capabilities by kind (v1 list; adapters may add more):
 | agents | `cancel` | Stop a run. |
 | agents | `followup` | Send more instructions to the same run or agent (used by review loops). |
 | agents | `branch.control` | Choose the branch the agent pushes to. |
+| agents | `outputs.proposed` | Run the agent without write access, so it can only propose writes that mw's outputs step applies. |
+| agents | `limits.timeout`, `limits.max-turns`, `limits.budget` | Stop a run at a wall-clock time, a number of turns, or a spend amount. |
 | agents | `pr.open` | The agent opens the pull request. |
 | agents | `structured_output` | The run returns data validated against a JSON Schema. |
 | agents | `model.select` | Choose the model per stage. |
@@ -153,7 +155,7 @@ Rules for adapter code:
 - `desired`, `diff`, `prepare`, `render`, `interpret`, and `completion_from_event` are pure and snapshot-tested.
 - All HTTP goes through one client per vendor with retries (exponential backoff with jitter on 429/5xx, honouring `Retry-After`), timeouts, and redaction of credentials in logs and errors.
 - Every effect is recorded in the context (`ApplyCx`, `RunCx`). `--dry-run` swaps the recorder for one that prints and does nothing.
-- Every adapter passes the shared conformance suite for its kind before it ships, against recorded fakes. See [0009](0009-testing-and-evals.md#provider-contract-and-conformance-tests).
+- Every adapter passes the shared conformance suite for its kind before it ships, against recorded fakes. See [0009](0009-testing-and-evals.md#conformance-suite).
 - Vendor payload types never leave the adapter crate.
 - Adapters are compiled in. There is no plugin loading in v0.1. **OPEN (Q-PLUGINS):** whether third parties can add adapters (WASM component, subprocess protocol, or only upstream contributions).
 - **OPEN (Q-TF-PROVIDERS):** the PR/FAQ asks whether `mw` should drive existing Terraform providers (for example `cursor/cursor`, the Devin provider) for `provision`, or use its own Rust adapters throughout. This spec assumes Rust adapters, because the run-time half (dispatch, status, completion) has no Terraform equivalent and calling Terraform would add a runtime dependency. Decide before the second agent adapter that needs `provision`.
@@ -192,8 +194,8 @@ Adapter id `github-actions`. mw generates these workflows in the target reposito
 | File | Triggers | Job does |
 | --- | --- | --- |
 | `mw-signal.yml` | `issues: [labeled, unlabeled, closed, reopened]`, `issue_comment: [created]`, `pull_request: [opened, reopened, synchronize, ready_for_review, closed]`, `pull_request_review: [submitted]`, `check_suite: [completed]` | Two jobs. `resolve` runs `mw run signal --resolve` and outputs the task number (or nothing, and the run ends). `handle` runs `mw run signal` under the task's concurrency group: intake, completions of async stages, human-stage signals, comment commands, manual label moves. |
-| `mw-stage-<id>.yml` (one per agent file) | `issues: [labeled]` filtered to `mw:stage:<id>`, plus `workflow_dispatch` with an `item` input | `mw run stage <id>`: all phases of that agent file (approval before, hooks before, agent, hooks after, approval after). |
-| `mw-reconcile.yml` | `schedule` (from `events.reconcile_every`), `workflow_dispatch` | `mw reconcile`. |
+| `mw-stage-<id>.yml` (one per agent file) | `issues: [labeled]` filtered to `mw:stage:<id>`, plus `workflow_dispatch` with an `item` input | Three jobs for the phases of that agent file: `prepare` (approval before, hooks before), `agent` (the agent, read-only), `finish` (outputs, hooks after, approval after). |
+| `mw-reconcile.yml` | `schedule` (from `events.reconcile-every`), `workflow_dispatch` | `mw reconcile`. |
 
 Stage labels live on the issue (the task), never on its pull request, even for pull-request-scoped stages. The stage reads the linked pull request from the task record. This keeps one place to look for a task's stage, and it lets every stage workflow key its concurrency group on the issue number straight from the event.
 
@@ -235,9 +237,17 @@ jobs:
 
 The `item` output is a number produced by `mw`, so passing it on the command line is safe.
 
-Why one workflow per agent file: each stage gets only its own permissions and secrets (`scope.per_stage: native`). The review job never sees the Cursor key; the plan job never gets `contents: write`. The Actions UI also shows "mw · coder" runs separately, which makes failures easy to find. The job-level `if:` filters are generated by mw from the stage id; they only skip obvious non-matches to save runner minutes, and `mw run` re-checks everything.
+Why one workflow per agent file: each stage gets only its own permissions and secrets (`scope.per_stage: native`). The reviewer's jobs never see another stage's keys. The Actions UI also shows "mw · coder" runs separately, which makes failures easy to find. The job-level `if:` filters are generated by mw from the stage id; they only skip obvious non-matches to save runner minutes, and `mw run` re-checks everything.
 
-Generated stage workflow for a Cursor stage (illustrative; exact output is snapshot-tested):
+Why three jobs per stage: the same split as GitHub Agentic Workflows' [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/). The `agent` job holds the agent's secrets but only a read-only token, so a steered agent cannot write to the repository or the tracker. The `finish` job holds a write token narrowed to the stage's output kinds and hooks, but none of the agent's secrets, and it never runs agent code: it reads the agent's result artifact, checks every proposed write against `outputs`, and applies the allowed ones.
+
+| Job | Token permissions (factory app, this repository only) | Agent secrets | Runs |
+| --- | --- | --- | --- |
+| `prepare` | What `approval.before` and `hooks.before` need (often `issues: write`) | no | `mw run stage <id> --phase prepare` |
+| `agent` | Read only: `contents: read`, `issues: read`, `pull_requests: read` | yes | `--phase agent`, the agent, `--phase collect` (writes the result artifact) |
+| `finish` | Exactly what `outputs`, `hooks.after`, and `approval.after` need | no | `mw run stage <id> --phase finish` |
+
+Generated stage workflow for the sample `coder` agent on claude-code-action (illustrative; exact output is snapshot-tested):
 
 ```yaml
 # Generated by millwright. Do not edit; change .millwright/agents/coder.md and run `mw apply`.
@@ -258,30 +268,81 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  run:
+  prepare:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'mw:stage:coder'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      next: ${{ steps.mw.outputs.next }}
     steps:
       - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
-        with:
-          version: 0.1.0
-          sha256: 9f2c...
-      - run: mw run stage coder
+        with: { version: 0.1.0, sha256: 9f2c... }
+      - id: mw
+        run: mw run stage coder --phase prepare
         env:
           MW_APP_ID: ${{ vars.MW_APP_ID }}
           MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
-          MW_CURSOR_API_KEY: ${{ secrets.MW_CURSOR_API_KEY }}
+
+  agent:
+    needs: prepare
+    if: needs.prepare.outputs.next == 'agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50                      # limits.timeout + 5m
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@<sha>
+        with: { persist-credentials: false }
+      - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
+        with: { version: 0.1.0, sha256: 9f2c... }
+      - id: mw
+        run: mw run stage coder --phase agent
+        env:
+          MW_APP_ID: ${{ vars.MW_APP_ID }}
+          MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
+      - id: agent
+        uses: anthropics/claude-code-action@<sha> # v1
+        timeout-minutes: 45                  # limits.timeout
+        with:
+          prompt: ${{ steps.mw.outputs.prompt }}
+          github_token: ${{ steps.mw.outputs.token }}   # read-only installation token
+          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}
+          claude_args: ${{ steps.mw.outputs.claude_args }}  # --model, --max-turns, --max-budget-usd, --allowedTools, --json-schema
+          anthropic_api_key: ${{ secrets.MW_ANTHROPIC_API_KEY }}
+      - if: always()
+        run: mw run stage coder --phase collect
+        env:
+          MW_AGENT_CONCLUSION: ${{ steps.agent.outputs.conclusion }}
+          MW_AGENT_OUTPUT: ${{ steps.agent.outputs.structured_output }}
+      - if: always()
+        uses: actions/upload-artifact@<sha>
+        with: { name: mw-result, path: .mw/result/ }
+
+  finish:
+    needs: [prepare, agent]
+    if: always() && needs.prepare.outputs.next != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
+        with: { version: 0.1.0, sha256: 9f2c... }
+      - uses: actions/download-artifact@<sha>
+        with: { name: mw-result, path: .mw/result/ }
+        continue-on-error: true
+      - run: mw run stage coder --phase finish
+        env:
+          MW_APP_ID: ${{ vars.MW_APP_ID }}
+          MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
 ```
 
 Notes on that file:
 
-- `permissions: {}` at the top and minimal job permissions: the job's own `GITHUB_TOKEN` is not used for writes. mw mints a short-lived installation token for the factory app, scoped to this repository and to the permissions this stage needs (installation tokens accept a `permissions` subset and a `repositories` list). Writes made with that token trigger the next workflow, which writes made with `GITHUB_TOKEN` would not.
+- `permissions: {}` at the top and `contents: read` on jobs: the job's own `GITHUB_TOKEN` is not used for writes. mw mints a short-lived installation token for the factory app in each job, scoped to this repository and to the permissions that job needs (installation tokens accept a `permissions` subset and a `repositories` list). Writes made with that token trigger the next workflow, which writes made with `GITHUB_TOKEN` would not.
 - `concurrency` serializes all work on one task across all mw workflows, without cancelling (`serialize.per_task: native`). This is the lock that makes read-modify-write of task state safe. See [0005](0005-state-and-reconcile.md#concurrency).
+- The `agent` job checks out the repository without persisted credentials, so the agent can commit locally but not push. `--phase collect` writes the result document and, for `open-pr`, the agent's commits as a git bundle. The `finish` job verifies the bundle (base commit, size, no factory paths), pushes it to the `mw/` branch, and opens the pull request.
 - The `setup` action downloads the exact `mw` release in the lockfile and verifies its checksum. **OPEN (Q-SETUP-ACTION):** ship it from this repository (`liatrio-labs/millwright/setup`) or a separate `setup-mw` repository; and whether to also support `cargo binstall`.
-- No `pull_request_target`. No checkout of untrusted pull request code in any job that has secrets. Deterministic stages that run repository code check out the pull request head only in jobs without secrets.
+- No `pull_request_target`. No checkout of untrusted pull request code in any job that has secrets. `run:` hooks that run repository code check out the pull request head only in jobs without secrets.
 
 Supported raw events for `trigger: { event: ... }` in v1: `check_suite.completed`, `pull_request.synchronize`, `pull_request_review.submitted`, `issue_comment.created`. Others are rejected by `validate` until there is a reason to add them.
 
@@ -295,12 +356,16 @@ Adapter id `cursor`. Uses the [Cloud Agents API v1](https://cursor.com/docs/clou
 | `dispatch` | native | `POST /v1/agents` with `prompt.text`, `repos[0].url`, `repos[0].startingRef`, `model`, optional `env`, `mcpServers`. |
 | `dispatch.idempotent` | native | Client-supplied `agentId` (`bc-<uuid>`), derived as UUIDv5 of `(repository, task, stage, attempt)`. A repeat returns `409 agent_id_conflict`, which mw treats as "already dispatched". `agentId` cannot be combined with `envVars`, so mw does not use `envVars`. |
 | `status` | native | `GET /v1/agents/{id}` and `GET` on the latest run: `CREATING`, `RUNNING`, `FINISHED`, `ERROR`, `CANCELLED`, `EXPIRED`. |
-| `stream` | native | Run event stream (server-sent events). Used only with `completion: poll`. |
+| `stream` | native | Run event stream (server-sent events). Used only with `adapter.completion: poll`. |
 | `cancel` | native | Cancel run endpoint. |
 | `followup` | native | Follow-up endpoint on the same agent. Review loops send the review comments to the agent that wrote the code, so it keeps its context. |
 | `branch.control` | native | mw creates `mw/<key>-<slug>` from the default branch first (through the repository adapter), then dispatches with `startingRef` set to it and `workOnCurrentBranch: true`. |
-| `pr.open` | native | `autoCreatePR: true`. Cursor opens the pull request when the run finishes. Verify in the Cursor slice that the base is the default branch when `workOnCurrentBranch` is set; if not, mw opens the pull request itself (see Q-PR-AUTHOR). |
-| `structured_output` | emulated | Prompt asks for a fenced JSON block; mw validates it against the prompt's `output.schema`. |
+| `pr.open` | not used | `autoCreatePR: false`. mw's outputs step opens the pull request from the pushed branch, so the `open-pr` labels, draft setting, and checks apply. |
+| `outputs.proposed` | emulated | Cursor pushes commits to the `mw/` branch mw created, with Cursor's own GitHub identity; mw cannot stop that push. Every other write is proposed in the final JSON result and applied by mw. A Cursor agent must have an `open-pr` output (`MW0411`), because it always may push its branch. |
+| `limits.timeout` | emulated | mw records a deadline; reconcile cancels the run past it. |
+| `limits.max-turns` | unsupported | The API has no turn limit at the time of writing. `MW0415` warns. |
+| `limits.budget` | unsupported | The API reports no per-run cost at the time of writing. `MW0415` warns; factory `max-runs-per-day` still applies. |
+| `structured_output` | emulated | The final message ends with a fenced JSON result (outcome, summary, proposed writes); mw validates it against the result schema generated from `outputs`. |
 | `model.select` | native | `model.id`, `model.params`. |
 | `secrets.inject` | native | MCP server `headers`/`env`, filled from secret refs at dispatch time. |
 | `tools.restrict` | unsupported | The Cloud Agents API does not expose a tool allowlist at the time of writing. |
@@ -312,9 +377,9 @@ Wiring: `apply` checks that `MW_CURSOR_API_KEY` exists and, during `doctor`, tha
 Run flow:
 
 1. `mw run stage coder` marks the stage running (after any `approval.before` and `hooks.before` have passed), creates the branch, renders the prompt with the plan handoff, dispatches, records `agent_id` and the agent URL in the task record, comments a link, and exits. The job takes seconds, not hours.
-2. Cursor works, pushes to `mw/42-...`, and opens the pull request.
-3. The repository adapter delivers "pull request opened". `completion_from_event` matches the branch to the task and the stage. mw links the pull request, records the outcome `success`, and routes to the next stage.
-4. If no pull request appears, `mw reconcile` polls the run status. `ERROR`, `CANCELLED`, or `EXPIRED` becomes outcome `failure` with the provider's message. A run still `RUNNING` past `timeout` is cancelled and marked `failure` with reason `timeout`.
+2. Cursor works and pushes to `mw/42-...`. It opens no pull request.
+3. The run finishes. The signal job learns it from the branch push (repository event) or from reconcile's status poll, records it, and re-triggers the stage workflow. The `agent` job reads the run's final message and writes the result artifact; the `finish` job opens the pull request, applies any other allowed writes, records the outcome `done`, and routes to the next stage.
+4. `ERROR`, `CANCELLED`, or `EXPIRED` becomes outcome `failed` with the provider's message. A run still `RUNNING` past `limits.timeout` is cancelled and marked `failed` with reason `timeout`.
 
 Alternative considered: manage a Cursor Automation per stage (the [Cursor Terraform provider](https://registry.terraform.io/providers/cursor/cursor/latest/docs/resources/platform_workflow) shows the shape: prompt, triggers such as `git_label`, actions, scope). That moves triggering into Cursor and out of the team's event source, which splits the pipeline across two systems and breaks "thin jobs, all logic in mw". It also uses a Connect RPC API that is not documented as public REST. **OPEN (Q-CURSOR-AUTOMATIONS):** offer an "automation mode" later for teams that want Cursor to own the trigger.
 
@@ -332,47 +397,23 @@ Adapter id `claude-code-action`. Runs [`anthropics/claude-code-action`](https://
 | `cancel` | native | Cancelling the workflow run. |
 | `followup` | emulated | A new attempt with the previous handoff and review comments in context. |
 | `branch.control` | native | `branch_prefix` / `branch_name_template` and `base_branch` inputs. |
-| `pr.open` | emulated | mw opens the pull request from the pushed branch in `--phase finish`, with the task marker. |
-| `structured_output` | native | `structured_output` output, validated again by mw. |
+| `pr.open` | not used | mw's outputs step opens the pull request. |
+| `outputs.proposed` | native | The action gets a read-only token and a checkout without push credentials. Writes are proposed in the structured output; commits travel as a git bundle. |
+| `limits.timeout` | native | Step and job `timeout-minutes`. |
+| `limits.max-turns` | native | `--max-turns` in `claude_args`. |
+| `limits.budget` | native | `--max-budget-usd` in `claude_args`. Claude Code checks it against its own cost estimate, and spend can pass the cap a little, so mw also records the reported cost. |
+| `structured_output` | native | `--json-schema` with the result schema generated from `outputs`; the action's `structured_output` output, validated again by mw. |
 | `model.select` | native | `claude_args: --model <id>`. |
 | `secrets.inject` | native | Step `env` from secret refs; only the secrets the stage lists. |
 | `tools.restrict` | native | `tools` maps to `--allowedTools` in `claude_args`. |
 | `identity` | native | Uses the token mw passes, so it acts as the factory app. |
 | `drift.read` | not needed | — |
 
-Generated steps for an agent stage using this adapter:
-
-```yaml
-    steps:
-      - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
-        with: { version: 0.1.0, sha256: 9f2c... }
-      - id: mw
-        run: mw run stage reviewer --phase prepare
-        env:
-          MW_APP_ID: ${{ vars.MW_APP_ID }}
-          MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
-      - id: agent
-        uses: anthropics/claude-code-action@<sha> # v1
-        with:
-          prompt: ${{ steps.mw.outputs.prompt }}
-          github_token: ${{ steps.mw.outputs.token }}
-          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}
-          claude_args: ${{ steps.mw.outputs.claude_args }}
-          anthropic_api_key: ${{ secrets.MW_ANTHROPIC_API_KEY }}
-      - if: always()
-        run: mw run stage reviewer --phase finish
-        env:
-          MW_APP_ID: ${{ vars.MW_APP_ID }}
-          MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
-          MW_AGENT_CONCLUSION: ${{ steps.agent.outputs.conclusion }}
-          MW_AGENT_OUTPUT: ${{ steps.agent.outputs.structured_output }}
-```
-
-This is still a thin workflow: every input value comes from `mw`; the YAML only connects outputs to inputs. `prepare` writes the minted token with `::add-mask::` before setting it as an output.
+The generated steps are the `agent` job in the [GitHub Actions sample](#github-actions-event-adapter). It is still a thin workflow: every input value comes from `mw`; the YAML only connects outputs to inputs. `--phase agent` writes the minted token with `::add-mask::` before setting it as an output, and turns off the action's own progress comments, which the read-only token could not post anyway.
 
 Bot actors: claude-code-action refuses to run when the triggering actor is a bot, unless the bot is listed in `allowed_bots`. Stage labels are applied by the factory app, so the actor is `<app-slug>[bot]`. `prepare` sets `allowed_bots` to exactly that one name. mw never generates `allowed_bots: "*"` (lint `MW-S003`), because on public repositories any external app could then start the action with a prompt it controls.
 
-Token: mw passes its own scoped installation token as `github_token`, so comments appear as the factory app, and the action uses no other GitHub identity. The Claude GitHub App is not required.
+Token: mw passes its own read-only installation token as `github_token`, and the action uses no other GitHub identity. Writes appear as the factory app because the `finish` job applies them. The Claude GitHub App is not required.
 
 ## Claude cloud scheduled tasks (experimental)
 
@@ -383,11 +424,14 @@ Adapter id `claude-cloud`. Fires a Claude Code [cloud scheduled task](https://co
 | `provision` | manual | Routines and their API tokens can only be created in the Claude web UI. The token is shown once. `apply` prints the steps, then waits until `MW_CLAUDE_ROUTINE_ID` (variable) and `MW_CLAUDE_ROUTINE_TOKEN` (secret) exist. |
 | `dispatch` | native | `POST https://api.anthropic.com/v1/claude_code/routines/{id}/fire` with the rendered prompt as `text`. Returns a session id and URL. The endpoint is experimental. |
 | `dispatch.idempotent` | emulated | The task record is checked and updated before firing; a retried job does not fire twice for the same attempt. |
-| `status` | emulated | The token has no read access. Completion comes from repository events (the pull request or comment the session creates). Reconcile marks a stage `failure` with reason `timeout` when nothing arrives. |
+| `status` | emulated | The token has no read access. Completion comes from repository events (the pull request or comment the session creates). Reconcile marks a stage `failed` with reason `timeout` when nothing arrives. |
 | `cancel` | unsupported | — |
 | `followup` | emulated | A new fire with the review comments in context. |
 | `branch.control` | emulated | Prompt instructions only. The branch prefix check in `completion_from_event` rejects pull requests from other branches. |
 | `pr.open` | native | The session opens the pull request through the Claude GitHub App. |
+| `outputs.proposed` | unsupported | The session writes directly with the Claude GitHub App. mw checks its writes after the fact against `outputs` (kinds, counts, labels) and pauses the task on any excess. This is why the adapter needs `experimental: true`. |
+| `limits.timeout` | emulated | Reconcile marks the stage `failed` past the deadline; the session itself cannot be cancelled. |
+| `limits.max-turns`, `limits.budget` | unsupported | — |
 | `structured_output` | emulated | Fenced JSON in the session's comment, validated by mw. |
 | `model.select` | manual | Set on the routine in the UI. |
 | `secrets.inject` | manual | Routine connectors, configured in the UI. |
@@ -401,7 +445,7 @@ Limits to surface in `plan` and `doctor`: 30 fires per hour per routine (shared 
 
 How mw learns that an agent stage finished:
 
-| `completion` | Behaviour | Cost |
+| `adapter.completion` | Behaviour | Cost |
 | --- | --- | --- |
 | `event` (default) | The stage job dispatches and exits. An event from the repository or coordination adapter (pull request opened, comment posted) completes the stage. Reconcile handles failures and timeouts. | Seconds of runner time per stage. Failure detection waits up to the reconcile interval. |
 | `poll` | The stage job dispatches and follows the run (stream or poll) until it ends or the job's timeout. | Runner minutes for the whole run. Faster failure detection. Works without `events.push`. |

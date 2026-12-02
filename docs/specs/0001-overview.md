@@ -16,7 +16,7 @@ The factory is a directory of Markdown files under version control, one file per
 ```text
 .millwright/agents/
 ├── _factory.md        # optional: tracker connection, identities, profiles, shared defaults
-├── planner.md         # one agent: frontmatter (provider, model, auth, trigger, output, approvals, hooks) + prompt body
+├── planner.md         # one agent: frontmatter (description, provider, model, trigger, outputs, limits, approvals, hooks) + prompt body
 ├── coder.md
 ├── reviewer.md
 └── millwright.lock    # written by mw: pinned mw version, adapter versions, file digests
@@ -47,7 +47,8 @@ Each agent file is one stage. A stage always has an agent, and can have human ga
 | --- | --- | --- | --- |
 | Approval before | `approval.before` | A person must approve before the agent starts. mw never approves for them. | A maintainer approves the spec before coding starts. |
 | Hooks before | `hooks.before` | Deterministic actions as the factory identity: checks, commands, tracker changes. | Check that the task has acceptance criteria. |
-| Agent | provider, model, output, and the prompt body | mw renders the prompt and dispatches it to an agent adapter. | Plan agent writes a spec. Code agent opens a pull request. Review agent reviews. |
+| Agent | provider, model, tools, limits, and the prompt body | mw renders the prompt and dispatches it to an agent adapter. The agent has no write access; it returns proposed writes. | Plan agent writes a spec. Code agent opens a pull request. Review agent reviews. |
+| Outputs | `outputs` | A separate mw step, with a narrow token, applies the writes the agent proposed, if the file's `outputs` allowlist permits them. No `outputs` means no writes. | Open one draft pull request; post one comment. |
 | Hooks after | `hooks.after` | Deterministic actions, optionally only for some outcomes. | Move the task to "In Review". |
 | Approval after | `approval.after` | A person must approve the result before the next stage. | A maintainer merges the pull request. |
 
@@ -64,7 +65,7 @@ Secondary user: a platform team that wants guardrails across many teams. The mec
 3. `mw apply` is idempotent and resumable. Running it twice changes nothing the second time. Interrupting it and running it again finishes the job.
 4. All factory state lives in the team's existing systems, through each adapter. Anyone with access to the tracker can see what is in flight without mw installed.
 5. mw never deletes or changes a resource it did not create.
-6. Every stage runs with the least privilege it needs. The security lint flags unsafe stage designs before they deploy.
+6. Every stage runs with the least privilege it needs. Agents propose writes; mw applies only what each file's `outputs` allows, within its `limits`. The security lint flags unsafe designs before they deploy.
 7. CLI UX matches the best current tools: fast, helpful errors with a fix, honest progress, machine-readable output on request, safe defaults, no surprises.
 8. Vendor differences are explicit. Each adapter declares what it supports natively, what mw emulates, what needs a manual step, and what is unsupported.
 9. Every behaviour ships with its tests. See [0009](0009-testing-and-evals.md).
@@ -76,8 +77,8 @@ Secondary user: a platform team that wants guardrails across many teams. The mec
 3. **No task tracker.** mw reads and writes the tracker the team already uses. It never becomes the place where tasks live.
 4. **No auto-merge in v0.1.** A human merges. A later version can add merge behind an explicit human-approved stage.
 5. **Not a general workflow engine.** Stages, triggers, and outcomes are a small fixed vocabulary for software delivery, not arbitrary DAGs of arbitrary steps.
-6. **Not a replacement for CI.** Deterministic stages can run checks, but the team's existing CI stays as it is.
-7. **No hosted secret store.** Secret values live in the secret store of the team's systems. The YAML holds references only.
+6. **Not a replacement for CI.** Hooks can run checks, but the team's existing CI stays as it is.
+7. **No hosted secret store.** Secret values live in the secret store of the team's systems. Agent files hold references only.
 8. **No multi-repository factories in v0.1.** One factory works on one code repository. Multi-repository is a later design.
 
 ## Principles
@@ -90,7 +91,7 @@ Secondary user: a platform team that wants guardrails across many teams. The mec
 6. **Ownership is explicit.** Every resource mw creates carries a marker or an inventory entry. mw ignores everything else, and it says so.
 7. **Capabilities are a contract.** An adapter declares, per capability: native, emulated, manual, or unsupported. The planner and the lint use those declarations. The docs and `mw doctor` show them.
 8. **Humans can always intervene.** A teammate can move a task by changing its stage in the tracker, retry a stage with a comment command, or stop the factory by pausing the task. mw treats a human change as authoritative and records it.
-9. **Secure by default.** Least-privilege credentials per stage, no secrets in YAML, intake gated on the permission of the person who starts it, untrusted text delimited and filtered, and no merge without a human.
+9. **Secure by default.** Least-privilege credentials per job, agents that can only propose writes, limits on every run, no secrets in agent files, intake gated on the permission of the person who starts it, untrusted text delimited and filtered, and no merge without a human.
 10. **Boring technology.** Stable crates, stable vendor APIs where they exist, explicit experimental flags where they do not.
 
 ## How a run flows
