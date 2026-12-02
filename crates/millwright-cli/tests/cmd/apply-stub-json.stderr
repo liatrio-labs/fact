@@ -1,4 +1,4 @@
-error[MW0002]: `mw apply` is not yet implemented
+error[MW0002]: `mw apply --pr` is not yet implemented
  |
  = help: mw v0.1 is built one slice at a time; see docs/roadmap.md
  = help: for the long form, run `mw explain MW0002`

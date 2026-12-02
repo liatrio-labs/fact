@@ -297,7 +297,7 @@ const APPLY_EXAMPLES: &str = "\
 Examples:
   mw apply
   mw apply --plan plan.json --yes
-  mw apply --pr";
+  mw apply --yes --adopt github-issues.label.factory";
 
 const STATUS_EXAMPLES: &str = "\
 Examples:
@@ -669,15 +669,20 @@ pub(crate) struct ApplyArgs {
     #[arg(long, value_name = "ADDRESS")]
     pub(crate) target: Vec<String>,
 
-    /// Use this org policy instead of the owner's default.
+    /// Use this org policy instead of the owner's default. Accepted; labels do not depend on it.
     #[arg(long, value_name = "REPO//PATH[@REF]|FILE")]
     pub(crate) policy: Option<String>,
 
-    /// Apply despite policy errors. The lock records it.
+    /// Apply despite policy errors. Accepted; labels do not depend on it.
     #[arg(long)]
     pub(crate) ignore_policy: bool,
 
-    /// Commit generated files to a new branch and open a pull request.
+    /// Let mw manage an existing resource that it did not create. Repeatable. `--yes` never
+    /// adopts.
+    #[arg(long, value_name = "ADDRESS")]
+    pub(crate) adopt: Vec<String>,
+
+    /// Commit generated files to a new branch and open a pull request. Not built yet.
     #[arg(long)]
     pub(crate) pr: bool,
 
