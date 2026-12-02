@@ -361,7 +361,7 @@ $ mw status 38
 
 ### `mw doctor`
 
-Checks, in order, and prints one line each with `ok`, `warn`, or `fail`, and a fix for each non-ok line. Exit `0` if no `fail`. Neutral checks: `mw` version versus lock; factory directory valid; adapters compatible; credentials found for each system; every referenced secret and variable exists; generated jobs on the running branch match the lock; each agent key is valid (an authenticated read call) and the configured model exists; which limits each agent's adapter enforces; capability table per adapter. Each adapter adds its own checks. GitHub adapters: GitHub auth (who, scopes); repository access level; Actions enabled; default `GITHUB_TOKEN` permissions; app exists, permissions match, installed on the repo; branch protection or ruleset on the default branch; push ruleset on `.github/workflows/**` (MW-S017).
+Checks, in order, and prints one line each with `ok`, `warn`, `fail`, or `skip`, and a fix for each non-ok line. Exit `0` if no `fail`. Neutral checks: `mw` version versus lock; factory directory valid; adapters compatible; credentials found for each system; every referenced secret and variable exists; generated jobs on the running branch match the lock; each agent key is valid (an authenticated read call) and the configured model exists; which limits each agent's adapter enforces; capability table per adapter. Each adapter adds its own checks. GitHub adapters: GitHub auth (who, scopes); repository access level; Actions enabled; default `GITHUB_TOKEN` permissions; app exists, permissions match, installed on the repo; branch protection or ruleset on the default branch; push ruleset on `.github/workflows/**` (MW-S017).
 
 ```text
 $ mw doctor
@@ -380,6 +380,14 @@ $ mw doctor
 
 2 warnings, 1 failure.
 ```
+
+Every `doctor` request is a read. It never writes to a remote system, and it never prints a token or a raw response body. A setting that the credential cannot read gives a `warn` line that says why. It is never read as "not set", so a missing permission cannot hide or fake a finding.
+
+Implemented now (roadmap slice 14): factory directory valid; GitHub auth (who, scopes, and where the credential came from); repository access level; Actions enabled, default `GITHUB_TOKEN` permission, and whether Actions may create pull requests; each referenced secret and variable exists (repository, then organization); which limits each agent's adapter enforces and which `mw` emulates; `MW-S009`, `MW-S010`, and `MW-S017`. The checks for the lock, the app, the generated jobs, vendor keys, and models need later slices and are not run yet.
+
+- `--offline` skips every check that needs the network with a `skip` line. It runs the factory and limits checks and exits `0`.
+- Exit codes: `0` no `fail` line (warnings do not change it); `3` the factory is invalid, and no later check runs; `4` no credential, or GitHub rejected it; `5` GitHub failed after retries; `7` at least one `fail` line, for example a missing secret.
+- `--json` prints one document. Its `schema` is `mw.doctor/v1`. Fields: `mw_version`, `repository`, `ok`, `warnings`, `failures`, `skipped` (counts), and `checks`, a list of `{id, status, summary, notes, fix, rule}`. `rule` is a lint rule id such as `MW-S009`, or `null`. A field is never changed or removed inside `v1`.
 
 ### `mw run stage <id>` and `mw run signal`
 

@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/user"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org"
+        },
+        "body": "{\"id\":1001,\"login\":\"alice\",\"name\":\"Alice Example\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":77,\"full_name\":\"acme/web\",\"default_branch\":\"main\",\"private\":true,\"visibility\":\"private\",\"archived\":false,\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/permissions"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"enabled\":true,\"allowed_actions\":\"all\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/permissions/workflow"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"default_workflow_permissions\":\"write\",\"can_approve_pull_request_reviews\":false}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/rules/branches/main"
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/branches/main/protection"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Branch not protected\",\"documentation_url\":\"https://docs.github.com/rest/branches/branch-protection#get-branch-protection\",\"status\":\"404\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/rulesets?includes_parents=true&targets=push&per_page=100"
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.github/CODEOWNERS?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"type\":\"file\",\"name\":\"CODEOWNERS\",\"path\":\".github/CODEOWNERS\",\"encoding\":\"base64\",\"content\":\"Ly5taWxsd3JpZ2h0LyBAYWNtZS9wbGF0Zm9ybQo=\\n\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/codeowners/errors?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"errors\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":1,\"secrets\":[{\"name\":\"MW_ANTHROPIC_API_KEY\",\"created_at\":\"2026-01-02T03:04:05Z\",\"updated_at\":\"2026-01-02T03:04:05Z\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/variables?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"variables\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-variables?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"variables\":[]}"
+      }
+    }
+  ]
+}

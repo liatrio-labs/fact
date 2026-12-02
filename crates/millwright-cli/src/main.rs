@@ -6,6 +6,7 @@ mod auth;
 mod cli;
 mod color;
 mod commands;
+mod doctor;
 mod explain;
 mod graph;
 mod init;
