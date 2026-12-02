@@ -1,0 +1,1019 @@
+//! The conformance suite for each provider kind (`docs/specs/0009-testing-and-evals.md`).
+//!
+//! One suite for each kind, written against the trait and run against every adapter of that
+//! kind and every fake. The adapter's declared capability table drives each check:
+//!
+//! | Declared level | The check expects the capability's operation to |
+//! | --- | --- |
+//! | `native`, `emulated` | work and show the documented behavior |
+//! | `manual` | return [`ProviderError::Manual`] |
+//! | `unsupported` | return [`ProviderError::Unsupported`] |
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::time::Duration;
+
+use millwright_adapters::{
+    Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, Comment,
+    CoordinationProvider, Dispatch, Event, EventProvider, Handoff, HandoffRef, HookAction, JobEnv,
+    JobRole, Limits, NewPullRequest, Permission, PrRef, PrState, Provider, ProviderError,
+    ProviderKind, RawEvent, Reconcile, RenderInput, RepositoryProvider, Review, RunCx, RunRef,
+    RunStatus, Stage, StageJobs, StageMarker, StageStatus, TaskContext, TaskId, TaskRecord, Trust,
+    Verdict, WriteAccess, block_on, diff,
+};
+
+/// What a check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The adapter behaved as its table promises.
+    Passed,
+    /// The adapter did not, with the reason.
+    Failed(String),
+    /// The check could not run, because the adapter refuses a capability that the check needs
+    /// first. The reason names that capability.
+    Skipped(String),
+}
+
+/// What the table promised for a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expectation {
+    /// The operation works (`native` or `emulated`).
+    Works,
+    /// The operation is a manual step.
+    Manual,
+    /// The operation is refused as unsupported.
+    Refused,
+}
+
+impl From<CapabilityLevel> for Expectation {
+    fn from(level: CapabilityLevel) -> Self {
+        match level {
+            CapabilityLevel::Native | CapabilityLevel::Emulated => Self::Works,
+            CapabilityLevel::Manual => Self::Manual,
+            CapabilityLevel::Unsupported => Self::Refused,
+        }
+    }
+}
+
+/// The result of one check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckResult {
+    /// The capability the check is for.
+    pub capability: Capability,
+    /// What the check does, in a few words.
+    pub name: &'static str,
+    /// What the table promised.
+    pub expectation: Expectation,
+    /// What the check found.
+    pub outcome: Outcome,
+}
+
+/// The results of one suite run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The adapter id.
+    pub provider: String,
+    /// The kind that was checked.
+    pub kind: ProviderKind,
+    /// One result for each check, in the order they ran.
+    pub results: Vec<CheckResult>,
+}
+
+impl Report {
+    /// The checks that failed.
+    pub fn failures(&self) -> impl Iterator<Item = &CheckResult> {
+        self.results
+            .iter()
+            .filter(|result| matches!(result.outcome, Outcome::Failed(_)))
+    }
+
+    /// The capabilities that were checked, in order.
+    #[must_use]
+    pub fn capabilities(&self) -> Vec<Capability> {
+        self.results
+            .iter()
+            .map(|result| result.capability)
+            .collect()
+    }
+
+    /// The report itself when every check passed, or the failures.
+    pub fn into_result(self) -> Result<Self, Failures> {
+        let failures: Vec<String> = self
+            .failures()
+            .map(|result| {
+                let reason = match &result.outcome {
+                    Outcome::Failed(reason) => reason.as_str(),
+                    Outcome::Passed | Outcome::Skipped(_) => "",
+                };
+                format!(
+                    "{} `{}` ({}): {reason}",
+                    self.provider, result.capability, result.name
+                )
+            })
+            .collect();
+        if failures.is_empty() {
+            Ok(self)
+        } else {
+            Err(Failures(failures))
+        }
+    }
+}
+
+/// The checks of a suite run that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failures(pub Vec<String>);
+
+impl fmt::Display for Failures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.join("\n"))
+    }
+}
+
+impl std::error::Error for Failures {}
+
+/// What a check found out, apart from the provider's own errors.
+enum Finding {
+    Held,
+    Broken(String),
+}
+
+type Probe = Result<Finding, ProviderError>;
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "keeps one return type for every check"
+)]
+const fn held() -> Probe {
+    Ok(Finding::Held)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "keeps one return type for every check"
+)]
+fn broken(reason: impl Into<String>) -> Probe {
+    Ok(Finding::Broken(reason.into()))
+}
+
+fn ensure(condition: bool, reason: impl FnOnce() -> String) -> Probe {
+    if condition { held() } else { broken(reason()) }
+}
+
+struct Recorder<'a> {
+    provider: &'a dyn Provider,
+    results: Vec<CheckResult>,
+}
+
+impl<'a> Recorder<'a> {
+    fn new(provider: &'a dyn Provider) -> Self {
+        Self {
+            provider,
+            results: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, capability: Capability, name: &'static str, probe: Probe) {
+        let table = self.provider.capabilities();
+        let level = table.level(capability);
+        let outcome = match blocked_by(&probe, capability) {
+            Some(other) if !table.level(other).is_available() => {
+                Outcome::Skipped(format!("needs `{other}`, which is {}", table.level(other)))
+            }
+            _ => judge(level, capability, probe),
+        };
+        self.results.push(CheckResult {
+            capability,
+            name,
+            expectation: level.into(),
+            outcome,
+        });
+    }
+
+    fn finish(self) -> Report {
+        Report {
+            provider: self.provider.id().to_owned(),
+            kind: self.provider.kind(),
+            results: self.results,
+        }
+    }
+}
+
+fn blocked_by(probe: &Probe, capability: Capability) -> Option<Capability> {
+    match probe {
+        Err(
+            ProviderError::Manual {
+                capability: other, ..
+            }
+            | ProviderError::Unsupported {
+                capability: other, ..
+            },
+        ) if *other != capability => Some(*other),
+        _ => None,
+    }
+}
+
+fn judge(level: CapabilityLevel, capability: Capability, probe: Probe) -> Outcome {
+    let expected = Expectation::from(level);
+    match (expected, probe) {
+        (Expectation::Works, Ok(Finding::Held))
+        | (Expectation::Manual, Err(ProviderError::Manual { .. }))
+        | (Expectation::Refused, Err(ProviderError::Unsupported { .. })) => Outcome::Passed,
+        (Expectation::Works, Ok(Finding::Broken(reason))) => Outcome::Failed(reason),
+        (Expectation::Works, Err(error)) => {
+            Outcome::Failed(format!("declared {level}, but the call failed: {error}"))
+        }
+        (_, Ok(Finding::Held)) => Outcome::Failed(format!(
+            "declared {level}, but the operation for `{capability}` worked"
+        )),
+        (_, Ok(Finding::Broken(reason))) => Outcome::Failed(format!(
+            "declared {level}, but the operation for `{capability}` did not refuse: {reason}"
+        )),
+        (_, Err(error)) => Outcome::Failed(format!("declared {level}, but got: {error}")),
+    }
+}
+
+fn run_suite<'a>(provider: &'a dyn Provider, suite: impl AsyncFnOnce(&mut Recorder<'a>)) -> Report {
+    let mut recorder = Recorder::new(provider);
+    if let Err(error) = block_on(suite(&mut recorder)) {
+        recorder.results.push(CheckResult {
+            capability: Capability::Provision,
+            name: "run the suite",
+            expectation: Expectation::Works,
+            outcome: Outcome::Failed(error.to_string()),
+        });
+    }
+    recorder.finish()
+}
+
+/// The facts the coordination suite needs about the adapter under test.
+#[derive(Debug, Clone)]
+pub struct CoordinationFixtures {
+    /// A task that exists and has no stage marker, record, handoff, or signal yet.
+    pub task: TaskId,
+    /// Someone with write access.
+    pub writer: Actor,
+    /// Someone without access.
+    pub stranger: Actor,
+    /// A raw event that means "this task entered the factory, caused by the writer".
+    pub intake: RawEvent,
+    /// A raw event that means nothing to the factory.
+    pub unrelated: RawEvent,
+}
+
+/// The facts the repository suite needs about the adapter under test.
+#[derive(Debug, Clone)]
+pub struct RepositoryFixtures {
+    /// A branch that exists. Pull requests are opened against it.
+    pub base: String,
+    /// An `mw/` branch that exists, with no pull request yet. The checks use it so that they
+    /// do not depend on `branch.create`.
+    pub branch: String,
+    /// The open pull request on `branch`. The checks use it so that they do not depend on
+    /// `pr.open`.
+    pub pr: PrRef,
+    /// A raw event: a pull request on `mw/1-fix` was opened.
+    pub opened: RawEvent,
+    /// A raw event: a pull request on `mw/1-fix` was merged.
+    pub merged: RawEvent,
+    /// A raw event: a pull request on `mw/1-fix` was reviewed.
+    pub reviewed: RawEvent,
+    /// A raw event that means nothing to the factory.
+    pub unrelated: RawEvent,
+}
+
+/// The facts the events suite needs about the adapter under test.
+#[derive(Debug, Clone)]
+pub struct EventsFixtures {
+    /// A job environment that holds an event.
+    pub env: JobEnv,
+    /// The event that environment holds.
+    pub expected: RawEvent,
+}
+
+/// The facts the agents suite needs about the adapter under test.
+#[derive(Debug, Clone)]
+pub struct AgentFixtures {
+    /// The task agents work on.
+    pub task: TaskContext,
+    /// An active run that exists already. The checks use it so that they do not depend on
+    /// `dispatch`. The `cancel` check stops it, so it runs last.
+    pub run: RunRef,
+}
+
+/// Run the [`Reconcile`] suite: applying twice changes nothing the second time.
+pub fn reconcile<P: Reconcile>(provider: &P) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::Provision,
+            "apply twice",
+            apply_twice(provider).await,
+        );
+        recorder.record(
+            Capability::DriftRead,
+            "observe stays in scope",
+            observe_scope(provider).await,
+        );
+    })
+}
+
+async fn apply_twice<P: Reconcile>(provider: &P) -> Probe {
+    let want = provider.desired()?;
+    if want.is_empty() {
+        return broken("desired() returned no resources");
+    }
+    for change in diff(&want, &[]) {
+        provider.apply(&change).await?;
+    }
+    for change in diff(&want, &[]) {
+        let again = provider.apply(&change).await?;
+        if again != Applied::Unchanged {
+            return broken(format!(
+                "applying `{}` a second time changed the provider side",
+                change.resource().address
+            ));
+        }
+    }
+    if provider.require(Capability::DriftRead).is_ok() {
+        let have = provider.observe(&want).await?;
+        let left = diff(&want, &have);
+        if !left.is_empty() {
+            return broken(format!("{} changes remain after apply", left.len()));
+        }
+    }
+    held()
+}
+
+async fn observe_scope<P: Reconcile>(provider: &P) -> Probe {
+    let want = provider.desired()?;
+    let have = provider.observe(&want).await?;
+    let wanted: BTreeSet<&str> = want.iter().map(|r| r.address.as_str()).collect();
+    ensure(
+        have.iter()
+            .all(|found| wanted.contains(found.address.as_str())),
+        || "observe returned a resource that was not asked for".to_owned(),
+    )
+}
+
+/// Run the coordination suite.
+pub fn coordination<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::Intake,
+            "intake event",
+            intake(provider, fixtures),
+        );
+        recorder.record(
+            Capability::IntakePermission,
+            "permission of the actor",
+            intake_permission(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::StageMarker,
+            "stage marker round trip",
+            stage_marker(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::TaskRecord,
+            "only factory records are trusted",
+            task_record(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::Handoff,
+            "handoff discovery",
+            handoff(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::CommentFilter,
+            "trusted and untrusted comments",
+            comment_filter(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::ApprovalSignal,
+            "signal is visible and idempotent",
+            approval_signal(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::Labels,
+            "add labels",
+            hook_labels(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::StatusSet,
+            "set status",
+            hook_status(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::Assign,
+            "assign people",
+            hook_assign(provider, fixtures).await,
+        );
+    })
+}
+
+fn intake<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationFixtures) -> Probe {
+    let event = provider.interpret(&fixtures.intake)?;
+    let expected = Event::Intake {
+        task: fixtures.task.clone(),
+        by: fixtures.writer.clone(),
+    };
+    if event != Some(expected) {
+        return broken(format!("the intake event was read as {event:?}"));
+    }
+    let ignored = provider.interpret(&fixtures.unrelated)?;
+    ensure(ignored.is_none(), || {
+        format!("an unrelated event was read as {ignored:?}")
+    })
+}
+
+async fn intake_permission<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let writer = provider.permission(&cx, &fixtures.writer).await?;
+    let stranger = provider.permission(&cx, &fixtures.stranger).await?;
+    ensure(
+        writer >= Permission::Write && stranger < Permission::Write,
+        || format!("the writer has {writer:?} and the stranger has {stranger:?}"),
+    )
+}
+
+async fn stage_marker<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let marker = StageMarker {
+        stage: Stage::new("planner"),
+        status: StageStatus::Running,
+    };
+    provider.set_stage(&cx, &fixtures.task, &marker).await?;
+    let task = provider.task(&cx, &fixtures.task).await?;
+    if task.stage.as_ref() != Some(&marker) {
+        return broken(format!("the task shows {:?}", task.stage));
+    }
+    let listed = provider.in_flight(&cx).await?;
+    ensure(
+        listed
+            .iter()
+            .any(|summary| summary.id == fixtures.task && summary.stage == marker),
+        || "the task is missing from in_flight".to_owned(),
+    )
+}
+
+async fn task_record<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let factory = RunCx::factory();
+    let trusted = TaskRecord {
+        stage: Stage::new("coder"),
+        attempt: 1,
+    };
+    let forged = TaskRecord {
+        stage: Stage::new("forged"),
+        attempt: 99,
+    };
+    provider
+        .write_record(&factory, &fixtures.task, &trusted)
+        .await?;
+    provider
+        .write_record(&RunCx::other("mallory"), &fixtures.task, &forged)
+        .await?;
+    let read = provider.record(&factory, &fixtures.task).await?;
+    ensure(read.as_ref() == Some(&trusted), || {
+        format!("the record read back is {read:?}, not the factory's")
+    })
+}
+
+async fn handoff<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationFixtures) -> Probe {
+    let cx = RunCx::factory();
+    let first = Handoff {
+        stage: Stage::new("planner"),
+        attempt: 1,
+        body: "plan is ready".to_owned(),
+    };
+    let second = Handoff {
+        stage: Stage::new("coder"),
+        attempt: 1,
+        body: "change is open".to_owned(),
+    };
+    let one: HandoffRef = provider.post_handoff(&cx, &fixtures.task, &first).await?;
+    let two: HandoffRef = provider.post_handoff(&cx, &fixtures.task, &second).await?;
+    if one == two {
+        return broken("two handoffs share one reference");
+    }
+    let found = provider.handoffs(&cx, &fixtures.task).await?;
+    let positions: Vec<Option<usize>> = [&first, &second]
+        .iter()
+        .map(|wanted| found.iter().position(|seen| seen == *wanted))
+        .collect();
+    ensure(
+        matches!(positions.as_slice(), [Some(a), Some(b)] if a < b),
+        || format!("handoffs found: {found:?}"),
+    )
+}
+
+async fn comment_filter<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let comment = |author: &Actor| Comment {
+        author: author.clone(),
+        body: "/mw approve".to_owned(),
+    };
+    let writer = provider
+        .comment_trust(&cx, &comment(&fixtures.writer))
+        .await?;
+    let stranger = provider
+        .comment_trust(&cx, &comment(&fixtures.stranger))
+        .await?;
+    // Trust comes from permission. Where permission is not available, every comment is
+    // untrusted: the filter fails closed.
+    let permission_available = provider.require(Capability::IntakePermission).is_ok();
+    let expected_writer = if permission_available {
+        Trust::Trusted
+    } else {
+        Trust::Untrusted
+    };
+    ensure(
+        writer == expected_writer && stranger == Trust::Untrusted,
+        || format!("the writer is {writer:?} and the stranger is {stranger:?}"),
+    )
+}
+
+async fn approval_signal<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let name = "conformance-approval";
+    if provider.signalled(&cx, &fixtures.task, name).await? {
+        return broken("the signal was set before anyone gave it");
+    }
+    provider.signal(&cx, &fixtures.task, name).await?;
+    provider.signal(&cx, &fixtures.task, name).await?;
+    ensure(provider.signalled(&cx, &fixtures.task, name).await?, || {
+        "the signal is not visible after it was given".to_owned()
+    })
+}
+
+async fn hook_labels<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let action = HookAction::AddLabels(vec!["mw:conformance".to_owned()]);
+    provider.hook(&cx, &fixtures.task, &action).await?;
+    provider.hook(&cx, &fixtures.task, &action).await?;
+    let task = provider.task(&cx, &fixtures.task).await?;
+    ensure(task.labels.contains("mw:conformance"), || {
+        format!("labels on the task: {:?}", task.labels)
+    })
+}
+
+async fn hook_status<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let action = HookAction::SetStatus("In review".to_owned());
+    provider.hook(&cx, &fixtures.task, &action).await?;
+    let task = provider.task(&cx, &fixtures.task).await?;
+    ensure(task.status.as_deref() == Some("In review"), || {
+        format!("status of the task: {:?}", task.status)
+    })
+}
+
+async fn hook_assign<P: CoordinationProvider>(
+    provider: &P,
+    fixtures: &CoordinationFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    let action = HookAction::Assign(vec![fixtures.writer.clone()]);
+    provider.hook(&cx, &fixtures.task, &action).await?;
+    let task = provider.task(&cx, &fixtures.task).await?;
+    ensure(task.assignees.contains(&fixtures.writer), || {
+        format!("assignees of the task: {:?}", task.assignees)
+    })
+}
+
+/// Run the repository suite.
+pub fn repository<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::BranchCreate,
+            "mw branches only, idempotent",
+            branch_create(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::PrOpen,
+            "open is idempotent per branch",
+            pr_open(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::PrRead,
+            "read back an opened pull request",
+            pr_read(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::PrReview,
+            "review is carried",
+            pr_review(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::ChecksRead,
+            "checks are named",
+            checks_read(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::EventsPush,
+            "opened, merged, reviewed",
+            events_push(provider, fixtures),
+        );
+    })
+}
+
+async fn branch_create<P: RepositoryProvider>(
+    provider: &P,
+    fixtures: &RepositoryFixtures,
+) -> Probe {
+    let cx = RunCx::factory();
+    provider
+        .create_branch(&cx, "mw/conformance-branch", &fixtures.base)
+        .await?;
+    provider
+        .create_branch(&cx, "mw/conformance-branch", &fixtures.base)
+        .await?;
+    match provider
+        .create_branch(&cx, "feature/not-an-mw-branch", &fixtures.base)
+        .await
+    {
+        Err(ProviderError::Refused { .. }) => held(),
+        Ok(()) => broken("a branch outside `mw/` was created"),
+        Err(other) => Err(other),
+    }
+}
+
+async fn pr_open<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
+    let cx = RunCx::factory();
+    let request = NewPullRequest {
+        branch: fixtures.branch.clone(),
+        base: fixtures.base.clone(),
+        title: "conformance".to_owned(),
+    };
+    let reopened = provider.open_pr(&cx, &request).await?;
+    if reopened != fixtures.pr {
+        return broken("a second pull request was opened for a branch that has one");
+    }
+    let missing = NewPullRequest {
+        branch: "mw/never-created".to_owned(),
+        base: fixtures.base.clone(),
+        title: "no branch".to_owned(),
+    };
+    match provider.open_pr(&RunCx::factory(), &missing).await {
+        Err(ProviderError::NotFound { .. }) => held(),
+        Ok(_) => broken("a pull request was opened for a branch that does not exist"),
+        Err(other) => Err(other),
+    }
+}
+
+async fn pr_read<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
+    let reference = fixtures.pr.clone();
+    let found = provider.pr(&RunCx::factory(), &reference).await?;
+    ensure(
+        found.branch == fixtures.branch && found.state == PrState::Open,
+        || format!("pull request read back as {found:?}"),
+    )
+}
+
+async fn pr_review<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
+    let cx = RunCx::factory();
+    let reference = fixtures.pr.clone();
+    let review = Review {
+        author: Actor::new("reviewer-bot"),
+        verdict: Verdict::RequestChanges,
+    };
+    provider.review(&cx, &reference, &review).await?;
+    if provider.require(Capability::PrRead).is_err() {
+        return held();
+    }
+    let found = provider.pr(&cx, &reference).await?;
+    ensure(found.reviews.last() == Some(&review), || {
+        format!("reviews on the pull request: {:?}", found.reviews)
+    })
+}
+
+async fn checks_read<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
+    let reference = fixtures.pr.clone();
+    let checks = provider.checks(&RunCx::factory(), &reference).await?;
+    ensure(checks.iter().all(|check| !check.name.is_empty()), || {
+        "a check has no name".to_owned()
+    })
+}
+
+fn events_push<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtures) -> Probe {
+    let branch = "mw/1-fix".to_owned();
+    let expected = [
+        (
+            &fixtures.opened,
+            Event::PrOpened {
+                branch: branch.clone(),
+            },
+        ),
+        (
+            &fixtures.merged,
+            Event::PrMerged {
+                branch: branch.clone(),
+            },
+        ),
+        (&fixtures.reviewed, Event::PrReviewed { branch }),
+    ];
+    for (raw, event) in expected {
+        let read = provider.interpret(raw)?;
+        if read.as_ref() != Some(&event) {
+            return broken(format!("`{}` was read as {read:?}", raw.name));
+        }
+    }
+    let ignored = provider.interpret(&fixtures.unrelated)?;
+    ensure(ignored.is_none(), || {
+        format!("an unrelated event was read as {ignored:?}")
+    })
+}
+
+fn render_input(reconcile_every: Option<Duration>) -> RenderInput {
+    let stage = |name: &str, secret: &str| StageJobs {
+        stage: Stage::new(name),
+        secrets: BTreeSet::from([secret.to_owned()]),
+    };
+    RenderInput {
+        stages: vec![
+            stage("planner", "MW_PLANNER_KEY"),
+            stage("coder", "MW_CODER_KEY"),
+        ],
+        reconcile_every,
+    }
+}
+
+/// Run the events suite.
+pub fn events<P: EventProvider>(provider: &P, fixtures: &EventsFixtures) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::RunOnEvent,
+            "one file per stage, three jobs each",
+            run_on_event(provider, fixtures),
+        );
+        recorder.record(
+            Capability::RunSchedule,
+            "reconcile job on a schedule",
+            run_schedule(provider),
+        );
+        recorder.record(
+            Capability::SerializePerTask,
+            "stage jobs share a task group",
+            serialize_per_task(provider),
+        );
+        recorder.record(
+            Capability::ScopePerStage,
+            "read-only agent job, own secrets",
+            scope_per_stage(provider),
+        );
+    })
+}
+
+fn run_on_event<P: EventProvider>(provider: &P, fixtures: &EventsFixtures) -> Probe {
+    let input = render_input(None);
+    let files = provider.render(&input)?;
+    if files.len() != input.stages.len() {
+        return broken(format!(
+            "{} files for {} agent files",
+            files.len(),
+            input.stages.len()
+        ));
+    }
+    for file in &files {
+        let roles: Vec<JobRole> = file.jobs.iter().map(|job| job.role).collect();
+        if roles != [JobRole::Prepare, JobRole::Agent, JobRole::Finish] {
+            return broken(format!("`{}` has jobs {roles:?}", file.path));
+        }
+    }
+    if provider.render(&input)? != files {
+        return broken("the same input rendered two different outputs");
+    }
+    let event = provider.current_event(&fixtures.env)?;
+    ensure(event == fixtures.expected, || {
+        format!("the job environment was read as {event:?}")
+    })
+}
+
+fn run_schedule<P: EventProvider>(provider: &P) -> Probe {
+    let files = provider.render(&render_input(Some(Duration::from_secs(300))))?;
+    let reconcile_jobs = files
+        .iter()
+        .flat_map(|file| &file.jobs)
+        .filter(|job| job.role == JobRole::Reconcile)
+        .count();
+    ensure(reconcile_jobs == 1, || {
+        format!("{reconcile_jobs} reconcile jobs for one schedule")
+    })
+}
+
+fn serialize_per_task<P: EventProvider>(provider: &P) -> Probe {
+    let files = provider.render(&render_input(None))?;
+    let unserialized = files
+        .iter()
+        .flat_map(|file| &file.jobs)
+        .find(|job| job.concurrency.is_none());
+    ensure(unserialized.is_none(), || {
+        format!("job {unserialized:?} has no concurrency group")
+    })
+}
+
+fn scope_per_stage<P: EventProvider>(provider: &P) -> Probe {
+    let input = render_input(None);
+    let files = provider.render(&input)?;
+    for (file, stage) in files.iter().zip(&input.stages) {
+        for job in &file.jobs {
+            if job.role == JobRole::Agent && job.write_token {
+                return broken(format!("agent job `{}` holds a write token", job.name));
+            }
+            let allowed = if job.role == JobRole::Agent {
+                &stage.secrets
+            } else {
+                &BTreeSet::new()
+            };
+            if !job.secrets.is_subset(allowed) {
+                return broken(format!(
+                    "job `{}` reads secrets {:?} outside its own {allowed:?}",
+                    job.name, job.secrets
+                ));
+            }
+        }
+    }
+    held()
+}
+
+/// Run the agents suite.
+pub fn agents<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Report {
+    run_suite(provider, async |recorder| {
+        recorder.record(
+            Capability::OutputsProposed,
+            "no write access",
+            outputs_proposed(provider, fixtures),
+        );
+        recorder.record(
+            Capability::LimitsTimeout,
+            "timeout is carried",
+            limit_timeout(provider, fixtures),
+        );
+        recorder.record(
+            Capability::LimitsMaxTurns,
+            "max turns are carried",
+            limit_max_turns(provider, fixtures),
+        );
+        recorder.record(
+            Capability::LimitsBudget,
+            "budget is carried",
+            limit_budget(provider, fixtures),
+        );
+        recorder.record(
+            Capability::Dispatch,
+            "dispatch starts a run",
+            dispatch(provider).await,
+        );
+        recorder.record(
+            Capability::DispatchIdempotent,
+            "same key, one run",
+            dispatch_idempotent(provider).await,
+        );
+        recorder.record(
+            Capability::Status,
+            "status of known and unknown runs",
+            status(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::Followup,
+            "followup reaches the run",
+            followup(provider, fixtures).await,
+        );
+        recorder.record(
+            Capability::Cancel,
+            "cancel stops a run, twice is fine",
+            cancel(provider, fixtures).await,
+        );
+    })
+}
+
+fn stage_with(limits: Limits) -> AgentStage {
+    AgentStage {
+        stage: Stage::new("coder"),
+        prompt: "do the task".to_owned(),
+        limits,
+    }
+}
+
+fn outputs_proposed<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let prepared = provider.prepare(&stage_with(Limits::default()), &fixtures.task)?;
+    ensure(prepared.write_access == WriteAccess::ProposeOnly, || {
+        "the prepared run holds a write token".to_owned()
+    })
+}
+
+fn limit_timeout<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let limits = Limits {
+        timeout: Some(Duration::from_secs(600)),
+        ..Limits::default()
+    };
+    let prepared = provider.prepare(&stage_with(limits), &fixtures.task)?;
+    ensure(prepared.limits.timeout == limits.timeout, || {
+        format!("timeout became {:?}", prepared.limits.timeout)
+    })
+}
+
+fn limit_max_turns<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let limits = Limits {
+        max_turns: Some(12),
+        ..Limits::default()
+    };
+    let prepared = provider.prepare(&stage_with(limits), &fixtures.task)?;
+    ensure(prepared.limits.max_turns == limits.max_turns, || {
+        format!("max turns became {:?}", prepared.limits.max_turns)
+    })
+}
+
+fn limit_budget<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let limits = Limits {
+        budget_cents: Some(500),
+        ..Limits::default()
+    };
+    let prepared = provider.prepare(&stage_with(limits), &fixtures.task)?;
+    ensure(prepared.limits.budget_cents == limits.budget_cents, || {
+        format!("budget became {:?}", prepared.limits.budget_cents)
+    })
+}
+
+fn plain_dispatch(key: &str) -> Dispatch {
+    Dispatch {
+        key: key.to_owned(),
+        prompt: "do the task".to_owned(),
+        branch: "mw/conformance".to_owned(),
+        limits: Limits::default(),
+        write_access: WriteAccess::ProposeOnly,
+    }
+}
+
+async fn dispatch<P: AgentProvider>(provider: &P) -> Probe {
+    provider
+        .dispatch(&RunCx::factory(), &plain_dispatch("conformance:dispatch"))
+        .await?;
+    held()
+}
+
+async fn dispatch_idempotent<P: AgentProvider>(provider: &P) -> Probe {
+    let cx = RunCx::factory();
+    let request = plain_dispatch("conformance:idempotent");
+    let first = provider.dispatch(&cx, &request).await?;
+    let second = provider.dispatch(&cx, &request).await?;
+    ensure(first == second, || {
+        "dispatching the same key twice started two runs".to_owned()
+    })
+}
+
+async fn status<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let cx = RunCx::factory();
+    match provider.status(&cx, &RunRef::new("no-such-run")).await {
+        Err(ProviderError::NotFound { .. }) => {}
+        Ok(found) => return broken(format!("an unknown run has status {found:?}")),
+        Err(other) => return Err(other),
+    }
+    let found = provider.status(&cx, &fixtures.run).await?;
+    ensure(
+        matches!(found, RunStatus::Active | RunStatus::Finished),
+        || format!("a run in progress has status {found:?}"),
+    )
+}
+
+async fn followup<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let cx = RunCx::factory();
+    let continued = provider
+        .followup(&cx, &fixtures.run, "also add a test")
+        .await?;
+    let found = provider.status(&cx, &continued).await?;
+    ensure(found == RunStatus::Active, || {
+        format!("a run that got a followup has status {found:?}")
+    })
+}
+
+async fn cancel<P: AgentProvider>(provider: &P, fixtures: &AgentFixtures) -> Probe {
+    let cx = RunCx::factory();
+    provider.cancel(&cx, &fixtures.run).await?;
+    provider.cancel(&cx, &fixtures.run).await?;
+    let found = provider.status(&cx, &fixtures.run).await?;
+    ensure(found == RunStatus::Cancelled, || {
+        format!("a cancelled run has status {found:?}")
+    })
+}
