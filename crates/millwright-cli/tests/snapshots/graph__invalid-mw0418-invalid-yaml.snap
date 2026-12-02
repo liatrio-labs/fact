@@ -1,0 +1,51 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0418]: the frontmatter is not valid YAML
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: [unclosed
+  |              ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 2, column 14
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `mw explain MW0418`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0418]: the frontmatter is not valid YAML
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: [unclosed
+  |              ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 2, column 14
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `mw explain MW0418`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0418]: the frontmatter is not valid YAML
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: [unclosed
+  |              ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 2, column 14
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `mw explain MW0418`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0418]: the frontmatter is not valid YAML
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: [unclosed
+  |              ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 2, column 14
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `mw explain MW0418`

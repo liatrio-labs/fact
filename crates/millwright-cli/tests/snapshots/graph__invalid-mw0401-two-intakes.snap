@@ -1,0 +1,222 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+2 agents in .millwright/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/coder.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/coder.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Plan it.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Plan it.  (.millwright/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/planner.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0401]: `planner` is a second agent with `trigger: intake`
+ --> .millwright/agents/planner.md:4:10
+  |
+4 | trigger: intake
+  |          ^^^^^^
+  |
+  = note: `coder.md` has `trigger: intake` too
+  = help: keep `trigger: intake` on one agent, and start the others from `<agent>.<outcome>`
+  = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  n_planner["planner<br/>Plan it."]
+  t0(["intake"]) --> n_coder
+  t1(["intake"]) --> n_planner
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+error[MW0401]: `planner` is a second agent with `trigger: intake`
+ --> .millwright/agents/planner.md:4:10
+  |
+4 | trigger: intake
+  |          ^^^^^^
+  |
+  = note: `coder.md` has `trigger: intake` too
+  = help: keep `trigger: intake` on one agent, and start the others from `<agent>.<outcome>`
+  = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format dot --settings  (exit 3)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "stage:planner" [label="planner<br/>Plan it."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+}
+--- stderr
+error[MW0401]: `planner` is a second agent with `trigger: intake`
+ --> .millwright/agents/planner.md:4:10
+  |
+4 | trigger: intake
+  |          ^^^^^^
+  |
+  = note: `coder.md` has `trigger: intake` too
+  = help: keep `trigger: intake` on one agent, and start the others from `<agent>.<outcome>`
+  = help: for the long form, run `mw explain MW0401`
+
+$ mw graph --format json --settings  (exit 3)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".millwright/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Plan it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Plan it.",
+          "origin": ".millwright/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+error[MW0401]: `planner` is a second agent with `trigger: intake`
+ --> .millwright/agents/planner.md:4:10
+  |
+4 | trigger: intake
+  |          ^^^^^^
+  |
+  = note: `coder.md` has `trigger: intake` too
+  = help: keep `trigger: intake` on one agent, and start the others from `<agent>.<outcome>`
+  = help: for the long form, run `mw explain MW0401`

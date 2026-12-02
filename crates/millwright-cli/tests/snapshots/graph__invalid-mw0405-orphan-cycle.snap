@@ -1,0 +1,361 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+3 agents in .millwright/agents
+
+a: First of a loop.
+  starts:    b.done (max 2 loops)
+  provider:  claude-code-action
+  limits:    timeout 10m, max-turns 50, budget 5usd, cooldown 1m
+  done → b (max 2 loops)
+  failed → end
+  needs-info → end
+  settings:
+    description = First of a loop.  (.millwright/agents/a.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/a.md:3:1, agent file)
+    trigger.on = b.done  (.millwright/agents/a.md:4:12, agent file)
+    trigger.max-loops = 2  (.millwright/agents/a.md:4:24, agent file)
+    limits.timeout = 10m  (.millwright/agents/a.md:5:11, agent file)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+b: Second of a loop.
+  starts:    a.done (max 2 loops)
+  provider:  claude-code-action
+  limits:    timeout 10m, max-turns 50, budget 5usd, cooldown 1m
+  done → a (max 2 loops)
+  failed → end
+  needs-info → end
+  settings:
+    description = Second of a loop.  (.millwright/agents/b.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/b.md:3:1, agent file)
+    trigger.on = a.done  (.millwright/agents/b.md:4:12, agent file)
+    trigger.max-loops = 2  (.millwright/agents/b.md:4:24, agent file)
+    limits.timeout = 10m  (.millwright/agents/b.md:5:11, agent file)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Plan it.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Plan it.  (.millwright/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/planner.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0405]: `a` is never started
+ --> .millwright/agents/a.md:4:1
+  |
+4 | trigger: { on: b.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = help: for the long form, run `mw explain MW0405`
+error[MW0405]: `b` is never started
+ --> .millwright/agents/b.md:4:1
+  |
+4 | trigger: { on: a.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = help: for the long form, run `mw explain MW0405`
+
+$ mw graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_a["a<br/>First of a loop."]
+  n_b["b<br/>Second of a loop."]
+  n_planner["planner<br/>Plan it."]
+  t0(["intake"]) --> n_planner
+  n_b -->|"done (max 2)"| n_a
+  n_a -->|"done (max 2)"| n_b
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+error[MW0405]: `a` is never started
+ --> .millwright/agents/a.md:4:1
+  |
+4 | trigger: { on: b.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = help: for the long form, run `mw explain MW0405`
+error[MW0405]: `b` is never started
+ --> .millwright/agents/b.md:4:1
+  |
+4 | trigger: { on: a.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = help: for the long form, run `mw explain MW0405`
+
+$ mw graph --format dot --settings  (exit 3)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:a" [label="a<br/>First of a loop."];
+  "stage:b" [label="b<br/>Second of a loop."];
+  "stage:planner" [label="planner<br/>Plan it."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+  "stage:b" -> "stage:a" [label="done (max 2)"];
+  "stage:a" -> "stage:b" [label="done (max 2)"];
+}
+--- stderr
+error[MW0405]: `a` is never started
+ --> .millwright/agents/a.md:4:1
+  |
+4 | trigger: { on: b.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = help: for the long form, run `mw explain MW0405`
+error[MW0405]: `b` is never started
+ --> .millwright/agents/b.md:4:1
+  |
+4 | trigger: { on: a.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = help: for the long form, run `mw explain MW0405`
+
+$ mw graph --format json --settings  (exit 3)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "a",
+      "path": ".millwright/agents/a.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "First of a loop.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "10m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "First of a loop.",
+          "origin": ".millwright/agents/a.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/a.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.on",
+          "value": "b.done",
+          "origin": ".millwright/agents/a.md:4:12, agent file"
+        },
+        {
+          "key": "trigger.max-loops",
+          "value": "2",
+          "origin": ".millwright/agents/a.md:4:24, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "10m",
+          "origin": ".millwright/agents/a.md:5:11, agent file"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "path": ".millwright/agents/b.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Second of a loop.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "10m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Second of a loop.",
+          "origin": ".millwright/agents/b.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/b.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.on",
+          "value": "a.done",
+          "origin": ".millwright/agents/b.md:4:12, agent file"
+        },
+        {
+          "key": "trigger.max-loops",
+          "value": "2",
+          "origin": ".millwright/agents/b.md:4:24, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "10m",
+          "origin": ".millwright/agents/b.md:5:11, agent file"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".millwright/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Plan it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Plan it.",
+          "origin": ".millwright/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "b",
+      "outcome": "done",
+      "to": "a",
+      "max_loops": 2,
+      "state": "valid"
+    },
+    {
+      "from": "a",
+      "outcome": "done",
+      "to": "b",
+      "max_loops": 2,
+      "state": "valid"
+    }
+  ]
+}
+--- stderr
+error[MW0405]: `a` is never started
+ --> .millwright/agents/a.md:4:1
+  |
+4 | trigger: { on: b.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `a.md`
+  = help: for the long form, run `mw explain MW0405`
+error[MW0405]: `b` is never started
+ --> .millwright/agents/b.md:4:1
+  |
+4 | trigger: { on: a.done, max-loops: 2 }
+  | ^^^^^^^
+  |
+  = note: no path of triggers leads to it from `intake`, and it has no `command`, `event`, or `schedule` trigger
+  = help: trigger it from a stage that runs, add a `command`, `event`, or `schedule` trigger, or remove `b.md`
+  = help: for the long form, run `mw explain MW0405`

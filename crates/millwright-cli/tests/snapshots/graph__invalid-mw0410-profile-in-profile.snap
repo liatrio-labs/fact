@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0410]: `profile` cannot be set in profile `fast`
+ --> .millwright/agents/_factory.md:5:5
+  |
+5 |     profile: other
+  |     ^^^^^^^
+  |
+  = help: a profile cannot select another profile; set `profile` in an agent file, or `defaults.profile`
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0410]: `profile` cannot be set in profile `fast`
+ --> .millwright/agents/_factory.md:5:5
+  |
+5 |     profile: other
+  |     ^^^^^^^
+  |
+  = help: a profile cannot select another profile; set `profile` in an agent file, or `defaults.profile`
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0410]: `profile` cannot be set in profile `fast`
+ --> .millwright/agents/_factory.md:5:5
+  |
+5 |     profile: other
+  |     ^^^^^^^
+  |
+  = help: a profile cannot select another profile; set `profile` in an agent file, or `defaults.profile`
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0410]: `profile` cannot be set in profile `fast`
+ --> .millwright/agents/_factory.md:5:5
+  |
+5 |     profile: other
+  |     ^^^^^^^
+  |
+  = help: a profile cannot select another profile; set `profile` in an agent file, or `defaults.profile`
+  = help: for the long form, run `mw explain MW0410`

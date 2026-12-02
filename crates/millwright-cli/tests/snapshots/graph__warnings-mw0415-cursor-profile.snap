@@ -1,0 +1,155 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 0)
+1 agents in .millwright/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  cursor
+  outputs:   open-pr ≤1
+  limits:    timeout 10m, max-turns 15, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
+    profile = fast  (.millwright/agents/coder.md:7:1, agent file)
+    provider = cursor  (.millwright/agents/coder.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/coder.md:4:1, agent file)
+    outputs.open-pr.max = 1  (.millwright/agents/coder.md:6:14, agent file)
+    limits.timeout = 10m  (.millwright/agents/_factory.md:6:30, profile `fast`)
+    limits.max-turns = 15  (.millwright/agents/_factory.md:6:15, profile `fast`)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .millwright/agents/_factory.md:6:15
+  |
+6 |     limits: { max-turns: 15, timeout: 10m }
+  |               ^^^^^^^^^
+  |
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .millwright/agents/_factory.md:6:15
+  |
+6 |     limits: { max-turns: 15, timeout: 10m }
+  |               ^^^^^^^^^
+  |
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format dot --settings  (exit 0)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .millwright/agents/_factory.md:6:15
+  |
+6 |     limits: { max-turns: 15, timeout: 10m }
+  |               ^^^^^^^^^
+  |
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format json --settings  (exit 0)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "cursor",
+      "outputs": {
+        "open-pr": "1"
+      },
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "15",
+        "timeout": "10m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "profile",
+          "value": "fast",
+          "origin": ".millwright/agents/coder.md:7:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "cursor",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".millwright/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "10m",
+          "origin": ".millwright/agents/_factory.md:6:30, profile `fast`"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "15",
+          "origin": ".millwright/agents/_factory.md:6:15, profile `fast`"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .millwright/agents/_factory.md:6:15
+  |
+6 |     limits: { max-turns: 15, timeout: 10m }
+  |               ^^^^^^^^^
+  |
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`

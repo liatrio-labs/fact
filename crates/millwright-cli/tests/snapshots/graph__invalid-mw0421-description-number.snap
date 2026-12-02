@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .millwright/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `mw explain MW0421`

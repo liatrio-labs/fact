@@ -88,7 +88,9 @@ pub(crate) fn run<O: Write, E: Write>(
 
 /// The label and the agent files of the factory directory. A failure carries the label to show
 /// and the finding, so every output format can report it.
-fn discover(global: &GlobalArgs) -> Result<(String, Vec<SourceFile>), (String, Box<Diagnostic>)> {
+pub(crate) fn discover(
+    global: &GlobalArgs,
+) -> Result<(String, Vec<SourceFile>), (String, Box<Diagnostic>)> {
     let base = global
         .directory
         .clone()

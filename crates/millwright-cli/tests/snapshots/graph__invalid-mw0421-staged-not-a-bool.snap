@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: `staged` must be true or false
+ --> .millwright/agents/coder.md:6:22
+  |
+6 |   comment: { staged: sometimes }
+  |                      ^^^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: `staged` must be true or false
+ --> .millwright/agents/coder.md:6:22
+  |
+6 |   comment: { staged: sometimes }
+  |                      ^^^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: `staged` must be true or false
+ --> .millwright/agents/coder.md:6:22
+  |
+6 |   comment: { staged: sometimes }
+  |                      ^^^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: `staged` must be true or false
+ --> .millwright/agents/coder.md:6:22
+  |
+6 |   comment: { staged: sometimes }
+  |                      ^^^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`

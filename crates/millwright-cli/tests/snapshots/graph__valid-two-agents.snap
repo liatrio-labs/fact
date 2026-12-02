@@ -1,0 +1,201 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 0)
+2 agents in .millwright/agents
+
+coder: Implement the approved spec and open a draft pull request.
+  starts:    planner.done
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    name = coder  (.millwright/agents/coder.md:2:1, agent file)
+    description = Implement the approved spec and open a draft pull request.  (.millwright/agents/coder.md:3:1, agent file)
+    intent = Turn an approved spec into the smallest change that meets its acceptance criteria.  (.millwright/agents/coder.md:4:1, agent file)
+    provider = claude-code-action  (.millwright/agents/coder.md:5:1, agent file)
+    trigger = planner.done  (.millwright/agents/coder.md:6:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Write a spec on the task.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → coder
+  failed → end
+  needs-info → end
+  settings:
+    description = Write a spec on the task.  (.millwright/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/planner.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+$ mw graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Implement the approved spec and open a draft pull request."]
+  n_planner["planner<br/>Write a spec on the task."]
+  t0(["intake"]) --> n_planner
+  n_planner -->|"done"| n_coder
+  classDef invalid stroke:#b00020,color:#b00020
+
+$ mw graph --format dot --settings  (exit 0)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Implement the approved spec and open a draft pull request."];
+  "stage:planner" [label="planner<br/>Write a spec on the task."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+  "stage:planner" -> "stage:coder" [label="done"];
+}
+
+$ mw graph --format json --settings  (exit 0)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Implement the approved spec and open a draft pull request.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "name",
+          "value": "coder",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "description",
+          "value": "Implement the approved spec and open a draft pull request.",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "intent",
+          "value": "Turn an approved spec into the smallest change that meets its acceptance criteria.",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/coder.md:5:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "planner.done",
+          "origin": ".millwright/agents/coder.md:6:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".millwright/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Write a spec on the task.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Write a spec on the task.",
+          "origin": ".millwright/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "planner",
+      "outcome": "done",
+      "to": "coder",
+      "max_loops": null,
+      "state": "valid"
+    }
+  ]
+}

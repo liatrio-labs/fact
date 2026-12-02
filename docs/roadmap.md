@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: pre-alpha. Slices 0 to 7 are built. The command tree exists, `mw explain` works, `mw validate` checks the agent files and `_factory.md` (layers 1 to 5, with inheritance, required fields, `outputs`, provider limits, and the flow graph rules), and the test kit exists; the other commands are stubs. Nothing else below is built yet.
+Status: pre-alpha. Slices 0 to 8 are built. The command tree exists, `mw explain` works, `mw validate` checks the agent files and `_factory.md` (layers 1 to 5, with inheritance, required fields, `outputs`, provider limits, and the flow graph rules), `mw graph` draws the flow graph (text, Mermaid, DOT, JSON), and the test kit exists; the other commands are stubs. Nothing else below is built yet.
 
 v0.1 is built in small slices. Each slice is one or a few pull requests, leaves `main` green, and **ships with its tests**: the "Tests and checks" column is part of the slice, not a follow-up. A slice is done when those tests pass in CI, or, for checks that need live vendor access, when the gated run is recorded in the PR. Test layers and cadence are defined in [0009](specs/0009-testing-and-evals.md).
 

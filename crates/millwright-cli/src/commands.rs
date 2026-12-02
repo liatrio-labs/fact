@@ -2,6 +2,7 @@
 
 use crate::cli::{Command, GlobalArgs};
 use crate::explain;
+use crate::graph;
 use crate::output::Output;
 use crate::validate;
 use std::io::Write;
@@ -20,6 +21,7 @@ pub(crate) fn run<O: Write, E: Write>(
     match command {
         Command::Validate(args) => validate::run(args, global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
+        Command::Graph(args) => graph::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -61,7 +63,6 @@ mod tests {
             ("plan", "plan"),
             ("apply", "apply"),
             ("status", "status"),
-            ("graph", "graph"),
             ("doctor", "doctor"),
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),

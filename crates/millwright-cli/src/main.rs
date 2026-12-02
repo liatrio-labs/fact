@@ -6,6 +6,7 @@ mod cli;
 mod color;
 mod commands;
 mod explain;
+mod graph;
 mod output;
 mod validate;
 

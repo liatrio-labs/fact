@@ -1,0 +1,149 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 0)
+1 agents in .millwright/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  cursor
+  outputs:   open-pr ≤1
+  limits:    timeout 30m, max-turns 50, budget 8usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
+    provider = cursor  (.millwright/agents/coder.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/coder.md:4:1, agent file)
+    outputs.open-pr.max = 1  (.millwright/agents/coder.md:6:14, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 8usd  (.millwright/agents/_factory.md:5:13, defaults)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+  classDef invalid stroke:#b00020,color:#b00020
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format dot --settings  (exit 0)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`
+
+$ mw graph --format json --settings  (exit 0)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.8",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "cursor",
+      "outputs": {
+        "open-pr": "1"
+      },
+      "limits": {
+        "budget": "8usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "cursor",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".millwright/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "8usd",
+          "origin": ".millwright/agents/_factory.md:5:13, defaults"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: for the long form, run `mw explain MW0415`

@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: "every_format(&fixture(\"invalid\", &case))"
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown factory key `webhook`
+ --> .millwright/agents/_factory.md:3:1
+  |
+3 | webhook: x
+  | ^^^^^^^
+  |
+  = help: remove `webhook`, or rename it to a factory key; a key that starts with `x-` is ignored
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown factory key `webhook`
+ --> .millwright/agents/_factory.md:3:1
+  |
+3 | webhook: x
+  | ^^^^^^^
+  |
+  = help: remove `webhook`, or rename it to a factory key; a key that starts with `x-` is ignored
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown factory key `webhook`
+ --> .millwright/agents/_factory.md:3:1
+  |
+3 | webhook: x
+  | ^^^^^^^
+  |
+  = help: remove `webhook`, or rename it to a factory key; a key that starts with `x-` is ignored
+  = help: for the long form, run `mw explain MW0410`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown factory key `webhook`
+ --> .millwright/agents/_factory.md:3:1
+  |
+3 | webhook: x
+  | ^^^^^^^
+  |
+  = help: remove `webhook`, or rename it to a factory key; a key that starts with `x-` is ignored
+  = help: for the long form, run `mw explain MW0410`
