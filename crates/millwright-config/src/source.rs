@@ -1,0 +1,75 @@
+//! One file's text, and the mapping from positions inside its frontmatter to byte ranges of
+//! the file. Diagnostics take their snippets and spans from here.
+
+use std::ops::Range;
+
+use millwright_diag::{CodeInfo, Diagnostic, Location, SourceSpan};
+
+use crate::frontmatter::byte_offset;
+use crate::parse::Position;
+
+/// A file under check.
+#[derive(Debug, Clone)]
+pub struct Source {
+    /// The path that diagnostics show.
+    pub path: String,
+    /// The whole file.
+    pub text: String,
+    /// The byte range of the frontmatter in `text`.
+    pub frontmatter: Range<usize>,
+    /// The opening fence, as a byte range in `text`.
+    pub opening: Range<usize>,
+}
+
+impl Source {
+    /// The frontmatter text.
+    #[must_use]
+    pub fn frontmatter_text(&self) -> &str {
+        self.text.get(self.frontmatter.clone()).unwrap_or_default()
+    }
+
+    /// The byte offset in `text` of a position inside the frontmatter.
+    #[must_use]
+    pub fn offset(&self, position: Position) -> usize {
+        self.frontmatter.start
+            + byte_offset(self.frontmatter_text(), position.line, position.column)
+    }
+
+    /// The range of a key that starts at `position`. A key ends before its colon.
+    #[must_use]
+    pub fn key_range(&self, position: Position) -> Range<usize> {
+        self.token_range(self.offset(position), true)
+    }
+
+    /// The range of a value that starts at `position`. A value runs to the end of its line.
+    #[must_use]
+    pub fn value_range(&self, position: Position) -> Range<usize> {
+        self.token_range(self.offset(position), false)
+    }
+
+    /// A diagnostic for this file. `range` is a byte range in `text`.
+    #[must_use]
+    pub fn finding(
+        &self,
+        code: &'static CodeInfo,
+        summary: impl Into<String>,
+        range: Range<usize>,
+    ) -> Diagnostic {
+        Diagnostic::new(code, summary).at(Location::Source(SourceSpan::new(
+            self.path.clone(),
+            self.text.clone(),
+            range,
+        )))
+    }
+
+    fn token_range(&self, start: usize, stop_at_colon: bool) -> Range<usize> {
+        let rest = self.text.get(start..).unwrap_or_default();
+        let line_length = rest.find('\n').unwrap_or(rest.len());
+        let mut line = rest.get(..line_length).unwrap_or_default();
+        if stop_at_colon && let Some(colon) = line.find(':') {
+            line = line.get(..colon).unwrap_or_default();
+        }
+        let trimmed = line.trim_end();
+        start..start + trimmed.len()
+    }
+}

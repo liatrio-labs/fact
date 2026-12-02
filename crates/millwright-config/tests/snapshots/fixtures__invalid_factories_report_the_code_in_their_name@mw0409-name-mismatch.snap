@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0409]: `name` is `coder`, but the file is `planner.md`
+ --> .millwright/agents/planner.md:2:7
+  |
+2 | name: coder
+  |       ^^^^^
+  |
+  = help: set `name` to the file name without `.md`, or remove `name`
+  = help: for the long form, run `mw explain MW0409`

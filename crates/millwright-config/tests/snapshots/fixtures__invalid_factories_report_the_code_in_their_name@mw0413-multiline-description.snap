@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0413]: `description` must be one line
+ --> .millwright/agents/coder.md:3:3
+  |
+3 |   Implement the approved spec
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: join the text into one line of at most 120 characters; `intent` holds the longer explanation
+  = help: for the long form, run `mw explain MW0413`
