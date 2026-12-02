@@ -6,7 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 authors.workspace = true
-# No license is chosen yet (OPEN Q-LICENSE in docs/roadmap.md).
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
 publish = false
 readme = "../../README.md"
 keywords = ["cli", "github-actions", "agents", "automation", "devops"]

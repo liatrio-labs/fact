@@ -25,7 +25,7 @@ allow = [
 ]
 
 [licenses.private]
-# Workspace crates are `publish = false` until a license is chosen (Q-LICENSE).
+# Workspace crates are MIT but `publish = false` until the first release.
 ignore = true
 
 [bans]

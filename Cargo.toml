@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.89"
 repository = "https://github.com/liatrio-labs/millwright"
 authors = ["Liatrio Labs"]
+license = "MIT"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
