@@ -127,7 +127,7 @@ fn check_name(source: &Source, entry: &Entry, findings: &mut Vec<Diagnostic>) {
     }
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && name.len() <= MAX_NAME_LENGTH
         && name

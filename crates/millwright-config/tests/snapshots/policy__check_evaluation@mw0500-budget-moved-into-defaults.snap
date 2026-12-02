@@ -1,0 +1,14 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0500]: `coder` breaks policy rule acme-baseline/budget-cap
+ --> .millwright/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 12usd }
+  |             ^^^^^^^^^^^^^ at most 10usd allowed
+  |
+  = note: `agent.limits.budget` is 12usd
+  = note: policy acme/.github/millwright/policy.md
+  = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+  = help: for the long form, run `mw explain MW0500`

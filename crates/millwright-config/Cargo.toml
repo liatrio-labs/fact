@@ -12,6 +12,8 @@ publish = false
 
 [dependencies]
 millwright-diag = { version = "0.0.8", path = "../millwright-diag" }
+schemars = "1.2.3"
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = "2.2.0"
 serde_json = "1.0.154"

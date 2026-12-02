@@ -718,13 +718,13 @@ fn edge_list(path: &[&Edge]) -> String {
 }
 
 /// A human gate: `approval.before` or `approval.after`.
-struct Gate<'a> {
-    name: &'static str,
-    wait_for: &'a str,
+pub(crate) struct Gate<'a> {
+    pub(crate) name: &'static str,
+    pub(crate) wait_for: &'a str,
     origin: &'a Origin,
 }
 
-fn gates(effective: &EffectiveAgent) -> Vec<Gate<'_>> {
+pub(crate) fn gates(effective: &EffectiveAgent) -> Vec<Gate<'_>> {
     let Some(approval) = effective.get("approval") else {
         return Vec::new();
     };

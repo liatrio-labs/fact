@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: a rule has no operator
+ --> acme/.github/millwright/policy.md:5:5
+  |
+5 |   - id: providers
+  |     ^^^^^^^^^^^^^
+  |
+  = help: add one of `equals`, `in`, `not-in`, `required`
+  = help: for the long form, run `mw explain MW0501`

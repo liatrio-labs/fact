@@ -1,0 +1,781 @@
+//! The org policy in `mw validate` (layer 8): where the policy file is, how it is read, and the
+//! one cached fetch (`docs/specs/0008-guardrails.md`). Parsing and evaluation are pure and live
+//! in `millwright_config::policy`. This module is the edge: files, the cache, and the clock.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use millwright_config::SourceFile;
+use millwright_config::policy::{self, Context, Date, Facts, RepoName, Version};
+use millwright_diag::{Diagnostic, Severity, codes};
+use serde::Serialize;
+
+const DEFAULT_PATH: &str = "millwright/policy.md";
+const DEFAULT_REPO: &str = ".github";
+
+/// A policy file in a repository on the code host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Remote {
+    repo: RepoName,
+    path: String,
+    reference: Option<String>,
+}
+
+impl Remote {
+    /// The owner's default policy: `<owner>/.github//millwright/policy.md`.
+    fn default_for(home: &RepoName) -> Option<Self> {
+        Some(Self {
+            repo: RepoName::parse(&format!("{}/{DEFAULT_REPO}", home.owner()))?,
+            path: DEFAULT_PATH.to_owned(),
+            reference: None,
+        })
+    }
+
+    /// Reads `owner/name//path[@ref]`. `None` when the repository part is not `owner/name`.
+    fn parse(text: &str) -> Option<Self> {
+        let (repo, rest) = text.split_once("//")?;
+        let (path, reference) = match rest.split_once('@') {
+            Some((path, reference)) => (path, Some(reference.to_owned())),
+            None => (rest, None),
+        };
+        if path.is_empty() || reference.as_deref() == Some("") {
+            return None;
+        }
+        Some(Self {
+            repo: RepoName::parse(repo)?,
+            path: path.to_owned(),
+            reference,
+        })
+    }
+
+    fn key(&self) -> String {
+        let reference = self
+            .reference
+            .as_deref()
+            .map_or_else(String::new, |r| format!("@{r}"));
+        format!("{}//{}{reference}", self.repo, self.path)
+    }
+
+    /// The path that findings show for the file.
+    fn label(&self) -> String {
+        format!("{}/{}", self.repo, self.path)
+    }
+}
+
+/// What a person asked for, and what mw falls back to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Request {
+    /// `--ignore-policy`.
+    Ignore,
+    /// No `--policy`, and the repository that holds the factory is not known.
+    Nothing,
+    /// `--policy FILE`.
+    File(PathBuf),
+    /// The owner's default file. Absent or unreachable means no policy applies.
+    Default(Remote),
+    /// `--policy owner/name//path[@ref]`. It must be readable.
+    Named(Remote),
+    /// A `--policy` value that names no file and no repository path.
+    Malformed(String),
+}
+
+impl Request {
+    pub(crate) fn new(
+        policy: Option<&str>,
+        ignore: bool,
+        home: Option<&RepoName>,
+        base: &Path,
+    ) -> Self {
+        if ignore {
+            return Self::Ignore;
+        }
+        match policy {
+            Some(text) if text.contains("//") => {
+                Remote::parse(text).map_or_else(|| Self::Malformed(text.to_owned()), Self::Named)
+            }
+            Some(text) if base == Path::new(".") => Self::File(PathBuf::from(text)),
+            Some(text) => Self::File(base.join(text)),
+            None => home
+                .and_then(Remote::default_for)
+                .map_or(Self::Nothing, Self::Default),
+        }
+    }
+}
+
+/// What the code host said about one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the code host client arrives with the GitHub adapter; tests fake it"
+    )
+)]
+pub(crate) enum Fetched {
+    Found { text: String, commit: String },
+    Missing,
+    Failed(String),
+    Unsupported,
+}
+
+/// Reads one file from a repository on the code host.
+pub(crate) trait CodeHost {
+    fn fetch(&self, remote: &Remote) -> Fetched;
+}
+
+/// The host of this build: it has no client, so a remote policy comes only from the cache.
+#[derive(Debug)]
+pub(crate) struct NoClient;
+
+impl CodeHost for NoClient {
+    fn fetch(&self, _: &Remote) -> Fetched {
+        Fetched::Unsupported
+    }
+}
+
+/// A policy file that mw read before, with the commit it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cached {
+    pub(crate) text: String,
+    pub(crate) commit: String,
+}
+
+pub(crate) trait Cache {
+    fn read(&self, remote: &Remote) -> Option<Cached>;
+    fn write(&self, remote: &Remote, cached: &Cached);
+    fn remove(&self, remote: &Remote);
+}
+
+/// The cache on disk: one directory for each remote file. A cache that cannot be written is a
+/// missing cache, never an error.
+#[derive(Debug)]
+pub(crate) struct DiskCache {
+    root: PathBuf,
+}
+
+impl DiskCache {
+    /// `MW_CACHE_DIR`, else `$XDG_CACHE_HOME/mw`, else `$HOME/.cache/mw`. `None` with none of them.
+    pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let root = get("MW_CACHE_DIR")
+            .map(PathBuf::from)
+            .or_else(|| get("XDG_CACHE_HOME").map(|dir| Path::new(&dir).join("mw")))
+            .or_else(|| get("HOME").map(|dir| Path::new(&dir).join(".cache").join("mw")))?;
+        Some(Self {
+            root: root.join("policy"),
+        })
+    }
+
+    fn entry(&self, remote: &Remote) -> PathBuf {
+        let slug: String = remote
+            .key()
+            .bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-') {
+                    char::from(byte).to_string()
+                } else {
+                    format!("_{byte:02x}")
+                }
+            })
+            .collect();
+        self.root.join(slug)
+    }
+}
+
+impl Cache for DiskCache {
+    fn read(&self, remote: &Remote) -> Option<Cached> {
+        let entry = self.entry(remote);
+        let text = fs::read_to_string(entry.join("policy.md")).ok()?;
+        let commit = fs::read_to_string(entry.join("commit")).ok()?;
+        Some(Cached {
+            text,
+            commit: commit.trim().to_owned(),
+        })
+    }
+
+    fn write(&self, remote: &Remote, cached: &Cached) {
+        let entry = self.entry(remote);
+        if fs::create_dir_all(&entry).is_ok() {
+            fs::write(entry.join("policy.md"), &cached.text).ok();
+            fs::write(entry.join("commit"), &cached.commit).ok();
+        }
+    }
+
+    fn remove(&self, remote: &Remote) {
+        fs::remove_dir_all(self.entry(remote)).ok();
+    }
+}
+
+/// How a policy file was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Status {
+    Ignored,
+    None,
+    Applied,
+    NotCovered,
+    Unreadable,
+    Invalid,
+    Skipped,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WaiverSummary {
+    rule: String,
+    repo: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+    reason: String,
+    expires: String,
+}
+
+/// The `policy` object of the JSON report.
+#[derive(Debug, Serialize)]
+pub(crate) struct Summary {
+    pub(crate) status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    waivers: Vec<WaiverSummary>,
+}
+
+impl Summary {
+    pub(crate) fn of(status: Status) -> Self {
+        Self {
+            status,
+            name: None,
+            source: None,
+            commit: None,
+            waivers: Vec::new(),
+        }
+    }
+}
+
+/// The findings of layer 8 and the summary of how the policy was found.
+#[derive(Debug)]
+pub(crate) struct Outcome {
+    pub(crate) findings: Vec<Diagnostic>,
+    pub(crate) summary: Summary,
+}
+
+/// Where the policy text came from.
+struct Found {
+    file: SourceFile,
+    owner: Option<String>,
+    commit: Option<String>,
+}
+
+enum Loaded {
+    Nothing,
+    Policy(Found),
+    Unreadable { summary: String, help: String },
+}
+
+/// What the run knows besides the factory.
+pub(crate) struct World<'a> {
+    pub(crate) offline: bool,
+    pub(crate) home: Option<&'a RepoName>,
+    pub(crate) today: Date,
+    pub(crate) mw: &'a Version,
+    pub(crate) host: &'a dyn CodeHost,
+    pub(crate) cache: Option<&'a dyn Cache>,
+}
+
+/// Layer 8: finds the policy, reads it, and evaluates it against the factory.
+pub(crate) fn check(request: &Request, facts: &Facts, world: &World<'_>) -> Outcome {
+    let found = match load(request, world) {
+        Loaded::Nothing => return nothing(Status::None),
+        Loaded::Unreadable { summary, help } => {
+            let finding = Diagnostic::new(&codes::MW0502, summary)
+                .with_severity(Severity::Warning)
+                .help(help);
+            return Outcome {
+                findings: vec![finding],
+                summary: Summary::of(Status::Unreadable),
+            };
+        }
+        Loaded::Policy(found) => found,
+    };
+    let policy = match policy::parse(&found.file, found.owner.as_deref()) {
+        Ok(policy) => policy,
+        Err(findings) => {
+            let mut summary = Summary::of(Status::Invalid);
+            summary.source = Some(found.file.path);
+            summary.commit = found.commit;
+            return Outcome { findings, summary };
+        }
+    };
+    let context = Context {
+        home: world.home,
+        targets: &[],
+        today: world.today,
+        mw: world.mw,
+        lock: None,
+    };
+    let evaluation = policy::evaluate(&policy, facts, &context);
+    let summary = Summary {
+        status: if evaluation.covered {
+            Status::Applied
+        } else {
+            Status::NotCovered
+        },
+        name: Some(policy.name.clone()),
+        source: Some(found.file.path),
+        commit: found.commit,
+        waivers: evaluation
+            .waivers
+            .iter()
+            .map(|waiver| WaiverSummary {
+                rule: waiver.rule.clone(),
+                repo: waiver.repo.to_string(),
+                agent: waiver.agent.clone(),
+                reason: waiver.reason.clone(),
+                expires: waiver.expires.to_string(),
+            })
+            .collect(),
+    };
+    Outcome {
+        findings: evaluation.findings,
+        summary,
+    }
+}
+
+pub(crate) fn nothing(status: Status) -> Outcome {
+    Outcome {
+        findings: Vec::new(),
+        summary: Summary::of(status),
+    }
+}
+
+fn load(request: &Request, world: &World<'_>) -> Loaded {
+    match request {
+        Request::Ignore | Request::Nothing => Loaded::Nothing,
+        Request::Malformed(text) => Loaded::Unreadable {
+            summary: format!("cannot read the policy `{text}`"),
+            help: "write `owner/name//path` for a file in a repository, with an optional `@ref`, or a path to a local file".to_owned(),
+        },
+        Request::File(path) => read_file(path),
+        Request::Default(remote) => load_remote(remote, false, world),
+        Request::Named(remote) => load_remote(remote, true, world),
+    }
+}
+
+fn read_file(path: &Path) -> Loaded {
+    match fs::read_to_string(path) {
+        Ok(text) => Loaded::Policy(Found {
+            file: SourceFile {
+                path: path.display().to_string(),
+                text,
+            },
+            owner: None,
+            commit: None,
+        }),
+        Err(error) => Loaded::Unreadable {
+            summary: format!("cannot read the policy file `{}`: {error}", path.display()),
+            help: "check the path, or write `owner/name//path` for a file in a repository"
+                .to_owned(),
+        },
+    }
+}
+
+fn load_remote(remote: &Remote, named: bool, world: &World<'_>) -> Loaded {
+    let cached = world.cache.and_then(|cache| cache.read(remote));
+    if world.offline {
+        return from_cache(remote, cached, "mw is offline");
+    }
+    match world.host.fetch(remote) {
+        Fetched::Found { text, commit } => {
+            let fresh = Cached { text, commit };
+            if let Some(cache) = world.cache {
+                cache.write(remote, &fresh);
+            }
+            policy_of(remote, fresh)
+        }
+        Fetched::Missing => {
+            if let Some(cache) = world.cache {
+                cache.remove(remote);
+            }
+            if named {
+                Loaded::Unreadable {
+                    summary: format!("there is no policy file at `{}`", remote.key()),
+                    help: "check the repository, the path, and the ref".to_owned(),
+                }
+            } else {
+                Loaded::Nothing
+            }
+        }
+        Fetched::Failed(reason) => from_cache(remote, cached, &reason),
+        Fetched::Unsupported if !named && cached.is_none() => Loaded::Nothing,
+        Fetched::Unsupported => from_cache(
+            remote,
+            cached,
+            "this mw cannot reach the code host to read it",
+        ),
+    }
+}
+
+fn from_cache(remote: &Remote, cached: Option<Cached>, why: &str) -> Loaded {
+    match cached {
+        Some(cached) => policy_of(remote, cached),
+        None => Loaded::Unreadable {
+            summary: format!("cannot read the policy `{}`: {why}", remote.key()),
+            help: "run `mw validate` online once to cache it, or pass --policy FILE, or --ignore-policy (the required check still applies)".to_owned(),
+        },
+    }
+}
+
+fn policy_of(remote: &Remote, cached: Cached) -> Loaded {
+    Loaded::Policy(Found {
+        file: SourceFile {
+            path: remote.label(),
+            text: cached.text,
+        },
+        owner: Some(remote.repo.owner().to_owned()),
+        commit: Some(cached.commit),
+    })
+}
+
+/// Today, in UTC.
+pub(crate) fn today() -> Date {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    Date::from_unix_seconds(seconds)
+}
+
+/// The repository that holds the factory: `--repo owner/name`, else the `origin` remote of the
+/// git checkout that holds `from`. `None` when neither names a GitHub repository.
+pub(crate) fn home_repo(from: &Path, over: Option<&str>) -> Option<RepoName> {
+    if let Some(name) = over.and_then(RepoName::parse) {
+        return Some(name);
+    }
+    let config = from.ancestors().find_map(git_config)?;
+    origin_url(&config).and_then(|url| repo_of_url(&url))
+}
+
+fn git_config(dir: &Path) -> Option<String> {
+    let dot_git = dir.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let pointer = fs::read_to_string(&dot_git).ok()?;
+        let target = pointer.trim().strip_prefix("gitdir:")?.trim();
+        let git_dir = dir.join(target);
+        match fs::read_to_string(git_dir.join("commondir")) {
+            Ok(common) => git_dir.join(common.trim()),
+            Err(_) => git_dir,
+        }
+    };
+    fs::read_to_string(git_dir.join("config")).ok()
+}
+
+fn origin_url(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+            continue;
+        }
+        let url = line.strip_prefix("url").map(str::trim_start);
+        if let Some(value) = url
+            .and_then(|rest| rest.strip_prefix('='))
+            .filter(|_| in_origin)
+        {
+            return Some(value.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn repo_of_url(url: &str) -> Option<RepoName> {
+    let rest = url
+        .split_once("github.com")
+        .map(|(_, rest)| rest.trim_start_matches([':', '/']))?;
+    let rest = rest.trim_end_matches('/');
+    RepoName::parse(rest.strip_suffix(".git").unwrap_or(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn repo(text: &str) -> RepoName {
+        RepoName::parse(text).expect("a repository name")
+    }
+
+    #[test]
+    fn the_default_policy_is_in_the_dot_github_repository_of_the_owner() {
+        let request = Request::new(None, false, Some(&repo("acme/web")), Path::new("."));
+        let Request::Default(remote) = request else {
+            panic!("expected the default policy");
+        };
+        assert_eq!(remote.key(), "acme/.github//millwright/policy.md");
+    }
+
+    #[test]
+    fn policy_values_are_a_file_or_a_repository_path() {
+        let base = Path::new("/work");
+        assert_eq!(
+            Request::new(Some("p.md"), false, None, base),
+            Request::File(PathBuf::from("/work/p.md"))
+        );
+        assert_eq!(
+            Request::new(Some("p.md"), false, None, Path::new(".")),
+            Request::File(PathBuf::from("p.md"))
+        );
+        let named = Request::new(Some("acme/sec//rules/p.md@v2"), false, None, base);
+        let Request::Named(remote) = named else {
+            panic!("expected a named remote");
+        };
+        assert_eq!(remote.key(), "acme/sec//rules/p.md@v2");
+        assert_eq!(remote.label(), "acme/sec/rules/p.md");
+        assert!(matches!(
+            Request::new(Some("sec//p.md"), false, None, base),
+            Request::Malformed(_)
+        ));
+        assert!(matches!(
+            Request::new(Some("acme/sec//"), false, None, base),
+            Request::Malformed(_)
+        ));
+        assert_eq!(
+            Request::new(Some("p.md"), true, None, base),
+            Request::Ignore
+        );
+        assert_eq!(Request::new(None, false, None, base), Request::Nothing);
+    }
+
+    #[test]
+    fn git_remotes_name_the_home_repository() {
+        for url in [
+            "https://github.com/acme/web.git",
+            "https://github.com/acme/web",
+            "git@github.com:acme/web.git",
+            "ssh://git@github.com/acme/web.git",
+            "https://x-access-token:ghs_FAKE@github.com/acme/web/",
+        ] {
+            assert_eq!(repo_of_url(url), Some(repo("acme/web")), "{url}");
+        }
+        assert_eq!(repo_of_url("https://gitlab.com/acme/web.git"), None);
+        assert_eq!(repo_of_url("https://github.com/acme"), None);
+    }
+
+    #[test]
+    fn the_origin_remote_is_read_from_the_git_config() {
+        let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://github.com/other/web.git\n[remote \"origin\"]\n\turl = git@github.com:acme/web.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
+        assert_eq!(
+            origin_url(config).as_deref(),
+            Some("git@github.com:acme/web.git")
+        );
+        assert_eq!(origin_url("[core]\n"), None);
+    }
+
+    #[test]
+    fn the_repo_flag_wins_over_git() {
+        assert_eq!(
+            home_repo(Path::new("/nowhere"), Some("acme/api")),
+            Some(repo("acme/api"))
+        );
+        assert_eq!(home_repo(Path::new("/nowhere"), Some("api")), None);
+    }
+
+    #[test]
+    fn cache_directories_come_from_the_environment_in_order() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        let root = |cache: Option<DiskCache>| cache.map(|cache| cache.root);
+        assert_eq!(
+            root(DiskCache::from_env(env(&[
+                ("MW_CACHE_DIR", "/c"),
+                ("HOME", "/h")
+            ]))),
+            Some(PathBuf::from("/c/policy"))
+        );
+        assert_eq!(
+            root(DiskCache::from_env(env(&[
+                ("XDG_CACHE_HOME", "/x"),
+                ("HOME", "/h")
+            ]))),
+            Some(PathBuf::from("/x/mw/policy"))
+        );
+        assert_eq!(
+            root(DiskCache::from_env(env(&[("HOME", "/h")]))),
+            Some(PathBuf::from("/h/.cache/mw/policy"))
+        );
+        assert_eq!(root(DiskCache::from_env(env(&[]))), None);
+    }
+
+    #[test]
+    fn the_disk_cache_reads_back_writes_and_forgets() {
+        let root = std::env::temp_dir().join(format!("mw-policy-cache-{}", std::process::id()));
+        fs::remove_dir_all(&root).ok();
+        let cache = DiskCache { root: root.clone() };
+        let remote = Remote::parse("acme/.github//millwright/policy.md").expect("remote");
+        assert_eq!(cache.read(&remote), None);
+        let cached = Cached {
+            text: "---\nversion: 1\n---\n".to_owned(),
+            commit: "3f2a91c".to_owned(),
+        };
+        cache.write(&remote, &cached);
+        assert_eq!(cache.read(&remote), Some(cached));
+        cache.remove(&remote);
+        assert_eq!(cache.read(&remote), None);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[derive(Default)]
+    struct Memory(RefCell<BTreeMap<String, Cached>>);
+
+    impl Cache for Memory {
+        fn read(&self, remote: &Remote) -> Option<Cached> {
+            self.0.borrow().get(&remote.key()).cloned()
+        }
+        fn write(&self, remote: &Remote, cached: &Cached) {
+            self.0.borrow_mut().insert(remote.key(), cached.clone());
+        }
+        fn remove(&self, remote: &Remote) {
+            self.0.borrow_mut().remove(&remote.key());
+        }
+    }
+
+    struct Host(Fetched);
+
+    impl CodeHost for Host {
+        fn fetch(&self, _: &Remote) -> Fetched {
+            self.0.clone()
+        }
+    }
+
+    const POLICY: &str = "---\nversion: 1\nname: acme-baseline\n---\n";
+
+    fn found() -> Fetched {
+        Fetched::Found {
+            text: POLICY.to_owned(),
+            commit: "3f2a91c".to_owned(),
+        }
+    }
+
+    fn cached() -> Cached {
+        Cached {
+            text: POLICY.to_owned(),
+            commit: "1111111".to_owned(),
+        }
+    }
+
+    fn remote() -> Remote {
+        Remote::parse("acme/.github//millwright/policy.md").expect("remote")
+    }
+
+    fn outcome(fetched: Fetched, named: bool, offline: bool, cache: &Memory) -> Loaded {
+        let version = Version::new(0, 1, 0);
+        let world = World {
+            offline,
+            home: None,
+            today: Date::new(2026, 12, 2).expect("date"),
+            mw: &version,
+            host: &Host(fetched),
+            cache: Some(cache),
+        };
+        load_remote(&remote(), named, &world)
+    }
+
+    fn commit_of(loaded: &Loaded) -> Option<&str> {
+        match loaded {
+            Loaded::Policy(found) => found.commit.as_deref(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_fetched_policy_is_used_and_cached() {
+        let cache = Memory::default();
+        let loaded = outcome(found(), false, false, &cache);
+        assert_eq!(commit_of(&loaded), Some("3f2a91c"));
+        assert_eq!(
+            cache.read(&remote()).map(|c| c.commit).as_deref(),
+            Some("3f2a91c")
+        );
+    }
+
+    #[test]
+    fn a_policy_that_is_gone_is_forgotten_and_no_policy_applies() {
+        let cache = Memory::default();
+        cache.write(&remote(), &cached());
+        let loaded = outcome(Fetched::Missing, false, false, &cache);
+        assert!(matches!(loaded, Loaded::Nothing));
+        assert_eq!(cache.read(&remote()), None);
+    }
+
+    #[test]
+    fn a_named_policy_that_is_gone_is_unreadable() {
+        let loaded = outcome(Fetched::Missing, true, false, &Memory::default());
+        assert!(matches!(loaded, Loaded::Unreadable { .. }));
+    }
+
+    #[test]
+    fn an_outage_falls_back_to_the_last_policy_mw_read() {
+        let cache = Memory::default();
+        cache.write(&remote(), &cached());
+        let loaded = outcome(
+            Fetched::Failed("timed out".to_owned()),
+            false,
+            false,
+            &cache,
+        );
+        assert_eq!(commit_of(&loaded), Some("1111111"));
+    }
+
+    #[test]
+    fn an_outage_with_no_cache_is_unreadable_and_names_the_reason() {
+        let loaded = outcome(
+            Fetched::Failed("timed out".to_owned()),
+            false,
+            false,
+            &Memory::default(),
+        );
+        let Loaded::Unreadable { summary, .. } = loaded else {
+            panic!("expected unreadable");
+        };
+        assert!(summary.contains("timed out"), "{summary}");
+    }
+
+    #[test]
+    fn offline_never_asks_the_host() {
+        let cache = Memory::default();
+        cache.write(&remote(), &cached());
+        let loaded = outcome(found(), false, true, &cache);
+        assert_eq!(commit_of(&loaded), Some("1111111"));
+        let loaded = outcome(found(), false, true, &Memory::default());
+        assert!(matches!(loaded, Loaded::Unreadable { .. }));
+    }
+
+    #[test]
+    fn a_host_with_no_client_is_silent_for_the_default_and_loud_for_a_named_policy() {
+        let empty = Memory::default();
+        assert!(matches!(
+            outcome(Fetched::Unsupported, false, false, &empty),
+            Loaded::Nothing
+        ));
+        assert!(matches!(
+            outcome(Fetched::Unsupported, true, false, &empty),
+            Loaded::Unreadable { .. }
+        ));
+        let cache = Memory::default();
+        cache.write(&remote(), &cached());
+        assert_eq!(
+            commit_of(&outcome(Fetched::Unsupported, false, false, &cache)),
+            Some("1111111")
+        );
+    }
+}

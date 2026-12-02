@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: policy format version `2` is not known to this mw, which reads version 1
+ --> acme/.github/millwright/policy.md:2:10
+  |
+2 | version: 2
+  |          ^
+  |
+  = help: upgrade mw (`mw self update`), or ask the policy owner which mw to use
+  = help: for the long form, run `mw explain MW0501`

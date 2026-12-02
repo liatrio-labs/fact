@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `at-most` must be an amount like `10usd`
+ --> acme/.github/millwright/policy.md:7:14
+  |
+7 |     at-most: 10 dollars
+  |              ^^^^^^^^^^
+  |
+  = help: write a number of dollars and `usd`, for example `10usd` or `0.50usd`
+  = help: for the long form, run `mw explain MW0501`

@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `equals` must be `true` or `false`
+ --> acme/.github/millwright/policy.md:7:13
+  |
+7 |     equals: yes please
+  |             ^^^^^^^^^^
+  |
+  = help: write `equals` as `true` or `false`
+  = help: for the long form, run `mw explain MW0501`

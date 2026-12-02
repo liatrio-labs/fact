@@ -81,6 +81,11 @@ impl<O: Write, E: Write> Output<O, E> {
         writeln!(self.out, "{line}").ok();
     }
 
+    /// Print a hint or progress line on stderr.
+    pub(crate) fn hint(&mut self, line: &str) {
+        writeln!(self.err, "{line}").ok();
+    }
+
     /// Print a diagnostic on stderr. It is always rendered with styling; `anstream` strips
     /// the styling when the stream is not a terminal or color is off. Notes and help wrap to
     /// the width of stderr when it is a terminal, and stay whole otherwise.

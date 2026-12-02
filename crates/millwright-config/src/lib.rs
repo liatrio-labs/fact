@@ -17,6 +17,7 @@ pub mod layers;
 pub mod node;
 pub mod outputs;
 pub mod parse;
+pub mod policy;
 pub mod shape;
 pub mod source;
 pub mod trigger;

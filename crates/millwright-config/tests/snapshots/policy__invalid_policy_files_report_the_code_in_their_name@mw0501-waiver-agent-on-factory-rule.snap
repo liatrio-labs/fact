@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `agent: coder` cannot narrow a rule on a factory setting
+  --> acme/.github/millwright/policy.md:11:5
+   |
+11 |     agent: coder
+   |     ^^^^^
+   |
+   = help: remove `agent`; a factory setting is not in one agent file
+   = help: for the long form, run `mw explain MW0501`

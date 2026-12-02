@@ -1,0 +1,347 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "millwright org policy",
+  "description": "The frontmatter of an org policy file.",
+  "type": "object",
+  "properties": {
+    "applies-to": {
+      "description": "Which factories the policy covers. Omitted: every factory under the policy's owner.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AppliesToDocument"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mw-version": {
+      "description": "A Cargo-style version requirement for `mw`, for example `>=0.1.0, <0.3.0`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "name": {
+      "description": "The policy name, shown in every finding.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "rules": {
+      "description": "The rules.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDocument"
+      }
+    },
+    "version": {
+      "description": "The policy format major version.",
+      "type": "integer",
+      "format": "uint8",
+      "const": 1,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "waivers": {
+      "description": "Exceptions to rules, approved by the platform team.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WaiverDocument"
+      }
+    }
+  },
+  "$comment": "Generated from the policy types. Do not edit by hand.",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name"
+  ],
+  "$defs": {
+    "AppliesToDocument": {
+      "description": "Which factories a policy covers.",
+      "type": "object",
+      "properties": {
+        "custom-properties": {
+          "description": "A selector on repository custom properties. The code host adapter evaluates it.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/PropertyValues"
+          }
+        },
+        "exclude": {
+          "description": "`owner/name` patterns that are not covered.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "repos": {
+          "description": "`owner/name` patterns for the repository that holds the factory and its targets.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "FieldName": {
+      "description": "The fields that a rule may test.",
+      "oneOf": [
+        {
+          "description": "The agent's provider.",
+          "type": "string",
+          "const": "agent.provider"
+        },
+        {
+          "description": "The agent's model.",
+          "type": "string",
+          "const": "agent.model"
+        },
+        {
+          "description": "The budget of one run.",
+          "type": "string",
+          "const": "agent.limits.budget"
+        },
+        {
+          "description": "The factory's budget for one day.",
+          "type": "string",
+          "const": "factory.limits.budget-per-day"
+        },
+        {
+          "description": "Whether every pull request needs a person's approval before the task is done.",
+          "type": "string",
+          "const": "graph.approval-after-open-pr"
+        }
+      ]
+    },
+    "Mode": {
+      "description": "Whether a violation is an error.",
+      "oneOf": [
+        {
+          "description": "A violation is an error.",
+          "type": "string",
+          "const": "enforce"
+        },
+        {
+          "description": "A violation is a warning.",
+          "type": "string",
+          "const": "warn"
+        }
+      ]
+    },
+    "PropertyValues": {
+      "description": "One value or a list of values of a custom property.",
+      "anyOf": [
+        {
+          "description": "One value.",
+          "type": "string"
+        },
+        {
+          "description": "Any of these values.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "RuleDocument": {
+      "description": "One rule: a field, and exactly one operator.",
+      "type": "object",
+      "properties": {
+        "at-least": {
+          "description": "The amount is at least this.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^\\d+(\\.\\d{1,2})?usd$"
+        },
+        "at-most": {
+          "description": "The amount is at most this. `none` fails.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "pattern": "^\\d+(\\.\\d{1,2})?usd$"
+        },
+        "enforce-from": {
+          "description": "A warning before this date, an error from it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "default": null
+        },
+        "equals": {
+          "description": "The value equals this.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "description": "The field to test.",
+          "$ref": "#/$defs/FieldName"
+        },
+        "id": {
+          "description": "The unique id that waivers and findings use.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "in": {
+          "description": "The value is one of these.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "description": "`warn` reports a violation without failing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "not-in": {
+          "description": "The value is none of these.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "required": {
+          "description": "The field must be set.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "const": true,
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "in"
+          ]
+        },
+        {
+          "required": [
+            "not-in"
+          ]
+        },
+        {
+          "required": [
+            "at-most"
+          ]
+        },
+        {
+          "required": [
+            "at-least"
+          ]
+        },
+        {
+          "required": [
+            "required"
+          ]
+        }
+      ],
+      "required": [
+        "id",
+        "field"
+      ]
+    },
+    "Scalar": {
+      "description": "What `equals` compares with.",
+      "anyOf": [
+        {
+          "description": "`true` or `false`.",
+          "type": "boolean"
+        },
+        {
+          "description": "Text, or an amount such as `10usd`.",
+          "type": "string"
+        }
+      ]
+    },
+    "WaiverDocument": {
+      "description": "An exception to one rule for one repository.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "One agent file. Omitted: every agent file in the repository.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "expires": {
+          "description": "The last day the waiver is honored, as `YYYY-MM-DD`, in UTC.",
+          "type": "string",
+          "format": "date"
+        },
+        "reason": {
+          "description": "Why the exception is needed and who agreed. Not empty.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "repo": {
+          "description": "The repository that holds the factory, as `owner/name`. No patterns.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "The id of the rule to waive.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "repo",
+        "reason",
+        "expires"
+      ]
+    }
+  }
+}

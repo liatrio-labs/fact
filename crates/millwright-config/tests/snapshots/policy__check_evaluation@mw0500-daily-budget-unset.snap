@@ -1,0 +1,14 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0500]: the factory breaks policy rule acme-baseline/daily-cap
+ --> .millwright/agents/_factory.md:1:1
+  |
+1 | ---
+  | ^^^ at most 200usd allowed
+  |
+  = note: `factory.limits.budget-per-day` is not set
+  = note: policy acme/.github/millwright/policy.md
+  = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+  = help: for the long form, run `mw explain MW0500`
