@@ -18,6 +18,7 @@ use crate::inherit::{self, EffectiveAgent};
 use crate::lint::{self, AgentLegs, Context};
 use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
+use crate::plan;
 use crate::policy::{self, Facts};
 use crate::semantics;
 use crate::shape;
@@ -83,6 +84,8 @@ pub struct Resolved {
     pub accepted: Vec<lint::Accepted>,
     /// The legs of the lethal trifecta of each agent, when the security lint ran.
     pub legs: Vec<AgentLegs>,
+    /// What the factory declares, for `mw plan`, when the run got through layer 6.
+    pub shape: Option<plan::FactoryShape>,
 }
 
 /// Validates the agent files and `_factory.md` of one factory directory.
@@ -190,10 +193,15 @@ fn resolve_layers(files: &[SourceFile], context: Context) -> Resolved {
         accepted = outcome.accepted;
         legs = outcome.legs;
     }
+    let shape = facts
+        .as_ref()
+        .zip(graph.as_ref())
+        .map(|(_, graph)| plan::shape(&effective, factory.as_ref(), graph));
     Resolved {
         facts,
         accepted,
         legs,
+        shape,
         ..resolved(files, findings, effective, graph)
     }
 }
@@ -214,6 +222,7 @@ fn resolved(
         facts: None,
         accepted: Vec::new(),
         legs: Vec::new(),
+        shape: None,
     }
 }
 

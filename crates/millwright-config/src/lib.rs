@@ -18,6 +18,7 @@ pub mod lint;
 pub mod node;
 pub mod outputs;
 pub mod parse;
+pub mod plan;
 pub mod policy;
 pub mod references;
 pub mod schema;
