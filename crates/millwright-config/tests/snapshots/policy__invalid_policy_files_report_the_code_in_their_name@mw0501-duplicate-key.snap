@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `name` is set twice in the policy file
+ --> acme/.github/millwright/policy.md:4:1
+  |
+4 | name: other
+  | ^^^^
+  |
+  = help: remove one of the two `name` entries
+  = help: for the long form, run `mw explain MW0501`

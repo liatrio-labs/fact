@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `at-most` does not fit `agent.provider`, which holds text
+ --> acme/.github/millwright/policy.md:7:5
+  |
+7 |     at-most: 10usd
+  |     ^^^^^^^
+  |
+  = help: use one of `equals`, `in`, `not-in`, `required`
+  = help: for the long form, run `mw explain MW0501`

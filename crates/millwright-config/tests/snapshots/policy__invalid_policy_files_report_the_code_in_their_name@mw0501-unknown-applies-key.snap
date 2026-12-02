@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: unknown `applies-to` key `organisations`
+ --> acme/.github/millwright/policy.md:5:3
+  |
+5 |   organisations: [acme]
+  |   ^^^^^^^^^^^^^
+  |
+  = help: remove `organisations`; the keys are `repos`, `exclude`, `custom-properties`
+  = help: for the long form, run `mw explain MW0501`

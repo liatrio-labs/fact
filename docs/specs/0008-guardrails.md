@@ -59,7 +59,7 @@ waivers:
   - rule: budget-cap
     repo: acme/data-pipeline
     agent: researcher                # optional: one agent file only
-    reason: Long literature runs. Reviewed with #platform on 2026-11-20.
+    reason: "Long literature runs. Reviewed with #platform on 2026-11-20."
     expires: 2027-02-01
 ---
 Acme's baseline for factories on production and internal repositories.
@@ -159,10 +159,25 @@ error[MW0500]: coder breaks policy rule acme-baseline/budget-cap
 15 | limits: { timeout: 45m, max-turns: 60, budget: 12usd, cooldown: 5m }
    |                                              ^^^^^ at most 10usd allowed
    |
-   = note: policy acme/.github/millwright/policy.md@3f2a91c
-   = help: lower the budget, or ask the policy owner (see the policy's notes)
-   = see: mw explain MW0500
+   = note: `agent.limits.budget` is 12usd
+   = note: policy acme/.github/millwright/policy.md
+   = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+   = help: for the long form, run `mw explain MW0500`
 ```
+
+The label underlines the key and its value. When the value is a built-in default or is not set, the label points at the opening line of the file.
+
+### How `mw validate` applies the policy
+
+- **Where the policy comes from.** `--policy <file>` reads a local file, relative to `-C`. `--policy <owner>/<name>//<path>[@ref]` names a file in a repository. With neither flag, mw reads the default location of the owner of the home repository. The home repository is `--repo <owner>/<name>`, else the `origin` remote of the git checkout that holds the factory directory, when that remote is on `github.com`.
+- **One fetch, then the cache.** A remote file is read once and written to the cache, keyed by repository, path, and ref, with its commit. The cache directory is `MW_CACHE_DIR`, else `$XDG_CACHE_HOME/mw`, else `~/.cache/mw`. A file that is gone removes its cache entry, and no policy applies. A failed read, or `--offline`, uses the cache. With no cache, mw reports `MW0502` as a warning and continues. `--strict` makes that warning fail.
+- **A build with no code host client.** Until the code host adapter ships its client, the default location is skipped silently when nothing is cached, and a named remote file with nothing cached is `MW0502`. Local files and the cache work in every build.
+- **When it runs.** Layer 8 runs only when layers 1 to 7 find no errors, because it tests effective settings. The JSON report says `skipped` in that case.
+- **Coverage.** A policy covers the factory when `applies-to` selects the home repository. A policy file read with `--policy <file>` that has no `applies-to.repos` covers every repository. `applies-to.custom-properties` is not evaluated locally: a policy that lists them covers the factory, and the required check on the code host is where they narrow it. A policy that does not cover the factory adds no rule or version findings. Its file is still checked, so a reasonless waiver (`MW0505`) fails every reader.
+- **The `graph.approval-after-open-pr` rule** holds for an agent that proposes `open-pr` when the task cannot end `done` after that stage without passing a human gate. The gate is `wait-for: pr-merged` or `wait-for: pr-approval`, on the opening stage (after it) or on any later stage on the path (before or after it). A `command` gate does not count.
+- **JSON.** `mw validate --json` adds a `policy` object: `status` (`none`, `ignored`, `applied`, `not-covered`, `unreadable`, `invalid`, or `skipped`), and when a file was read, `name`, `source`, `commit` (for a cached or fetched file), and the honored `waivers` with their reasons and expiry dates.
+- **`--ignore-policy`** skips the layer and prints a line on stderr. It does not change what the required check does.
+- **A `#` in YAML starts a comment** when it follows a space. Quote a `reason` that contains `#platform` or a similar tag, as the example above does.
 
 - `mw plan` shows a "Policy" section with the policy name, digest, applied waivers, and any warnings or violations. `mw apply` refuses to apply a factory with policy errors unless `--ignore-policy` is passed; that flag is printed in the plan output and recorded in the lock, and the required check still fails.
 - `millwright.lock` records the policy's location and digest in a `[policy]` table. `mw plan` reports when the policy changed since the last apply.
@@ -214,6 +229,8 @@ v0.1 does:
 - Evaluate the policy in `mw validate` (layer 8), show it in `mw plan`, and record it in the `[policy]` table of `millwright.lock`.
 - Support `mw validate --policy <repo>//<path>[@ref]` and `--ignore-policy`, which is how the platform-owned required workflow calls mw.
 - Re-check the policy in `mw run`.
+
+Slice 22 builds the file format, the evaluation, and `mw validate`. The `[policy]` lock table, the `mw plan` section, the `mw apply` flag, and the run-time re-check come with the slices that build the lock, plan, apply, and run.
 
 v0.1 does not:
 

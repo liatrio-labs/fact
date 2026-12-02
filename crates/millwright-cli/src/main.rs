@@ -8,6 +8,7 @@ mod commands;
 mod explain;
 mod graph;
 mod output;
+mod policy;
 mod validate;
 
 use std::process::ExitCode;

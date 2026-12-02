@@ -1,0 +1,14 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0500]: `coder` breaks policy rule acme-baseline/model-set
+ --> .millwright/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^ must be set
+  |
+  = note: `agent.model` is not set
+  = note: policy acme/.github/millwright/policy.md
+  = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+  = help: for the long form, run `mw explain MW0500`

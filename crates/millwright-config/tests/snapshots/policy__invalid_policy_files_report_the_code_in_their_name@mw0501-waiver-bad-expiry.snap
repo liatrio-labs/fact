@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `expires` is `next quarter`, which is not a date
+  --> acme/.github/millwright/policy.md:12:14
+   |
+12 |     expires: next quarter
+   |              ^^^^^^^^^^^^
+   |
+   = help: write a real date as `YYYY-MM-DD`, for example `2027-03-01`
+   = help: for the long form, run `mw explain MW0501`

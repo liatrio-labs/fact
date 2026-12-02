@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: the waiver names `budget-capp`, but the policy has no rule with that id
+ --> acme/.github/millwright/policy.md:9:11
+  |
+9 |   - rule: budget-capp
+  |           ^^^^^^^^^^^
+  |
+  = help: did you mean `budget-cap`?
+  = help: for the long form, run `mw explain MW0501`

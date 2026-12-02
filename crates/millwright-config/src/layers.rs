@@ -17,6 +17,7 @@ use crate::graph::{self, Graph, Stage};
 use crate::inherit::{self, EffectiveAgent};
 use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
+use crate::policy::{self, Facts};
 use crate::shape;
 use crate::source::Source;
 
@@ -74,6 +75,8 @@ pub struct Resolved {
     /// The flow graph, when the run got through layer 4. It is kept when the graph rules find
     /// errors, so that a broken graph can still be drawn.
     pub graph: Option<Graph>,
+    /// The values that policy rules test, when the run got through layer 7.
+    pub facts: Option<Facts>,
 }
 
 /// Validates the agent files and `_factory.md` of one factory directory.
@@ -141,7 +144,14 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
         }
         graph = Some(inferred);
     }
-    resolved(files, findings, effective, graph)
+    let facts = graph
+        .as_ref()
+        .filter(|_| !has_errors(&findings))
+        .map(|graph| policy::facts::collect(&agents, &effective, factory.as_ref(), graph));
+    Resolved {
+        facts,
+        ..resolved(files, findings, effective, graph)
+    }
 }
 
 fn resolved(
@@ -157,6 +167,7 @@ fn resolved(
         },
         agents,
         graph,
+        facts: None,
     }
 }
 
@@ -178,7 +189,7 @@ struct Candidates {
     factory: Option<Source>,
 }
 
-fn source_of(file: &SourceFile, split: &Split<'_>) -> Source {
+pub(crate) fn source_of(file: &SourceFile, split: &Split<'_>) -> Source {
     Source {
         path: file.path.clone(),
         text: file.text.clone(),
@@ -188,7 +199,7 @@ fn source_of(file: &SourceFile, split: &Split<'_>) -> Source {
     }
 }
 
-fn plain_source(file: &SourceFile) -> Source {
+pub(crate) fn plain_source(file: &SourceFile) -> Source {
     Source {
         path: file.path.clone(),
         text: file.text.clone(),
@@ -312,7 +323,7 @@ fn required(agent: &AgentFile, effective: &EffectiveAgent) -> Vec<Diagnostic> {
 
 /// The parser counts lines from the first line of the frontmatter. This rewrites `line N` in its
 /// message to the line in the file.
-fn file_lines(source: &Source, message: &str) -> String {
+pub(crate) fn file_lines(source: &Source, message: &str) -> String {
     let skipped = source
         .file_position(Position { line: 1, column: 1 })
         .line

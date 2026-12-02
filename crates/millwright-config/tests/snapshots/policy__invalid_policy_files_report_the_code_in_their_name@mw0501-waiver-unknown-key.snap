@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: unknown waiver key `approved-by`
+  --> acme/.github/millwright/policy.md:13:5
+   |
+13 |     approved-by: casey
+   |     ^^^^^^^^^^^
+   |
+   = help: remove `approved-by`; the keys are `rule`, `repo`, `agent`, `reason`, `expires`
+   = help: for the long form, run `mw explain MW0501`

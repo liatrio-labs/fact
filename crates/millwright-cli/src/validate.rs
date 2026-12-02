@@ -1,6 +1,6 @@
-//! `mw validate`: layers 1 to 3 of the agent files (`docs/specs/0002-agent-files.md`).
-//! Flags for later layers, such as `--locked`, `--policy`, `--rule`, `--watch`, and SARIF,
-//! are reported as not yet implemented.
+//! `mw validate`: the agent files (`docs/specs/0002-agent-files.md`) and the org policy
+//! (`docs/specs/0008-guardrails.md`). Flags for later layers, such as `--locked`, `--rule`,
+//! `--watch`, and SARIF, are reported as not yet implemented.
 
 use std::fs;
 use std::io::Write;
@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use millwright_config::discover::{self, FACTORY_DIR};
-use millwright_config::{Report, SourceFile, validate as check};
+use millwright_config::policy::{Facts, Version};
+use millwright_config::{Report, SourceFile, resolve};
 use millwright_diag::render::JsonDiagnostic;
 use millwright_diag::{Diagnostic, codes, github, json};
 use serde::Serialize;
@@ -16,6 +17,7 @@ use serde::Serialize;
 use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat};
 use crate::commands;
 use crate::output::Output;
+use crate::policy::{self, DiskCache, NoClient, Request, Status, Summary, World};
 
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
 const INVALID_DIRECTORY: u8 = 3;
@@ -37,7 +39,15 @@ struct ValidateDocument<'a> {
     files: usize,
     errors: usize,
     warnings: usize,
+    policy: &'a Summary,
     diagnostics: Vec<JsonDiagnostic>,
+}
+
+/// The factory directory as found: its label, its path, and its files.
+struct Discovered {
+    label: String,
+    dir: PathBuf,
+    files: Vec<SourceFile>,
 }
 
 /// Run `mw validate` and return the process exit code.
@@ -55,21 +65,28 @@ pub(crate) fn run<O: Write, E: Write>(
     };
 
     let started = Instant::now();
-    let (label, report) = match discover(global) {
-        Ok((label, files)) => (label, check(&files)),
+    let (label, report, policy) = match find(global) {
+        Ok(found) => {
+            let resolved = resolve(&found.files);
+            let mut report = resolved.report;
+            let outcome = layer_8(args, global, &found.dir, resolved.facts.as_ref(), output);
+            report.findings.extend(outcome.findings);
+            (found.label, report, outcome.summary)
+        }
         Err((label, diagnostic)) => (
             label,
             Report {
                 files: 0,
                 findings: vec![*diagnostic],
             },
+            Summary::of(Status::Skipped),
         ),
     };
 
     match format {
         Format::Human => print_human(&report, started, output),
         Format::Json => {
-            if let Err(error) = print_json(&report, &label, output) {
+            if let Err(error) = print_json(&report, &label, &policy, output) {
                 output.diagnostic(
                     &Diagnostic::new(&codes::MW0003, "could not write the report as JSON")
                         .note(error.to_string()),
@@ -86,11 +103,49 @@ pub(crate) fn run<O: Write, E: Write>(
     exit_code(&report, args.strict)
 }
 
+/// Layer 8: the org policy. It needs the settings of a factory with no errors.
+fn layer_8<O: Write, E: Write>(
+    args: &ValidateArgs,
+    global: &GlobalArgs,
+    dir: &Path,
+    facts: Option<&Facts>,
+    output: &mut Output<O, E>,
+) -> policy::Outcome {
+    if args.ignore_policy {
+        output.hint("policy: skipped by --ignore-policy; the required check still applies");
+        return policy::nothing(Status::Ignored);
+    }
+    let Some(facts) = facts else {
+        return policy::nothing(Status::Skipped);
+    };
+    let base = global
+        .directory
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("."));
+    let home = policy::home_repo(dir, global.repo.as_deref());
+    let request = Request::new(args.policy.as_deref(), false, home.as_ref(), &base);
+    let cache = DiskCache::from_env(|name| std::env::var(name).ok());
+    let mw = Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0));
+    let world = World {
+        offline: global.offline,
+        home: home.as_ref(),
+        today: policy::today(),
+        mw: &mw,
+        host: &NoClient,
+        cache: cache.as_ref().map(|cache| cache as &dyn policy::Cache),
+    };
+    policy::check(&request, facts, &world)
+}
+
 /// The label and the agent files of the factory directory. A failure carries the label to show
 /// and the finding, so every output format can report it.
 pub(crate) fn discover(
     global: &GlobalArgs,
 ) -> Result<(String, Vec<SourceFile>), (String, Box<Diagnostic>)> {
+    find(global).map(|found| (found.label, found.files))
+}
+
+fn find(global: &GlobalArgs) -> Result<Discovered, (String, Box<Diagnostic>)> {
     let base = global
         .directory
         .clone()
@@ -110,16 +165,12 @@ pub(crate) fn discover(
             ),
         )
     })?;
-    Ok((label, files))
+    Ok(Discovered { label, dir, files })
 }
 
 fn unsupported_flag(args: &ValidateArgs) -> Option<&'static str> {
     if args.locked {
         Some("--locked")
-    } else if args.policy.is_some() {
-        Some("--policy")
-    } else if args.ignore_policy {
-        Some("--ignore-policy")
     } else if !args.rule.is_empty() {
         Some("--rule")
     } else if args.watch {
@@ -205,6 +256,7 @@ fn elapsed_text(elapsed: std::time::Duration) -> String {
 fn print_json<O: Write, E: Write>(
     report: &Report,
     label: &str,
+    policy: &Summary,
     output: &mut Output<O, E>,
 ) -> Result<(), serde_json::Error> {
     let document = ValidateDocument {
@@ -214,6 +266,7 @@ fn print_json<O: Write, E: Write>(
         files: report.files,
         errors: report.errors(),
         warnings: report.warnings(),
+        policy,
         diagnostics: report.findings.iter().map(json).collect(),
     };
     let text = serde_json::to_string_pretty(&document)?;

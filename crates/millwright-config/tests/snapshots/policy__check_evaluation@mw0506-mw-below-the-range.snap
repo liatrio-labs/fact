@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0506]: the running mw is 0.0.7, which is outside acme-baseline/mw-version >=0.1.0, <0.3.0
+ --> acme/.github/millwright/policy.md:4:13
+  |
+4 | mw-version: ">=0.1.0, <0.3.0"
+  |             ^^^^^^^^^^^^^^^^^
+  |
+  = help: install a version in the range (`mw self update`), or ask the policy owner to widen it
+  = help: for the long form, run `mw explain MW0506`
