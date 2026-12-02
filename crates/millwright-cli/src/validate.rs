@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use millwright_config::discover::{self, FACTORY_DIR};
-use millwright_config::{Report, validate as check};
+use millwright_config::{Report, SourceFile, validate as check};
 use millwright_diag::render::JsonDiagnostic;
 use millwright_diag::{Diagnostic, codes, github, json};
 use serde::Serialize;
@@ -55,28 +55,16 @@ pub(crate) fn run<O: Write, E: Write>(
     };
 
     let started = Instant::now();
-    let base = global
-        .directory
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("."));
-    let (label, dir) = match locate(&base, global.dir.as_deref()) {
-        Ok(found) => found,
-        Err(diagnostic) => {
-            output.diagnostic(&diagnostic);
-            return INVALID_DIRECTORY;
-        }
+    let (label, report) = match discover(global) {
+        Ok((label, files)) => (label, check(&files)),
+        Err((label, diagnostic)) => (
+            label,
+            Report {
+                files: 0,
+                findings: vec![*diagnostic],
+            },
+        ),
     };
-    let files = match discover::read_factory_dir(&dir, &label) {
-        Ok(files) => files,
-        Err(error) => {
-            output.diagnostic(
-                &Diagnostic::new(&codes::MW0423, "cannot read the factory directory")
-                    .note(error.to_string()),
-            );
-            return INVALID_DIRECTORY;
-        }
-    };
-    let report = check(&files);
 
     match format {
         Format::Human => print_human(&report, started, output),
@@ -96,6 +84,31 @@ pub(crate) fn run<O: Write, E: Write>(
         }
     }
     exit_code(&report, args.strict)
+}
+
+/// The label and the agent files of the factory directory. A failure carries the label to show
+/// and the finding, so every output format can report it.
+fn discover(global: &GlobalArgs) -> Result<(String, Vec<SourceFile>), (String, Box<Diagnostic>)> {
+    let base = global
+        .directory
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("."));
+    let fallback = global
+        .dir
+        .as_deref()
+        .map_or_else(|| FACTORY_DIR.to_owned(), |dir| dir.display().to_string());
+    let (label, dir) =
+        locate(&base, global.dir.as_deref()).map_err(|diagnostic| (fallback, diagnostic))?;
+    let files = discover::read_factory_dir(&dir, &label).map_err(|error| {
+        (
+            label.clone(),
+            Box::new(
+                Diagnostic::new(&codes::MW0423, "cannot read the factory directory")
+                    .note(error.to_string()),
+            ),
+        )
+    })?;
+    Ok((label, files))
 }
 
 fn unsupported_flag(args: &ValidateArgs) -> Option<&'static str> {

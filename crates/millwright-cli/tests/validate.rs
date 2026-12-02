@@ -103,22 +103,48 @@ fn a_missing_factory_directory_is_mw0423() {
         .args(["validate", "--dir", "no-such-directory"])
         .assert()
         .code(3)
-        .stdout("")
+        .stdout(predicate::str::starts_with(
+            "validate: 1 error, 0 warnings in 0 files (",
+        ))
         .stderr(predicate::str::contains(
             "error[MW0423]: cannot read the factory directory",
         ));
 }
 
 #[test]
-fn no_factory_directory_above_the_repository_is_mw0423() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    mw().current_dir(&root)
-        .arg("validate")
+fn json_reports_a_missing_factory_directory_as_one_document() {
+    let output = mw()
+        .current_dir(fixture("valid", "minimal"))
+        .args(["--json", "validate", "--dir", "no-such-directory"])
         .assert()
         .code(3)
-        .stderr(predicate::str::contains(
-            "error[MW0423]: no factory directory found",
-        ));
+        .stderr("")
+        .get_output()
+        .clone();
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
+    assert_eq!(value["schema"], "mw.validate/v1");
+    assert_eq!(value["directory"], "no-such-directory");
+    assert_eq!(value["files"], 0);
+    assert_eq!(value["errors"], 1);
+    assert_eq!(value["diagnostics"][0]["code"], "MW0423");
+}
+
+#[test]
+fn no_factory_directory_above_the_repository_is_mw0423() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let output = mw()
+        .current_dir(&root)
+        .args(["--json", "validate"])
+        .assert()
+        .code(3)
+        .stderr("")
+        .get_output()
+        .clone();
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
+    assert_eq!(value["diagnostics"][0]["code"], "MW0423");
+    assert_eq!(value["directory"], ".millwright/agents");
 }
 
 #[test]
