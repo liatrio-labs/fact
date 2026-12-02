@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `auth.anthropic-api-key` has a `scope` that is not one of repo, org, org-all
+ --> .millwright/agents/planner.md:6:47
+  |
+6 |   anthropic-api-key: { secret: MW_KEY, scope: team }
+  |                                               ^^^^
+  |
+  = help: `scope: org-all` shares an org secret with every repository and fails lint `MW-S014`
+  = help: for the long form, run `mw explain MW0203`

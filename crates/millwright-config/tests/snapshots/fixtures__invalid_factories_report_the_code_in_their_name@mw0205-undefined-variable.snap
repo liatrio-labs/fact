@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `item.titel` is not defined in the prompt of `planner`
+ --> .millwright/agents/planner.md:6:23
+  |
+6 | Write the spec for {{ item.titel }}.
+  |                       ^^^^^^^^^^
+  |
+  = help: did you mean `item.title`?
+  = help: for the long form, run `mw explain MW0205`

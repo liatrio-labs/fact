@@ -12,7 +12,7 @@ pub mod wrap;
 
 pub use code::{CodeInfo, Severity, all, lookup, suggest};
 pub use diagnostic::{Diagnostic, Location, Position, SourceSpan};
-pub use redact::redact;
+pub use redact::{SHAPES, Shape, Token, find_tokens, redact};
 pub use render::{Style, github, human, human_wrapped, json};
 pub use wrap::wrap;
 

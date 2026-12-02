@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claude` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claude
+  |          ^^^^^^
+  |
+  = help: there is no `_factory.md`; define `profiles.claude` there, or remove `profile`
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claude` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claude
+  |          ^^^^^^
+  |
+  = help: there is no `_factory.md`; define `profiles.claude` there, or remove `profile`
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claude` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claude
+  |          ^^^^^^
+  |
+  = help: there is no `_factory.md`; define `profiles.claude` there, or remove `profile`
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claude` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claude
+  |          ^^^^^^
+  |
+  = help: there is no `_factory.md`; define `profiles.claude` there, or remove `profile`
+  = help: for the long form, run `mw explain MW0204`

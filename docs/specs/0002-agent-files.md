@@ -477,7 +477,7 @@ api-key: { env: CURSOR_API_KEY }                     # local runs only (`mw run 
 
 Rules:
 
-- A plain string where a reference is expected is an error (`MW0201`), even if it looks like a name.
+- A plain string where a reference is expected is an error (`MW0201`), even if it looks like a name. A reference with a bad form or name is `MW0203`.
 - `mw validate` scans every file in the directory, frontmatter and body, for known token shapes and fails with `MW0202` if it finds one. Each adapter contributes its vendor's shapes (for example `ghp_` and `github_pat_` for GitHub, `sk-ant-` for Anthropic, `lin_api_` for Linear) plus PEM headers.
 - Secret names must match `^[A-Z_][A-Z0-9_]*$`. The event adapter may add rules (GitHub Actions rejects names that start with `GITHUB_`).
 
@@ -494,6 +494,8 @@ The body of an agent file is a [MiniJinja](https://github.com/mitsuhiko/minijinj
 | `handoffs.<id>` | The latest handoff from that agent. Written by an agent, so untrusted. Only agents upstream in the graph are defined. |
 | `pr.number`, `pr.url`, `pr.head`, `pr.base` | For stages on or after a pull request. |
 | `review.comments` | For loops back from review. Untrusted. |
+
+`mw validate` checks every template against the variables that its stage can use (`MW0205`). `handoffs.<id>` is defined for the agents upstream of the stage in the flow graph. `pr` is defined for a stage with an `open-pr` output, a stage that a pull request event starts, and the stages downstream of either. `review` is defined for a stage that a `changes-requested` outcome triggers. Hook templates in `defaults` and in profiles apply to many stages, so they may read any `handoffs.<id>`, `pr`, and `review`. The checked templates are the body, each `hooks.*[].comment`, and each `approval.*.message`. A template must also not use a filter, function, or test that does not exist: `untrusted` and the MiniJinja built-ins are available. Rendering is bounded by a fuel limit, so a runaway loop in a template cannot hang `mw validate`.
 
 The `untrusted` filter wraps text in a delimiter block that names its source and author trust level, and escapes any delimiter inside it. Rendering untrusted text without the filter is a lint error (`MW-S013`). See [0007](0007-security.md#prompt-injection).
 
@@ -554,6 +556,12 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0422` | A duration or an amount does not match its grammar. Durations take one unit (`90m`, not `1h30m`); amounts take `usd` (`5usd`, `0.50usd`). |
 | `MW0423` | No factory directory was found from the working directory up to the repository root, or the directory cannot be read. |
 | `MW0424` | A setting has a value mw does not accept: `_factory.md` `version` is not `1`, `name` is not a valid factory name, `provider` is not an adapter in this mw, or a `trigger` is malformed (not `intake` or `<agent>.<outcome>`, `max-loops` below 1, a built-in `command`, an `event` v1 does not accept, a `schedule` without five fields). |
+
+| `MW0201` | A plain string where a secret reference is expected (an `auth` value, a hook action `env` value, an MCP server `env` or `headers` value, `adapter.routine-id`, an identity's `existing.app-id` or `existing.private-key`). A `null` removes an inherited reference and is allowed. |
+| `MW0202` | A file in the factory directory holds text with the shape of a known credential. Every file that mw reads is scanned, frontmatter and body, before any other check, so the finding appears even when the file has another error. The message names the kind of token and never prints it. |
+| `MW0203` | A secret reference is malformed: not exactly one of `secret`, `variable`, or `env`; a name outside `^[A-Z_][A-Z0-9_]*$` or one that starts with `GITHUB_`; a `scope` on a form other than `secret`; or a `scope` other than `repo`, `org`, or `org-all`. |
+| `MW0204` | A `profile` (set in the agent file or by `defaults.profile`) names a profile that `_factory.md` does not define. The message suggests the closest name. It is reported with the layer 4 findings. |
+| `MW0205` | A prompt body, a hook `comment`, or an approval `message` does not compile as a strict MiniJinja template: a syntax error, a variable that the stage does not define, or a filter, function, or test that does not exist. See [The prompt body](#the-prompt-body). |
 
 The codes `MW0417` to `MW0424` cover the file and parse checks of layers 1 and 2, and the value checks of layer 3, which the frontmatter splitter, the YAML parser, and the grammars need before the rules above can run.
 
@@ -689,12 +697,12 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 
 `mw validate` runs these in order and reports all findings from a layer before stopping:
 
-1. **Files.** Directory discovery, file names (`MW0409`), frontmatter fences present and closed.
+1. **Files.** Directory discovery, file names (`MW0409`), frontmatter fences present and closed. The token-shape scan (`MW0202`) runs here, over every file, and its findings come first; it does not stop the later layers from reporting.
 2. **Parse.** YAML syntax in each frontmatter, duplicate keys (rejected), budgets on depth and size.
 3. **Shape.** Types, unknown keys and key placement (`MW0410`), enums, `description` and `intent` (`MW0413`), `outputs` (`MW0414`), durations and amounts, adapter settings schemas. Each error carries a span in the right file.
 4. **Inheritance.** Merge `_factory.md` defaults and profiles into each agent file; then required fields (`MW0407`).
 5. **Graph.** Build the flow graph and apply the [graph rules](#graph-rules-mw-validate).
-6. **Semantics.** References resolve (profiles, identities, secret names), adapters are compatible, capabilities are supported (`MW0411`, `MW0415`), prompt bodies and hook templates compile in strict mode against the context for that stage.
+6. **Semantics.** References resolve (profiles, `MW0204`; identities, secret names, `MW0201`, `MW0203`), adapters are compatible, capabilities are supported (`MW0411`, `MW0415`), prompt bodies and hook templates compile in strict mode against the context for that stage (`MW0205`). Layer 6 runs when the layers before it find no errors.
 7. **Security lint.** Rules in [0007](0007-security.md), evaluated per agent file on its effective settings and its place in the graph.
 8. **Policy.** The org policy, if one applies ([0008](0008-guardrails.md#evaluation)).
 

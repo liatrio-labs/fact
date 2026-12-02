@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `GITHUB_TOKEN_COPY` starts with `GITHUB_`
+ --> .millwright/agents/planner.md:6:32
+  |
+6 |   anthropic-api-key: { secret: GITHUB_TOKEN_COPY }
+  |                                ^^^^^^^^^^^^^^^^^
+  |
+  = note: GitHub Actions reserves this prefix for its own secrets and variables
+  = help: choose a name that does not start with `GITHUB_`, such as `MW_APP_ID`
+  = help: for the long form, run `mw explain MW0203`

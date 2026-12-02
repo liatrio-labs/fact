@@ -36,6 +36,15 @@ registry! {
     MW0202 = "MW0202", Error, "token-shaped value found in the factory directory",
         "A file in the factory directory contains text that has the shape of a known credential, such as a GitHub token that starts with `ghp_`. Agent files are committed to the repository, so the value would leak. Remove the value, rotate it if it was real, and use a secret reference instead.";
 
+    MW0203 = "MW0203", Error, "secret reference is malformed",
+        "A secret reference is a map with exactly one of `secret`, `variable`, or `env`, which names where the value lives, and an optional `scope`, which goes only with `secret` and is `repo`, `org`, or `org-all`. A name has upper-case letters, digits, and `_`, and does not start with a digit. GitHub Actions also rejects names that start with `GITHUB_`. Fix the reference. A plain string is reported as `MW0201`.";
+
+    MW0204 = "MW0204", Error, "reference does not resolve",
+        "A setting names something that is not defined. Today that is a `profile` that `_factory.md` does not define under `profiles`. The message names where mw looked and suggests the closest name. Define the profile, or fix the spelling.";
+
+    MW0205 = "MW0205", Error, "prompt or hook template does not compile",
+        "The prompt body and each hook `comment` are MiniJinja templates that mw renders in strict mode. mw compiles them when you validate, against the variables that the stage can use, so a mistake fails here and not at run time: a syntax error, a variable that the stage does not define (a typo, or `handoffs.<id>` for an agent that is not upstream of this one), or a filter that does not exist. The variables are listed under \"The prompt body\" in `docs/specs/0002-agent-files.md`.";
+
     MW0401 = "MW0401", Error, "no intake agent",
         "Exactly one agent file must have `trigger: intake`. The intake agent is where a task enters the factory. Set `trigger: intake` on the first stage, and remove it from the others.";
 

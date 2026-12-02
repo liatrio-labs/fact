@@ -1,7 +1,8 @@
 //! Snapshots of each renderer. Read every changed snapshot before you accept it.
 
 use millwright_diag::{
-    Diagnostic, Location, Severity, SourceSpan, Style, codes, github, human, human_wrapped, json,
+    Diagnostic, Location, SHAPES, Severity, Shape, SourceSpan, Style, codes, github, human,
+    human_wrapped, json,
 };
 
 const CODER_MD: &str = "---\ndescription: Writes the code.\nintent: Turn the spec into a change.\n---\n\nYou write code.\n\nTrigger:\n  - planer.done\n";
@@ -167,6 +168,68 @@ fn remote_locations_are_redacted() {
         to_pretty(&diagnostic),
     ] {
         assert!(!rendered.contains("FAKE"), "{rendered}");
+    }
+}
+
+fn fake_token(shape: &Shape) -> String {
+    format!(
+        "{}{}",
+        shape.prefix,
+        "FAKE0".repeat(shape.minimum.div_ceil(5) + 1)
+    )
+}
+
+fn leak_of(token: &str) -> Diagnostic {
+    let source = format!("---\ndescription: Calls the API.\napi-key: {token}\n---\n");
+    let start = source.find(token).unwrap_or_default();
+    Diagnostic::new(&codes::MW0202, format!("found {token} in a file"))
+        .at(Location::Source(
+            SourceSpan::new(
+                ".millwright/agents/coder.md",
+                source,
+                start..start + token.len(),
+            )
+            .labelled(token.to_owned()),
+        ))
+        .note(format!("starts with {token}"))
+        .help(format!("remove {token}"))
+}
+
+#[test]
+fn every_known_token_shape_is_redacted_by_every_renderer() {
+    for shape in SHAPES {
+        let diagnostic = leak_of(&fake_token(shape));
+        for (name, rendered) in [
+            ("human", human(&diagnostic, Style::Plain)),
+            ("json", to_pretty(&diagnostic)),
+            ("github", github(&diagnostic)),
+        ] {
+            assert!(
+                !rendered.contains("FAKE"),
+                "{} leaks through the {name} renderer: {rendered}",
+                shape.prefix
+            );
+            assert!(rendered.contains(shape.prefix), "{name}: {rendered}");
+        }
+    }
+}
+
+#[test]
+fn a_pem_private_key_is_redacted_by_every_renderer() {
+    let dashes = "-".repeat(5);
+    let key = format!(
+        "{dashes}BEGIN PRIVATE KEY{dashes}\nFAKEFAKEFAKEFAKE\n{dashes}END PRIVATE KEY{dashes}"
+    );
+    let diagnostic = Diagnostic::new(&codes::MW0202, format!("found a key:\n{key}"))
+        .note(format!("the file holds {key}"))
+        .help(format!("remove {key}"));
+    for (name, rendered) in [
+        ("human", human(&diagnostic, Style::Plain)),
+        ("json", to_pretty(&diagnostic)),
+        ("github", github(&diagnostic)),
+    ] {
+        assert!(!rendered.contains("FAKE"), "{name}: {rendered}");
+        assert!(rendered.contains("BEGIN PRIVATE KEY"), "{name}: {rendered}");
     }
 }
 

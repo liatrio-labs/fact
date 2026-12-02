@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `review` is not defined in the prompt of `coder`
+ --> .millwright/agents/coder.md:8:8
+  |
+8 | Fix {{ review.comments }}.
+  |        ^^^^^^
+  |
+  = help: `review` is defined only for a stage that a `changes-requested` outcome triggers
+  = help: for the long form, run `mw explain MW0205`

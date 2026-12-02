@@ -18,6 +18,7 @@ use crate::inherit::{self, EffectiveAgent};
 use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
 use crate::policy::{self, Facts};
+use crate::semantics;
 use crate::shape;
 use crate::source::Source;
 
@@ -88,6 +89,14 @@ pub fn validate(files: &[SourceFile]) -> Report {
 /// Validates the factory directory and resolves the settings of each agent.
 #[must_use]
 pub fn resolve(files: &[SourceFile]) -> Resolved {
+    let mut resolved = resolve_layers(files);
+    let mut findings = semantics::scan(files);
+    findings.append(&mut resolved.report.findings);
+    resolved.report.findings = findings;
+    resolved
+}
+
+fn resolve_layers(files: &[SourceFile]) -> Resolved {
     let mut findings = Vec::new();
     let candidates = files_and_fences(files, &mut findings);
     if has_errors(&findings) {
@@ -127,6 +136,11 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
         let settings = inherit::effective(agent, factory.as_ref());
         findings.extend(required(agent, &settings));
         findings.extend(capability::check(agent, factory.as_ref(), &settings));
+        findings.extend(semantics::unresolved_profile(
+            agent,
+            factory.as_ref(),
+            &settings,
+        ));
         effective.push(settings);
     }
 
@@ -143,6 +157,14 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
             findings.extend(capability::needs(agent, factory.as_ref(), settings));
         }
         graph = Some(inferred);
+    }
+    if let Some(graph) = graph.as_ref().filter(|_| !has_errors(&findings)) {
+        findings.extend(semantics::check(
+            &agents,
+            &effective,
+            factory.as_ref(),
+            graph,
+        ));
     }
     let facts = graph
         .as_ref()
