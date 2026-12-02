@@ -37,15 +37,46 @@ Discovery: mw looks for `.millwright/agents/` in the current directory, then wal
 
 ### Where the directory lives
 
-The directory does not have to live in the repository the factory works on:
+By default the factory lives in the app repository it works on. A factory can also target other repositories, so a **factory repository** that holds no product code can drive several repositories as one factory.
 
-| Layout | Example | Notes |
+| Layout | Example | `repository` in `_factory.md` |
 | --- | --- | --- |
-| In the target repository | `acme/web/.millwright/agents/` | Simplest. The first release is tested with this layout. |
-| In a folder of a monorepo | `platform/factories/web/` | Use `--dir`. |
-| In a separate factory repository | `acme/factories/web/`, with `repository` in `_factory.md` pointing at `acme/web` | Generated job files still go where the event adapter needs them (for GitHub Actions, the target repository). Those jobs fetch the directory at the commit recorded in `millwright.lock`. |
+| In the app repository (default) | `acme/web/.millwright/agents/` | Omitted, or `repo: acme/web`. The factory works on the repository that holds it. |
+| In a folder of a monorepo | `acme/mono/platform/factories/web/` | Same as above; use `--dir`. |
+| Factory repository | `acme/factory/.millwright/agents/`, driving `acme/web` and `acme/api` | `repos: [acme/web, acme/api]`. The repository that holds the directory is the factory's home; the listed repositories are its targets. |
 
-**OPEN (Q-DEF-LOCATION):** for the separate-repository layout, how generated jobs authenticate to read the directory (a read-only credential for the factory repository, or a copy rendered into the target repository at apply time), and how `mw plan` shows a change that has not reached the target. The first release documents the layout and tests only the in-repository case.
+#### Factory repository layout
+
+In this layout the factory's home repository holds the agent files, the tasks, the generated jobs, and every secret. Target repositories hold code and pull requests, plus at most one small generated forwarding job.
+
+```markdown
+---
+# acme/factory/.millwright/agents/_factory.md
+version: 1
+name: acme-apps
+repository:
+  provider: github
+  repos: [acme/web, acme/api]       # targets; acme/factory itself holds no product code
+coordination:
+  provider: github-issues           # tasks are issues in acme/factory (the home repository)
+  intake: { label: factory, require-permission: triage }
+events:
+  provider: github-actions          # jobs run in acme/factory
+  forward: true                     # a forwarding job in each target sends pull request events home
+---
+```
+
+How it works:
+
+- **One task, one target.** Each task targets exactly one repository. The coordination adapter records the target at intake. On GitHub Issues, the task carries a `mw:repo:<name>` label, which mw creates for each target; with a single target it is implied. A task without a target at intake gets a comment asking for one and status `waiting`. A task that spans several repositories is not supported in v1.
+- **Jobs run at home.** Every stage job runs in the home repository and reads the agent files there, at the commit the job runs. Agents work on a checkout or clone of the task's target. No target repository holds agent files, prompts, or agent secrets.
+- **Credentials are scoped per repository.** Each job obtains credentials for the one repository it is acting on: the home repository for task records and handoffs, the target for branches and pull requests. A job that writes to both gets two credentials.
+- **Events from targets.** Pull request events happen in the target repository. With `events.forward: true` (default), mw generates one forwarding job per target that sends the event's identifiers (repository, pull request number, event name) to the home repository's signal job. The signal job re-reads everything from the API and never trusts the forwarded payload, so a forged forward can only cause a re-read. With `forward: false`, reconcile polls the targets on its schedule instead: no generated files and no secrets in the targets, but completion waits up to `reconcile-every`.
+- **Plan and apply cover every repository.** Resource addresses include the repository when the factory has more than one (`github[acme/api].label.mw`). `mw plan` reads every target and shows changes grouped by repository. The person running `mw apply` needs admin on the home repository and the rights to write labels, secrets, and the forwarding job in each target.
+- **Factory changes cannot arrive through a task.** Agents work only in target repositories, which hold no agent files. A pull request in a target can still change that target's own `.github/workflows/`, which pauses the task as usual ([0007](0007-security.md#runtime-controls)).
+- **Adapters declare support.** A repository adapter supports multiple targets only if it can scope credentials per repository. An agent adapter must be able to work on a repository other than the one its job runs in (`repository.remote`). The GitHub adapters, Cursor, and claude-code-action support it (the action runs on a checkout of the target and gets all task context from mw). Token-only mode ([0006](0006-identity-and-secrets.md#token-only-mode)) does not, because a job's own token cannot write to another repository.
+
+Limiting an agent to some targets, or routing tasks to agents by target, is a job for trigger admission filters (roadmap).
 
 ## An agent file
 
@@ -362,7 +393,8 @@ The acme-web factory: Claude plans, codes, and reviews; a maintainer approves th
 | `defaults` | map | — | Agent keys every agent file inherits. Not `outputs`, `name`, `description`, `intent`, or `trigger`. |
 | `limits` | map | see below | Factory-wide limits across all agents and tasks. |
 | `security` | map | — | Risk acceptances for lint rules. |
-| `extends` | — | — | **Reserved** for guardrails ([0008](0008-guardrails-open-question.md)). Rejected by v1. |
+
+Platform guardrails are not a key in `_factory.md`. An org policy applies to the factory from outside it ([0008](0008-guardrails.md)).
 
 Without `_factory.md`, mw uses the defaults for the current repository's remote. For a GitHub remote: `coordination: github-issues` with the default intake label, `repository: github` from the remote, `events: github-actions`, a new GitHub App named `<name>-factory`, and the built-in limits. A factory on any other tracker needs `_factory.md`.
 
@@ -512,6 +544,7 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0413` | `description` is missing, longer than one line, or longer than 120 characters; `intent` is longer than 500 characters. |
 | `MW0414` | `outputs` is invalid: unknown kind (with did-you-mean), `max` outside 1 to 10, `labels` on a kind that has none, `add-labels` without `labels`, or `outputs` in `defaults` or a profile. |
 | `MW0415` | Warning: a limit the agent's adapter cannot enforce. |
+| `MW0416` | The factory needs something its identity kind or layout cannot provide: token-only mode (`kind: actions-token`) with more than one target, a Projects field or `set-status` hook, a `ci-green` check or `ci-logs` context, or a factory repository whose agent adapter lacks `repository.remote`. |
 
 ## Adapter settings
 
@@ -521,14 +554,14 @@ Settings inside provider blocks belong to the adapter named by `provider`. Each 
 
 #### Coordination: `provider: github-issues`
 
-Tasks are GitHub issues in `repository.repo`.
+Tasks are GitHub issues in the factory's home repository: the one that holds the factory directory. In the default layout that is also the target repository.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `intake.label` | string | `factory` | Applying this label to an issue starts the pipeline. |
 | `intake.require-permission` | enum | `triage` | Minimum repository role of the person who applied the intake label: `triage`, `write`, `maintain`, `admin`. `none` fails lint rule `MW-S002` unless accepted. |
 | `stage-marker` | enum | `label` | `label` or `project-field`. |
-| `project.owner`, `project.number`, `project.field`, `project.status-field` | — | fields `Stage` and `Status` | Required for `stage-marker: project-field` (uses `field`) and for the `set-status` hook (uses `status-field`). Organization projects only (**OPEN Q-PROJECTS-USER**). mw adds options it needs and never removes options it did not add. |
+| `project.owner`, `project.number`, `project.field`, `project.status-field` | — | fields `Stage` and `Status` | Required for `stage-marker: project-field` (uses `field`) and for the `set-status` hook (uses `status-field`). Organization-owned projects only in v0.1; `mw plan` fails with `MW1110` if `project.owner` is a user account. mw adds options it needs and never removes options it did not add. |
 | `labels.prefix` | string | `mw:` | Prefix for every label mw creates for stage markers. |
 | `comments.include-from` | enum | `collaborators` | Which comments agents see and which may give commands: `collaborators` (author association OWNER, MEMBER, or COLLABORATOR) or `anyone`. `anyone` fails lint rule `MW-S011` on public repositories unless accepted. Commands always require `collaborators`. |
 
@@ -548,7 +581,8 @@ Labels mw creates with the default prefix:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `repo` | string | from `git remote get-url origin` when the directory is in the target repository | `owner/name` of the repository the factory works on. |
+| `repo` | string | from `git remote get-url origin` | `owner/name` of the one repository the factory works on. |
+| `repos` | list | — | Target repositories for a [factory repository](#factory-repository-layout). Mutually exclusive with `repo`. At most 20 in v1. |
 
 #### Events: `provider: github-actions`
 
@@ -557,17 +591,25 @@ Labels mw creates with the default prefix:
 | `runner` | string or list | `ubuntu-latest` | `runs-on` for generated jobs. A list is passed through as labels (self-hosted runners). |
 | `reconcile-every` | duration | `30m` | Cron cadence for `mw-reconcile.yml`. `off` disables it. Minimum `5m`. |
 | `setup` | list | — | Steps before `mw` runs, for `run` hooks that need a toolchain. Only `uses` pinned to a full commit SHA (lint `MW-S007`) and `with`. No `run`, no `env`, no `if`. |
+| `forward` | boolean | `true` | Factory repository layout only: generate `mw-forward.yml` in each target so pull request events reach the home repository. `false`: reconcile polls the targets instead. |
 
-Generated files: `.github/workflows/mw-signal.yml`, `.github/workflows/mw-stage-<id>.yml` (one per agent file), `.github/workflows/mw-reconcile.yml`. See [0004](0004-providers.md#github-actions-event-adapter).
+Generated files, in the home repository: `.github/workflows/mw-signal.yml`, `.github/workflows/mw-stage-<id>.yml` (one per agent file), `.github/workflows/mw-reconcile.yml`. In each target of a factory repository, with `forward: true`: `.github/workflows/mw-forward.yml`. See [0004](0004-providers.md#github-actions-event-adapter).
 
-#### Identity: `kind: github-app`
+#### Identity: `kind: github-app` or `kind: actions-token`
+
+`identities.github.kind` is `github-app` (default) or `actions-token`.
+
+`kind: github-app`:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | string | `<name>-factory` | At most 34 characters, unique across GitHub. |
 | `owner` | string | repository owner | Organization or user that owns the app. |
 | `existing` | map | — | Use an existing app: `{ app-id: { variable: MW_APP_ID }, private-key: { secret: MW_APP_PRIVATE_KEY } }`. |
+| `shared` | boolean | `false` | The existing app is a shared org-wide factory app. mw never changes or deletes it, and reads its key from organization secrets. Requires `existing`. |
 | `secrets-scope` | enum | `repo` | Where mw writes the secrets and variables it manages: `repo` or `org`. |
+
+`kind: actions-token` is the reduced token-only mode: no app, the workflow's own `GITHUB_TOKEN`, and stages chained with `workflow_dispatch`. It has no other keys. It supports a single target repository, no Projects, and no CI on factory pull requests; `mw validate` rejects factories that need those (`MW0416`).
 
 Details in [0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app).
 
@@ -577,7 +619,7 @@ Under `auth` (credentials) and `adapter` (everything else) in an agent file or p
 
 | Adapter | `auth` | `adapter` | Notes |
 | --- | --- | --- | --- |
-| `cursor` | `api-key` | `environment` (named Cursor cloud environment), `model-params`, `completion` (`event` or `poll`) | `tools`, `max-turns`, and `budget` are not enforced. See [0004](0004-providers.md#cursor-cloud-agents). |
+| `cursor` | `api-key` | `mode` (`api`, default, or `automation`), `environment` (named Cursor cloud environment), `model-params`, `completion` (`event` or `poll`); with `mode: automation`, `experimental: true` | `tools`, `max-turns`, and `budget` are not enforced. In `automation` mode a Cursor Automation owns the trigger and mw cannot enforce `outputs` before the write. See [0004](0004-providers.md#cursor-cloud-agents) and [automation mode](0004-providers.md#cursor-automation-mode). |
 | `claude-code-action` | `anthropic-api-key` or `claude-code-oauth-token` | `action-ref` (resolved to a SHA in the lock) | Needs `events: github-actions` and `repository: github`. See [0004](0004-providers.md#claude-code-action). |
 | `claude-cloud` | `routine-token` | `routine-id` (variable ref), `experimental: true` | The routine is created in the Claude web UI (`manual`). See [0004](0004-providers.md#claude-cloud-scheduled-tasks-experimental). |
 
@@ -618,7 +660,7 @@ digest = "sha256:e41b..."
 
 `mw plan` reports when the lock is stale (a file digest changed, or the running `mw` is newer than `[mw].version`) and names the files. `mw apply` updates it.
 
-Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network, so a pull request that edits an agent file without updating the lock fails review CI before it merges. Blueprint pins (`[blueprints]`) are reserved for the `extends` design in [0008](0008-guardrails-open-question.md).
+Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network, so a pull request that edits an agent file without updating the lock fails review CI before it merges. A `[policy]` table (the org policy's location and digest) is reserved for [0008](0008-guardrails.md).
 
 ## Durations and amounts
 
@@ -635,6 +677,7 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 5. **Graph.** Build the flow graph and apply the [graph rules](#graph-rules-mw-validate).
 6. **Semantics.** References resolve (profiles, identities, secret names), adapters are compatible, capabilities are supported (`MW0411`, `MW0415`), prompt bodies and hook templates compile in strict mode against the context for that stage.
 7. **Security lint.** Rules in [0007](0007-security.md), evaluated per agent file on its effective settings and its place in the graph.
+8. **Policy** (after v0.1). The org policy, if one applies ([0008](0008-guardrails.md#evaluation)).
 
 ## Schema generation
 
@@ -646,7 +689,13 @@ Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d
 - `mw schema [agent|factory]` prints them. CI checks that the committed files match the generated ones (golden files; see [0009](0009-testing-and-evals.md)).
 - Doc comments on Rust fields become schema `description`s. Write them for users.
 
-**OPEN (Q-EDITOR):** editor completion inside Markdown frontmatter. yaml-language-server validates YAML files, not frontmatter blocks inside Markdown. Candidates: a small VS Code extension that maps `.millwright/agents/*.md` frontmatter to the schemas, `mw validate --watch`, or both.
+### Editor setup
+
+v0.1 ships no editor extension. It publishes the schemas and documents editor setup:
+
+- **Published schemas.** Each release attaches `agent.json`, `factory.json`, and (later) `policy.json` to its release, and the files are committed under `schema/v1/` so they have stable raw URLs per tag. `mw schema --out <dir>` writes the schemas matching the local `mw` version.
+- **Frontmatter is not a YAML file**, so yaml-language-server does not validate it in place. The documented setup uses `mw` itself: `mw validate --watch` re-checks the directory on save, and its diagnostics feed the editor's problem list. The setup guide has a VS Code task with a problem matcher for the `--> file:line:col` lines in mw's output, and the equivalents for Neovim (`makeprg` and `errorformat`) and JetBrains (a file watcher).
+- **Completion while drafting.** The guide shows how to draft frontmatter in a scratch `.yaml` file with a `# yaml-language-server: $schema=<url>` first line, for completion and hover docs from the published schema, then paste it into the agent file.
 
 ## Parser choice
 

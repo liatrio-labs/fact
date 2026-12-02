@@ -26,7 +26,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | --- | --- | --- |
 | `-C, --directory <dir>` | | Run as if started in `<dir>`. |
 | `--dir <path>` | `MW_DIR` | The factory directory. Default: `.millwright/agents/`, found by walking up to the version-control root. |
-| `--repo <name>` | `MW_REPO` | Override the target repository of the repository adapter. |
+| `--repo <name>` | `MW_REPO` | Override the target repository of the repository adapter. In a factory repository, limits `plan`, `apply`, and `status` to one target. |
 | `--json` | | Machine-readable output on stdout. Implies `--no-input`. |
 | `--color <auto\|always\|never>` | `NO_COLOR`, `CLICOLOR_FORCE` | Color control. |
 | `--no-input` | `MW_NO_INPUT`, `CI` | Never prompt. |
@@ -53,20 +53,22 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `mw retry <item>` | read/write | tracker | Restart the failed stage of a task. |
 | `mw cancel <item>` | read/write | tracker, agent | Stop a task and cancel provider runs where supported. |
 | `mw secrets list\|set\|check` | read/write | event adapter's secret store | Manage referenced secrets. Values never touch disk. |
-| `mw app create\|show\|rotate-key` | read/write | GitHub | GitHub adapter only: GitHub App lifecycle (also done by `apply`). |
+| `mw app create\|show\|rotate-key` | read/write | GitHub | GitHub adapter only: GitHub App lifecycle (also done by `apply`). `create --headless` prints a URL to open on any machine and takes the code back; `create --shared --org <org>` creates a shared org-wide app. |
+| `mw auth login\|status\|logout <system>` | read | OS keychain | Local credentials. For GitHub, the OAuth device flow with millwright's client id; `gh` is not required. |
 | `mw destroy` | read/write | adapters' systems + local files | Remove everything mw owns, nothing else. |
 | `mw explain <code>` | no | no | Long explanation of an error or lint code. |
-| `mw schema [agent\|factory]` | no | no | Print the JSON Schema for agent-file or `_factory.md` frontmatter. |
+| `mw schema [agent\|factory]` | no | no | Print the JSON Schema for agent-file or `_factory.md` frontmatter. `--out <dir>` writes both files. |
 | `mw completions <shell>` | no | no | Shell completions (bash, zsh, fish, powershell, elvish). |
 | `mw self update` | read | binary | Update `mw` when installed by the standalone installer. |
 | `mw import` | read | local files | Later. Generate agent files from an existing hand-built setup (for GitHub: workflows and labels). |
 | `mw migrate` | no | local files | Later. Rewrite the directory to a new format major version. |
+| `mw audit --org <owner>` | read | no (optional issues) | After v0.1. Report factories across repositories that break the org policy. See [0008](0008-guardrails.md#audit). |
 | `mw eval` | read/write | agent, scratch repository | Later. Run an agent file against a fixed task corpus and score it. See [0009](0009-testing-and-evals.md#mw-eval-evals-for-teams). |
 | `mw trial <agent> --repeat N` | read/write | agent, scratch repository | Roadmap. Run one agent N times on one task and compare results. See the [roadmap](../roadmap.md#next-after-v01). |
 
 ### `mw init`
 
-Interactive wizard built on cliclack-style prompts. Detects what it can and asks only the rest.
+Interactive wizard built on cliclack prompts. Detects what it can and asks only the rest.
 
 Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <cursor|claude>` (repeatable), `--intake-label <name>`, `--stage-marker <label|project-field>`, `--force` (overwrite existing files), `--no-input` (requires `--template`).
 
@@ -114,7 +116,7 @@ $ mw init
 
 ### `mw validate`
 
-Flags: `--strict` (warnings are errors), `--locked` (fail if `millwright.lock` does not match the files), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`.
+Flags: `--strict` (warnings are errors), `--locked` (fail if `millwright.lock` does not match the files), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)).
 
 `--format github` prints [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) so findings show inline on PRs. `--format sarif` feeds code scanning.
 
@@ -508,7 +510,7 @@ Apply event stream, one line each:
 | Need | Choice | Notes |
 | --- | --- | --- |
 | Argument parsing, help, completions | `clap` (derive) + `clap_complete` | Standard. Help text is reviewed like UI copy. |
-| Wizard prompts | `cliclack` (preferred), `inquire` (fallback) | cliclack gives the guided, step-by-step look of `init`. inquire has more prompt types and more users. Decide in the `init` slice by building the wizard with both behind a feature flag for one iteration. **OPEN (Q-PROMPTS)** |
+| Wizard prompts | `cliclack` | Gives the guided, step-by-step look of `init`. `inquire` has more prompt types and more users and was considered; cliclack covers every prompt the wizard needs. |
 | Progress | `indicatif` | Spinners and step lines on stderr. Hidden when not a TTY. |
 | Full-screen TUI | `ratatui`, maybe later | Only if `status --watch` outgrows a redraw loop. Not in v0.1. |
 | Diffs | `similar` | Unified diffs for generated files and long values in `plan --diff`. |

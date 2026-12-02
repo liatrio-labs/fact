@@ -22,7 +22,7 @@ The factory is a directory of Markdown files under version control, one file per
 └── millwright.lock    # written by mw: pinned mw version, adapter versions, file digests
 ```
 
-Each agent file's frontmatter says what triggers it (for example `trigger: planner.done`). mw infers the factory's flow graph from those triggers and shows it in `mw plan` and `mw graph`, because no single file shows the whole flow. The directory can live where it suits the team: in the application repository, in a separate factory repository, or in a folder of a monorepo. See [0002](0002-agent-files.md).
+Each agent file's frontmatter says what triggers it (for example `trigger: planner.done`). mw infers the factory's flow graph from those triggers and shows it in `mw plan` and `mw graph`, because no single file shows the whole flow. By default the directory lives in the application repository. A factory can also live in a factory repository that holds no product code and drives several repositories as one factory. See [0002](0002-agent-files.md#where-the-directory-lives).
 
 The `mw` CLI validates the directory, shows a plan (desired versus actual), and applies it. Apply sets up whatever each adapter needs in the team's systems: a bot identity for the factory, the markers that show each task's stage, the secret references the stages need, and, where the event source runs job files, thin generated jobs. At run time the same binary runs inside the team's own jobs (`mw run stage <id>`) and does all the work: it reads state from the tracker and code host, dispatches agents, posts handoffs, and moves the task to the next stage.
 
@@ -56,7 +56,7 @@ Each agent file is one stage. A stage always has an agent, and can have human ga
 
 An app developer on a small team (2 to 15 engineers). The factory definition lives under version control where the team chooses. Teammates read and change it through ordinary code review. They see work in flight with `mw status`, or directly in their tracker and code host (stage markers, comments, pull requests).
 
-Secondary user: a platform team that wants guardrails across many teams. The mechanism for guardrails is not decided; see [0008](0008-guardrails-open-question.md).
+Secondary user: a platform team that wants guardrails across many teams. It writes an org policy file that mw evaluates and the code host requires as a check; see [0008](0008-guardrails.md).
 
 ## Goals
 
@@ -159,7 +159,7 @@ sequenceDiagram
     GA->>GH: label mw:done
 ```
 
-With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still opens a pull request on the code host. How Linear events reach the event source without a server is open (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
+With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still opens a pull request on the code host. How Linear events reach the event source without a server is deferred past v0.1 with the Linear adapter (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
 
 ## Document map
 
@@ -171,7 +171,7 @@ With Linear as the tracker (later), the stage marker is a Linear workflow state 
 | [0005](0005-state-and-reconcile.md) | State in the team's systems, ownership, plan and drift, run-time state machine |
 | [0006](0006-identity-and-secrets.md) | Factory identities, secret references, local auth; the GitHub App |
 | [0007](0007-security.md) | Per-stage lint, least privilege, prompt injection |
-| [0008](0008-guardrails-open-question.md) | Platform guardrails: options only (OPEN) |
+| [0008](0008-guardrails.md) | Platform guardrails: org policy as code, plus audit |
 | [0009](0009-testing-and-evals.md) | Test layers, conformance suite, evals, CI cadence |
 | [PR/FAQ](../prfaq.md) | The product narrative these specs implement |
 

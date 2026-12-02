@@ -3,7 +3,7 @@
 - Status: Draft
 - Applies to: v0.1
 
-millwright has no database and no server. All state lives in the systems the team already uses, through each adapter: the tracker holds each task's stage and record, the code host holds pull requests, and the event source's secret store holds the factory's credentials and inventory. This spec says what state exists, how mw knows what it owns, how `plan` computes a diff, how drift is handled, and how run-time stage transitions stay correct without a central coordinator. The first part is neutral. The [GitHub adapter section](#github-adapter-labels-the-state-comment-and-the-inventory) says where each piece lives with the first-release adapters.
+millwright has no database and no server. All state lives in the systems the team already uses, through each adapter: the tracker holds each task's stage and record, the code host holds pull requests and the factory's inventory, and the event source's secret store holds the factory's credentials. This spec says what state exists, how mw knows what it owns, how `plan` computes a diff, how drift is handled, and how run-time stage transitions stay correct without a central coordinator. The first part is neutral. The [GitHub adapter section](#github-adapter-labels-the-state-comment-and-the-inventory) says where each piece lives with the first-release adapters.
 
 There are two kinds of state:
 
@@ -18,7 +18,7 @@ There are two kinds of state:
 | --- | --- | --- |
 | Desired factory | The factory directory (`.millwright/agents/`: agent files, `_factory.md`, `millwright.lock`) at the revision you run mw from | Yes, for desired state. |
 | Deployed jobs | Wherever the event adapter's system reads them, on the branch that runs | Yes, for what actually runs. |
-| Managed resource inventory | One inventory per factory, kept by the event adapter (see [Inventory](#inventory)) | Yes, for ownership of resources that cannot carry a marker. |
+| Managed resource inventory | One inventory per factory, kept by the repository adapter in the factory's home repository (see [Inventory](#inventory)) | Yes, for ownership of resources that cannot carry a marker. |
 | Ownership markers | On each resource, where the adapter's system allows | Yes, for those resources. |
 | Factory identities | The event adapter's secret store (identifiers as variables, keys as secrets) | Yes. |
 | Task stage | The tracker's stage marker on the task | Yes. Humans may change it. |
@@ -60,7 +60,7 @@ One JSON document per factory, holding an entry per managed resource across all 
 
 Ownership values: `owned` (created by mw; mw may change and delete it), `adopted` (existed before, a person agreed mw may manage it; mw may change it but `destroy` only removes the marker and leaves the resource), `referenced` (used but never changed; for example an existing bot identity or a secret the user created).
 
-The event adapter stores the inventory, because it is the one system every factory has and the one whose store the stage jobs already read. **OPEN (Q-INVENTORY-HOME):** whether that is the right home in every combination; see the GitHub section for the read-permission problem with Actions variables.
+The repository adapter stores the inventory in the factory's home repository, as a hidden version-control ref that is not a branch or a tag (on GitHub, `refs/mw/inventory`; see [the GitHub section](#inventory-ref)). Every factory has a code host, and everyone who can read the factory directory can read the ref, so two teammates' plans always agree. Each write is a commit, so the ref's history is an audit trail of applies. In the factory repository layout there is still one inventory, in the home repository; addresses name the repository each resource lives in.
 
 ## Resource addresses
 
@@ -130,10 +130,10 @@ Every step is idempotent: it is written as "make this address match this desired
 Resumability:
 
 - Before the first remote write, apply writes a journal into the inventory (`journal: { apply_id, started_at, by, planned: [addresses], done: [] }`) and updates `done` after each step.
-- Running `apply` again recomputes the plan from scratch. Because steps are idempotent, finished steps are no-ops and unfinished ones run. The journal is used only to tell the user what happened ("previous apply by alice stopped after 9 of 21 steps 3 hours ago") and to warn about a concurrent apply.
+- Running `apply` again recomputes the plan from scratch. Because steps are idempotent, finished steps are no-ops and unfinished ones run. The journal is used only to tell the user what happened ("previous apply by alice stopped after 9 of 21 steps 3 hours ago") and to warn that another apply may be running.
 - There is no rollback. A half-applied factory is safe because nothing runs until the generated jobs are merged, and stage jobs check that the identity and secrets exist before doing anything.
 
-Concurrent applies: the journal acts as an advisory lock with a 15-minute expiry. Most stores have no compare-and-swap, so this is best effort. Two teammates applying the same config converge to the same result, because every step is idempotent and the desired state is identical. **OPEN (Q-APPLY-LOCK):** whether a stronger lock is worth it (on GitHub, a factory-owned Git ref used as a mutex, because Git refs support compare-and-swap through the update-ref API).
+Concurrent applies: v0.1 has no lock. Two teammates applying the same files converge to the same result, because every step is idempotent and the desired state is identical. Two applies of different files can interleave; the second to finish wins, and the next `plan` shows any difference. A journal less than 15 minutes old makes `apply` print who else is applying and ask before it continues. Inventory writes never silently overwrite each other: each is a fast-forward-only ref update, so an apply whose inventory changed underneath it re-reads the inventory, merges its own entries, and retries.
 
 ## Task state machine
 
@@ -251,7 +251,7 @@ This section applies when `coordination` is `github-issues`, `repository` is `gi
 | State | Location |
 | --- | --- |
 | Deployed jobs | `.github/workflows/mw-*.yml` on the default branch |
-| Inventory | Actions variable `MW_INVENTORY` (JSON) |
+| Inventory | Git ref `refs/mw/inventory` in the home repository: a commit whose tree holds `inventory.json` |
 | Factory identity | Variable `MW_APP_ID`, secret `MW_APP_PRIVATE_KEY` |
 | Task stage | The `mw:stage:<id>` label (one per agent file; or the Projects field value) on the issue |
 | Task status | Status labels: `mw:running`, `mw:waiting`, `mw:failed`, `mw:done`, `mw:paused`; `queued` is the stage label `mw:stage:queued` |
@@ -266,17 +266,21 @@ This section applies when `coordination` is `github-issues`, `repository` is `gi
 | Workflow file | First lines: `# Generated by millwright...` and `# mw:owned factory=<name> stage=<id> source=<agent file> digest=<sha256>`. |
 | `millwright.lock` | Header line. |
 | Secret | No metadata possible on secrets. Inventory only, plus the `MW_` name prefix as a hint (never as proof). |
-| Variable | Inventory only (`MW_APP_ID`, `MW_INVENTORY`, adapter variables). |
+| Variable | Inventory only (`MW_APP_ID`, adapter variables). |
 | GitHub App | Inventory (app id, slug, owner, created by mw: yes/no). An app given through `existing` is recorded as `referenced`, never `owned`: mw checks it and never deletes it. |
 | Project field option | Inventory (field id, option ids). Options mw did not add are never removed. |
 | Labels and statuses referenced by hooks | Same as stage labels when mw creates them; `adopted` when they existed. |
 | State comment, handoff comments | Hidden HTML marker in the body, and authored by the factory app. Both are required. |
 
-### `MW_INVENTORY`
+### Inventory ref
 
-A repository (or organization, if `secrets-scope: org`) Actions variable holding the inventory JSON. GitHub limits a variable to 48 KB, which holds several hundred entries; v0.1 factories need about 20.
+The inventory lives at `refs/mw/inventory` in the factory's home repository. The ref points to a commit whose tree holds one file, `inventory.json`. It is not under `refs/heads/` or `refs/tags/`, so it does not show as a branch, is not fetched by a normal clone, and does not trigger workflows.
 
-Reading Actions variables through the REST API needs a token with variables read access, which a developer with only read access to the repository may not have. Then `mw plan` falls back to markers only and says so. Alternatives for Q-INVENTORY-HOME: a factory-owned issue or a ref (`refs/mw/inventory`) holding the JSON. Decide after the label slice.
+- **Read.** `GET /repos/{owner}/{repo}/git/ref/mw/inventory`, then the commit's tree and blob. Anyone with read access to the repository can read it, so `mw plan` works for a developer with read access only.
+- **Write.** `mw apply`, with the credentials of the person applying: create a blob, a tree, and a commit whose parent is the current ref target, then update the ref with `force: false`. GitHub rejects the update if the ref moved, which gives the fast-forward-only rule above. Each commit message names the apply id, the person, and the `mw` version.
+- **Size.** No practical limit for a factory's inventory (the old Actions-variable design was capped at 48 KB).
+- **Trust.** Anyone who can push to the repository can move the ref. mw treats the inventory as a record, not proof: `destroy` and deletes of inventory-only resources (secrets, variables) list every deletion for confirmation, and `plan` flags an inventory commit that `mw apply` did not write (wrong message format or tree shape) as `inventory changed outside mw`.
+- **Token-only mode.** The same ref; run-time jobs never write it.
 
 ### State comment
 
@@ -323,6 +327,6 @@ For a task with a stage label but no recorded run, reconcile removes and re-adds
 4. Agent adapters' `manual` steps.
 5. Labels and Project options.
 6. Workflow files in the working tree, and the lock.
-7. `MW_INVENTORY` update.
+7. Inventory ref update (`refs/mw/inventory`).
 
 App permission drift: GitHub requires app permission changes in the browser, and organization owners must approve them, so `~ update permissions` is a `manual` step that opens the app settings page with the needed changes listed.

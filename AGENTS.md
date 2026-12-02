@@ -40,6 +40,7 @@ Current layout:
 
 ```text
 Cargo.toml                    Workspace manifest. Lints and shared package data live here.
+LICENSE                       MIT.
 deny.toml                     cargo-deny policy: advisories, licenses, bans, sources.
 crates/millwright-cli/        The `mw` binary.
 docs/prfaq.md                 The product narrative.
@@ -60,9 +61,11 @@ crates/millwright-adapters/   Adapter traits. One module or crate for each adapt
 crates/millwright-testkit/    Fixture directories, HTTP record and replay, the conformance suite.
 schema/v1/agent.json          Generated JSON Schema for agent files. Do not edit by hand.
 schema/v1/factory.json        Generated JSON Schema for _factory.md. Do not edit by hand.
+evals/                        The shared eval corpus. Synthetic tasks only. Do not add customer code.
+setup/                        The setup action that installs and verifies `mw` in jobs.
 ```
 
-Set `publish = false` on every crate except `millwright-cli`.
+Set `publish = false` on every crate. Remove it from `millwright-cli` only at the first release.
 
 Do not add a new crate without a reason in the PR description.
 
@@ -151,7 +154,7 @@ More rules:
 
 - Update the spec in the same PR when you change behavior that a spec describes.
 - If code and spec disagree, fix one of them. Do not leave them in disagreement.
-- Mark an unresolved decision as `OPEN` with an id, for example `OPEN (Q-EXAMPLE)`. Add the id to the table in `docs/roadmap.md`.
+- Mark an unresolved decision as `OPEN` with an id, for example `OPEN (Q-EXAMPLE)`. Add the id to the open questions table in `docs/roadmap.md`. When a human decides it, move the id to the decided table and update every spec that mentions it.
 - Write docs in plain, specific English. Do not use marketing words.
 - Keep vendor details in the adapter sections of each spec.
 - Check each external link before you add it.

@@ -144,7 +144,7 @@ Borrow:
 
 Contrast:
 
-- An automation moves the trigger into Cursor. millwright keeps triggers in the team's own event source so the whole pipeline, across vendors, is visible and ordered in one place. Automation mode is an open question in [0004](specs/0004-providers.md#cursor-cloud-agents).
+- An automation moves the trigger into Cursor. By default millwright keeps triggers in the team's own event source so the whole pipeline, across vendors, is visible and ordered in one place. For teams that want Cursor to own the trigger, [automation mode](specs/0004-providers.md#cursor-automation-mode) keeps the graph and gates in mw and lets the automation fire on a marker mw sets. mw configures nothing through the Terraform provider; the automation is a `manual` step.
 
 ## Claude Code Action and Claude cloud scheduled tasks
 
@@ -179,7 +179,7 @@ Contrast: single vendor; triggers live in Devin.
 - Docs: [kick off a task](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/kick-off-a-task), [use via the API](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
 - What it is: assign an issue to Copilot (or a third-party coding agent on GitHub) and it opens a draft PR. The REST and GraphQL assignment APIs accept an `agent_assignment` (target repo, base branch, custom instructions, custom agent, model).
 
-Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A millwright Copilot adapter cannot dispatch as the factory app. Tracked as **OPEN (Q-COPILOT-IDENTITY)** in [0004](specs/0004-providers.md#later-adapters).
+Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A millwright Copilot adapter cannot dispatch as the factory app. Deferred past v0.1 (Q-COPILOT-IDENTITY); see [0004](specs/0004-providers.md#later-adapters).
 
 ## Open SWE (now "Robin")
 
@@ -204,7 +204,7 @@ Borrow:
 
 - **Dry-run on PRs** (`nop` mode posts what would change). millwright: `mw plan --format markdown` for a PR comment, and a future required check.
 - **Additive mode**: `additive_plugins` keeps labels, collaborators, and similar resources that are not declared, instead of deleting them. millwright goes further with explicit ownership markers per resource.
-- **Override validators** that check a lower level does not weaken a higher level (for example required approvals). Directly relevant to the guardrails question ([0008](specs/0008-guardrails-open-question.md)).
+- **Override validators** that check a lower level does not weaken a higher level (for example required approvals). The model for org policy in [0008](specs/0008-guardrails.md).
 
 Contrast: safe-settings needs a running app server; millwright does not.
 
@@ -215,12 +215,13 @@ Contrast: safe-settings needs a running app server; millwright does not.
 | validate → plan → apply | Terraform, Pulumi, OpenAgentPack | [0003](specs/0003-cli-ux.md), [0005](specs/0005-state-and-reconcile.md) |
 | Capability contract | OpenAgentPack | native/emulated/manual/unsupported, [0004](specs/0004-providers.md) |
 | Reconcile and drift detection | Terraform refresh, OpenAgentPack, Kubernetes controllers | `plan` refresh, `reconcile` drift issue |
-| Ownership markers, never delete the unknown | safe-settings additive mode | markers + `MW_INVENTORY` |
+| Ownership markers, never delete the unknown | safe-settings additive mode | markers + an inventory in a hidden Git ref |
 | One Markdown file with frontmatter per agent | gh-aw, Claude Code subagents, Symphony | `.millwright/agents/*.md`, [0002](specs/0002-agent-files.md) |
 | Safe outputs: agent proposes, separate job writes | gh-aw | `outputs:` with `max`, `labels`, `staged` |
 | Per-run limits in frontmatter | gh-aw (`timeout-minutes`, `max-turns`), Claude Code subagents (`maxTurns`) | `limits:` |
 | JSON Schema from Rust types | schemars ecosystem; SchemaStore | `mw schema`, SchemaStore entry |
-| Lockfile and versioned blueprints | Cargo, Terraform modules | `millwright.lock`; blueprints are OPEN ([0008](specs/0008-guardrails-open-question.md)) |
+| Lockfile | Cargo, Terraform | `millwright.lock` |
+| Org policy evaluated by a required check | Conftest/OPA, safe-settings override validators | Org policy file ([0008](specs/0008-guardrails.md)) |
 | Per-stage security lint (lethal trifecta) | [Simon Willison](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) | `MW-S001` |
 | Labeler permission check, draft-PR ceiling, branch prefix | eve Software Factory | intake gate, drafts, `mw/` |
 | Thin generated workflows | gh-aw lock files | `mw-*.yml` call `mw` |
@@ -234,7 +235,7 @@ Versions and dates from crates.io on 2026-12-02.
 | Need | Crate | Version (date) | Decision |
 | --- | --- | --- | --- |
 | Args, help | [clap](https://github.com/clap-rs/clap) + clap_complete | 4.6.10 / 4.6.12 | Use. |
-| Wizard prompts | [cliclack](https://github.com/fadeevab/cliclack) / [inquire](https://github.com/mikaelmello/inquire) | 0.5.7 / 0.9.5 | Decide in the `init` slice (**OPEN Q-PROMPTS**). cliclack fits the guided look; inquire is more widely used and has more prompt types. |
+| Wizard prompts | [cliclack](https://github.com/fadeevab/cliclack) / [inquire](https://github.com/mikaelmello/inquire) | 0.5.7 / 0.9.5 | cliclack chosen: it fits the guided look of `init`. inquire is more widely used and has more prompt types, which the wizard does not need. |
 | Progress | [indicatif](https://github.com/console-rs/indicatif) | 0.18.6 | Use. |
 | TUI | [ratatui](https://github.com/ratatui/ratatui) | 0.30.2 | Not in v0.1. Maybe for `status --watch`. |
 | Diffs | [similar](https://github.com/mitsuhiko/similar) | 3.2.1 | Use. |

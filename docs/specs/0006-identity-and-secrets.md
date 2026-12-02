@@ -67,11 +67,11 @@ How references are used:
 
 ## Local authentication (the person running mw)
 
-mw needs credentials for each system in the factory for `plan`, `apply`, `status`, and `doctor`. Each adapter defines a resolution order. The pattern is the same everywhere: an environment variable first, then the vendor's own CLI if it has one, then a token mw stored in the OS keychain (via the `keyring` crate) from `mw auth login <system>`.
+mw needs credentials for each system in the factory for `plan`, `apply`, `status`, and `doctor`. Each adapter defines a resolution order. The pattern is the same everywhere: an environment variable first, then a token mw stored in the OS keychain (via the `keyring` crate) from `mw auth login <system>`, then the vendor's own CLI if it is installed. No vendor CLI is required.
 
 | System | Resolution order |
 | --- | --- |
-| GitHub | `GH_TOKEN` or `GITHUB_TOKEN`; `gh auth token`; keychain from `mw auth login github` (OAuth device flow) |
+| GitHub | `GH_TOKEN` or `GITHUB_TOKEN`; keychain from `mw auth login github` (OAuth device flow with millwright's client id); `gh auth token` if `gh` is installed |
 | Cursor, Anthropic | Only needed for `doctor` checks: `MW_CURSOR_API_KEY`, `MW_ANTHROPIC_API_KEY` in the environment |
 | Linear (later) | `LINEAR_API_KEY`; keychain |
 
@@ -85,11 +85,11 @@ mw needs credentials for each system in the factory for `plan`, `apply`, `status
 | Identity key leaks from a job | Key is in exactly the jobs that obtain credentials; credentials are short-lived and narrowed; no identity can change job definitions, secrets, or administration. |
 | Agent obtains an identity key | Agents never receive keys or the credential-minting environment. They receive at most a narrowed credential, or none (Cursor uses its own GitHub integration). |
 | Stale key after a person leaves | Keys belong to the factory identity, not a person; rotation is one command. |
-| A personal token tied to one person | Not used anywhere in the factory. The Copilot adapter question (needs a user token) is open for this reason. |
+| A personal token tied to one person | Not used anywhere in the factory. The Copilot adapter (needs a user token) is deferred past v0.1 for this reason. |
 
 ## GitHub adapter: the factory GitHub App
 
-This section applies to the first-release GitHub adapters (`github-issues`, `github`, `github-actions`). They share one GitHub App, configured under `identities.github` with `kind: github-app`.
+This section applies to the first-release GitHub adapters (`github-issues`, `github`, `github-actions`). They share one GitHub App, configured under `identities.github` with `kind: github-app`. The app is either created for the factory (default) or a [shared org-wide app](#shared-org-wide-app). A reduced [token-only mode](#token-only-mode) needs no app.
 
 ### Why a GitHub App
 
@@ -100,7 +100,7 @@ This section applies to the first-release GitHub adapters (`github-issues`, `git
 
 The app has **no webhook** (`hook_attributes.active: false`).
 
-**OPEN (Q-TOKEN-ONLY):** a reduced mode without an app is possible: mw could chain stages with `workflow_dispatch`, which `GITHUB_TOKEN` can trigger. It removes the app setup step, but comments come from `github-actions[bot]`, a label change by the factory no longer starts the next stage (so labels become display only), and claude-code-action would need `github-actions[bot]` in `allowed_bots`. Not in v0.1.
+Teams that cannot create or install an app can use [token-only mode](#token-only-mode), with the losses listed there.
 
 ### Permissions
 
@@ -112,6 +112,7 @@ The app has **no webhook** (`hook_attributes.active: false`).
 | `contents` | write | A stage creates branches (Cursor `branch.control`) or mw opens pull requests from pushed branches. Otherwise `read`. |
 | `actions` | read | A stage uses the `ci-logs` context or the `ci-green` check. |
 | `checks` | read | `ci-green` check, or `check_suite` triggers. |
+| `actions` | write | Only in the factory repository layout with `events.forward: true`, and only on the home repository: forwarding jobs in the targets dispatch `mw-signal.yml` there. The token minted for forwarding holds nothing else. |
 | `organization_projects` | write | Only with `stage-marker: project-field` or a `set-status` hook. |
 | `workflows` | — | **Never.** A push with a factory-app token that touches `.github/workflows/` fails, which is the intent. This covers only tokens mw mints (mw itself, claude-code-action). Agents that push with their own vendor integration (Cursor, Claude cloud tasks) are not bound by it; see [0007](0007-security.md#workflow-files-and-vendor-identities). |
 | `secrets`, `administration` | — | **Never.** Secrets are written by the person running `mw apply`, with their own credentials. |
@@ -133,11 +134,25 @@ At run time each stage mints a token with only what that stage needs. The plan s
 6. The private key exists only in mw's memory. It is never written to disk unless the person passes `--save-key <path>`, which writes it with `0600` permissions and prints a warning.
 7. mw opens `https://github.com/apps/<slug>/installations/new` and polls `GET /repos/{owner}/{repo}/installation` (authenticated as the app with a JWT) until the installation appears, with a visible wait line and Ctrl-C to stop (apply resumes there).
 
-Headless fallback (no browser, for example over SSH): mw prints the local URL and the manifest JSON, and accepts the `code` pasted back. **OPEN (Q-HEADLESS-APP):** whether to support `--device` style flows that avoid the local server entirely; the manifest flow requires a browser redirect.
+Headless (no local browser, for example over SSH): `mw app create --headless`, or automatic when mw finds no browser. The manifest must reach GitHub as a form `POST`, which a plain link cannot do, so:
+
+1. mw prints one URL to open in a browser on any machine. It points to a static page in the millwright repository's GitHub Pages site, and carries the manifest, the owner, and the `state` value in the URL fragment (after `#`). Browsers never send the fragment to the server, so the page's host never sees the manifest. The page's script builds the form and submits it to GitHub.
+2. The manifest's `redirect_url` is the same static page, which shows the `code` and `state` GitHub returned, with a copy button.
+3. The person pastes the code (or the whole URL) back into mw. mw checks `state` and continues at step 4 above.
+
+The page has no backend and stores nothing. For machines that cannot reach the Pages site, `--html <path>` writes the same page as a local file to open in any browser. The code is single-use and expires one hour after GitHub issues it.
 
 Using an existing app: `identities.github.existing` skips creation. `apply` checks that the app id variable and key secret exist, that a JWT signed with the key is accepted, that the app is installed on the repository, and that its permissions cover the computed set. Missing permissions are shown as a planned change the person makes in the app settings.
 
-One app per factory is the default. **OPEN (Q-SHARED-APP):** whether to support one org-wide factory app shared by many repositories. It reduces app sprawl and suits platform teams, but it widens the blast radius of one key and interacts with the guardrails question ([0008](0008-guardrails-open-question.md)).
+### Shared org-wide app
+
+One app per factory is the default. mw also supports one factory app shared by many repositories in an organization, which reduces app sprawl and puts the app under a platform team's control.
+
+- An organization owner creates it once with `mw app create --shared --org acme`. Its permissions are the set the platform team allows factories to use (by default, every permission in the table above), because GitHub sets permissions per app, not per installation. The key goes into an organization secret shared with selected repositories only.
+- A factory uses it with `existing` plus `shared: true` in `identities.github`. mw records it as `referenced`: it never changes its permissions, never rotates or deletes its key, and never writes its secrets. `mw plan` shows a missing permission or a missing installation on one of the factory's repositories as a `manual` step for the app's owner.
+- Least privilege still holds per job: every token is minted for one repository and only the permissions that job needs.
+- The trade-off: one key can mint tokens for every repository the app is installed on. A leaked key affects all of them, so rotation is the platform team's job and `mw doctor` reports the key's age. A per-factory app keeps the blast radius to one factory.
+- Bot gates name the shared bot (for example `acme-factory[bot]` in `allowed_bots`). Writes from every factory in the organization show as that one bot; the state comment and pull request bodies name the factory.
 
 ### Key rotation
 
@@ -151,6 +166,35 @@ Org-scoped secrets: writing them needs an organization admin. mw sets repository
 
 ### Local GitHub authentication
 
-`mw auth login github` uses the OAuth device flow, which needs a registered OAuth or GitHub App client id but no server. **OPEN (Q-DEVICE-FLOW-APP):** whether millwright registers and ships its own public client id for device flow, or requires `gh` or an environment token. Shipping one is the better first-run experience; it also means a millwright-branded app that users authorize, which some organizations block.
+`mw auth login github` uses the [OAuth device flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) with millwright's own OAuth app, registered by liatrio-labs with device flow enabled. Its client id is public and built into `mw`; there is no client secret in the binary and no server. `gh` is not required.
 
-Required scopes for the person: `repo` (or fine-grained: contents, issues, pull requests, administration read, secrets write, variables write on the repository), `workflow` only if `apply --pr` pushes generated workflow files, `read:org` for org checks, `admin:org` only for org-scoped secrets.
+1. mw requests a device code, prints the verification URL and the user code, and opens the browser if it can. This works over SSH too: the person opens the URL on any machine.
+2. mw polls until the person approves, then stores the token in the OS keychain. With no keychain available, mw says so and tells the person to set `GH_TOKEN` instead; it never writes the token to a plain file.
+3. `mw auth status` shows the account and scopes. `mw auth logout` removes the token from the keychain and prints the settings page where the person can revoke it.
+
+mw asks for the scopes the person's commands need and asks again, with the reason, when a later command needs more. Organizations that restrict third-party OAuth apps must approve millwright's app once, or use `GH_TOKEN`. `MW_GITHUB_CLIENT_ID` overrides the built-in client id for organizations that register their own OAuth app.
+
+Scopes for the person: `repo` (or fine-grained: contents, issues, pull requests, administration read, secrets write, variables write on the repository), `workflow` only if `apply --pr` pushes generated workflow files, `read:org` for org checks, `admin:org` only for org-scoped secrets.
+
+### Token-only mode
+
+`identities.github: { kind: actions-token }` runs the factory without a GitHub App. Every job uses the workflow's own `GITHUB_TOKEN`, with per-job `permissions:` set by mw. Stages are chained with `workflow_dispatch`, which is one of the two events a `GITHUB_TOKEN` write can still start ([GitHub's docs](https://docs.github.com/en/actions/concepts/security/github_token)). Use it to try millwright, or where an organization does not allow new apps.
+
+What changes:
+
+- The finishing job of each stage calls `workflow_dispatch` on the next stage's workflow (with `actions: write`), instead of relying on a label change to start it. Labels are still set, but only for display. Reconcile re-triggers stages the same way.
+- A person's actions still start jobs as usual: applying the intake label, moving a stage label, `/mw` commands.
+
+What it loses, compared with an app:
+
+| Loss | Why | Effect |
+| --- | --- | --- |
+| CI on factory pull requests | Pull requests opened or pushed with `GITHUB_TOKEN` do not start `pull_request` workflows. | Required checks do not run until a person pushes to the branch or closes and reopens the pull request. `ci-green` checks and the `ci-logs` context are rejected (`MW0416`). |
+| A distinct identity | Every write shows as `github-actions[bot]`, the same as any other workflow in the repository. | Reviewers cannot tell factory writes from other automation. claude-code-action needs `github-actions[bot]` in `allowed_bots`. |
+| Strong task-record authorship | Any workflow in the repository can write as `github-actions[bot]`. | mw also checks that the run that wrote a task record is an `mw-*` workflow run (through the run id stored in the record), and ignores the record otherwise. This is weaker than an app identity only the factory holds. |
+| Projects | `GITHUB_TOKEN` cannot access organization Projects. | `stage-marker: project-field` and `set-status` hooks are rejected (`MW0416`). |
+| Several repositories | A job's `GITHUB_TOKEN` is limited to its own repository. | The factory repository layout is rejected (`MW0416`). |
+| Settings | Opening pull requests with `GITHUB_TOKEN` needs the repository setting "Allow GitHub Actions to create and approve pull requests". | `mw doctor` checks it; `mw apply` prints the setting as a `manual` step. |
+
+What it keeps: per-job least privilege (each job's `permissions:` block), short-lived tokens (they expire when the job ends), safe outputs, limits, approvals, and the no-workflows rule (`GITHUB_TOKEN` cannot be given the `workflows` permission). Moving to an app later is `mw apply` after changing `kind`; the plan shows the app creation and the regenerated jobs.
+

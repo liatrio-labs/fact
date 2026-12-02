@@ -91,7 +91,7 @@ Agent vendors shipped event-driven automation in 2026, and each vendor uses its 
 
 **Who is the customer?**
 
-The primary customer is an app developer on a small team. This developer sets up the factory, and teammates read and change it through code review. The secondary customer is a platform team that must put guardrails on the factories that app teams build. The first release serves the primary customer. The guardrail design is an open question, listed below.
+The primary customer is an app developer on a small team. This developer sets up the factory, and teammates read and change it through code review. The secondary customer is a platform team that must put guardrails on the factories that app teams build. The first release serves the primary customer. Platform teams get an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)), after the first release.
 
 **Which adapters ship in the first release?**
 
@@ -121,7 +121,7 @@ The fourth risk is prompt injection. A task description is untrusted input, and 
 
 **What will we not build?**
 
-We will not build a server, a daemon, or a control plane. We will not build an agent runtime or a task tracker. millwright will not store secret values, and it will not delete resources that it did not create. The first release will not include `mw import` or versioned blueprints.
+We will not build a server, a daemon, or a control plane. We will not build an agent runtime or a task tracker. millwright will not store secret values, and it will not delete resources that it did not create. The first release will not include `mw import`. We will not build versioned blueprint factories; platform guardrails use an org policy instead.
 
 **What does this cost Liatrio?**
 
@@ -138,8 +138,8 @@ All numbers in this section are targets, not results. Leadership must approve th
 
 **What decisions are still open?**
 
-1. How do platform teams put guardrails on factories? The options are a policy layer, base "blueprint" factories that teams extend, or both. We have not decided.
-2. Which trackers, event sources, and agents ship first? See the adapter list above.
-3. Does `mw` call existing Terraform providers or use its own Rust adapters? We must decide before the adapter specs.
-4. How does millwright connect to Liatrio's business? This document proposes no revenue model.
-5. What is the real launch date? April 13, 2027 is a placeholder until an estimate exists.
+1. Which trackers, event sources, and agents ship first? See the adapter list above.
+2. How does millwright connect to Liatrio's business? This document proposes no revenue model.
+3. What is the real launch date? April 13, 2027 is a placeholder until an estimate exists.
+
+Decided since the first draft: platform teams put guardrails on factories with an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)), not with blueprint factories. `mw` uses its own Rust adapters, not Terraform providers. The full list of decisions is in the [roadmap](roadmap.md#decided).

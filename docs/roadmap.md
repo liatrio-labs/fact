@@ -36,7 +36,7 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
-| 12 | GitHub client: auth resolution (`GH_TOKEN`/`GITHUB_TOKEN`, `gh auth token`), retries with backoff, rate-limit reporting, redaction. Record and replay in the test kit. Decide octocrab versus a thin reqwest client. | Replay tests; redaction tests with token-shaped strings in error bodies. CI adds gitleaks, including on cassettes. |
+| 12 | GitHub client: auth resolution (`GH_TOKEN`/`GITHUB_TOKEN`, keychain, optional `gh auth token`), `mw auth login github` with millwright's OAuth client id (device flow), retries with backoff, rate-limit reporting, redaction. Record and replay in the test kit. Decide octocrab versus a thin reqwest client. | Replay tests, including the device flow's pending, slow-down, and expired responses; redaction tests with token-shaped strings in error bodies. CI adds gitleaks, including on cassettes. |
 | 13 | Conformance suite per provider kind, run against the fakes. | The fakes pass every suite. Capability tables drive which tests run. |
 | 14 | `mw doctor` (read-only subset): auth, repository access, Actions settings, branch protection, secrets existence, enforced limits per agent. | Replay snapshots; gated run against a sandbox repository recorded in the PR. |
 
@@ -45,10 +45,10 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
 | 15 | Plan engine: resource addresses, desired/observed/diff, compact flow, authority changes section, renderers (human, JSON, Markdown), `--exit-code`, `--target`, `--staged`. Labels only. | insta snapshots for create, update, delete, adopt, drift, ignored, authority changes, and `--staged`. |
-| 16 | Apply engine: confirmation, ordered idempotent steps, ownership markers, `MW_INVENTORY`, journal, resume, adoption prompts. Labels only. | Against fakes: apply twice gives an empty second plan; interrupt after each step, rerun, same end state. Gated sandbox test of the same. |
+| 16 | Apply engine: confirmation, ordered idempotent steps, ownership markers, the inventory ref (`refs/mw/inventory`, fast-forward-only writes), journal, resume, adoption prompts. No apply lock. Labels only. | Against fakes: apply twice gives an empty second plan; interrupt after each step, rerun, same end state; two concurrent applies both finish and the inventory keeps both sets of entries. Gated sandbox test of the same. |
 | 17 | GitHub Actions generator: one workflow per agent file with `prepare`, `agent` (read-only), and `finish` jobs; signal and reconcile workflows; ownership headers; `apply --pr`. | Byte-identical snapshots for every valid fixture. CI adds actionlint and zizmor on generated workflows. Events conformance suite. |
 | 18 | Secrets: reference checks in plan, `mw secrets set/list/check` with sealed-box encryption. | Unit test against GitHub's documented encryption example; replay tests. |
-| 19 | GitHub App: manifest flow, conversion, variable and secret storage, installation polling, existing-app mode, permissions computed from outputs and hooks. | Permission snapshots per factory shape (for example: no `add-labels`, no `set-status`, means no project permission). Manual end-to-end run recorded. |
+| 19 | GitHub App: manifest flow, headless flow (printed URL to a static page, code pasted back; `--html`), conversion, variable and secret storage, installation polling, existing-app mode, shared org-wide app (`shared: true`), permissions computed from outputs and hooks. | Permission snapshots per factory shape (for example: no `add-labels`, no `set-status`, means no project permission). Unit tests for `state` checks on pasted codes and URLs. Snapshot of the plan's `manual` steps for a shared app missing a permission. Manual end-to-end run recorded for both flows. |
 | 20 | Lockfile: per-file and graph digests, staleness in plan, action SHA resolution, `mw validate --locked`. | Snapshots; proptest: any change to a file changes its digest; plan reports a stale lock after an edit. |
 
 ### Run time
@@ -63,17 +63,20 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 | 26 | Cursor adapter: branch creation, idempotent dispatch, completion, result from the final message, follow-up for review loops. Answer Q-VENDOR-WORKFLOWS for Cursor; `MW-S017` and the `doctor` push-ruleset check. | Replay tests; agent conformance; one gated live run recorded, including an attempt by the agent to push a workflow change. |
 | 27 | `mw reconcile`: deadlines, cooldowns, provider polling, queue, drift issue, time budget. | Fake-clock event-fixture tests. |
 | 28 | `mw status` and `mw status <item>`, `--watch`, `--json`; `mw retry`, `mw cancel`. | Snapshots from recorded state; event-fixture tests. |
+| 29 | Cursor automation mode: run marker, printed automation settings with the prompt digest, result comment as completion, after-the-fact `outputs` check, `automation-stale`. | Event-fixture tests: run marker set only after gates; excess writes pause the task; a stale digest fails the stage. Snapshot of the printed settings. One gated live run recorded. |
+| 30 | Token-only mode (`kind: actions-token`): `workflow_dispatch` chaining, per-job `permissions:`, run-id check on task records, `MW0416`, `doctor` check for the pull request setting. | Generated-workflow snapshots; one fixture per `MW0416` case; event fixtures for a record written by a non-mw run (ignored). Gated sandbox run end to end. |
+| 31 | Factory repository layout: `repos`, target selection at intake (`mw:repo:<name>`), per-repository credentials, `mw-forward.yml`, polling with `forward: false`, plan grouped by repository. | Snapshots of plans and generated files for a two-target fixture. Event fixtures: a forged forward only causes a re-read. Gated sandbox run with two throwaway target repositories. |
 
 ### First run, quality, and release
 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
-| 29 | `mw init` wizard and starter agent files; `--no-input` mode. Decide cliclack versus inquire. | trycmd for non-interactive mode; every template passes `mw validate --strict` with zero findings; recorded terminal session for interactive mode. |
-| 30 | Nightly workflow: cargo-audit, property tests with more cases, sandbox integration with re-record check, end-to-end in a throwaway repository. | The first green nightly run, linked in the PR. |
-| 31 | Eval harness v0: corpus format, deterministic checks, optional judge, baseline for the starter prompts; small corpus nightly. | Harness unit tests with a fake agent; the first baseline recorded as an artifact. |
-| 32 | Setup action that installs a pinned, checksum-verified `mw`. | Workflow test in this repository using the action. |
-| 33 | Release with cargo-dist: GitHub Releases, shell and PowerShell installers, checksums, Homebrew tap; publish `millwright-cli` to crates.io. Pre-release checks from [0009](specs/0009-testing-and-evals.md#cadence). | A tagged pre-release installs on Linux, macOS, and Windows in CI; full eval corpus compared with the baseline. |
-| 34 | Dogfood: run a millwright factory on this repository. | The factory delivers at least one merged PR here. |
+| 32 | `mw init` wizard (cliclack) and starter agent files; `--no-input` mode. | trycmd for non-interactive mode; every template passes `mw validate --strict` with zero findings; recorded terminal session for interactive mode. |
+| 33 | Nightly workflow: cargo-audit, property tests with more cases, sandbox integration with re-record check, end-to-end in a throwaway repository, all in the `liatrio-labs` sandbox; sweeper for stale sandbox repositories. | The first green nightly run, linked in the PR. |
+| 34 | Eval harness v0: synthetic corpus in `evals/`, deterministic checks, judge with a configurable model and per-stage thresholds, baseline for the starter prompts; small corpus nightly. | Harness unit tests with a fake agent and a fake judge (threshold pass and fail); the first baseline recorded as an artifact. |
+| 35 | Setup action (`liatrio-labs/millwright/setup`) that installs a pinned `mw` and verifies its checksum and Sigstore attestation; `cargo binstall` metadata. | Workflow tests in this repository: a good release installs; a wrong checksum and a missing attestation both fail the job. |
+| 36 | Release with cargo-dist: GitHub Releases, shell and PowerShell installers, checksums, Sigstore attestations, Homebrew tap; remove `publish = false` and publish `millwright-cli` (MIT) to crates.io. Pre-release checks from [0009](specs/0009-testing-and-evals.md#cadence). | A tagged pre-release installs on Linux, macOS, and Windows in CI and passes `gh attestation verify`; full eval corpus meets the baseline and judge thresholds. |
+| 37 | Dogfood: run a millwright factory on this repository. | The factory delivers at least one merged PR here. |
 
 ## Next (after v0.1)
 
@@ -81,8 +84,9 @@ These are roadmap items, **not v0.1**. Each needs its own design note before it 
 
 | Item | What it adds |
 | --- | --- |
+| Org policy and `mw audit` | Policy as code for platform teams, enforced by a required check, plus read-only audit across repositories ([0008](specs/0008-guardrails.md)). |
 | `network:` | Per-agent network egress allowlist, for adapters that can enforce it (new capability `network.restrict`). Narrows the external-communication leg of the trifecta. Prior art: gh-aw's `network:` permissions. |
-| `imports:` | Shared frontmatter layers (for example an org baseline) that an agent file or `_factory.md` imports. A layer may only tighten `outputs`, `limits`, `approval`, and `network`, never loosen them. One possible answer to Q-GR-3. |
+| `imports:` | Shared frontmatter layers (for example an org baseline) that an agent file or `_factory.md` imports. A layer may only tighten `outputs`, `limits`, `approval`, and `network`, never loosen them. The reuse mechanism, now that blueprints are not planned. |
 | `allow:` waivers | Per-agent-file waivers for lint rules, each with a `reason` and an `expires` date, next to the setting they excuse. Complements `security.accept` in `_factory.md`. |
 | Trigger admission filters | Conditions checked before a trigger starts a stage: author role, task labels or fields, changed paths. A trigger that fails its filter does not start the stage and is recorded. |
 | Prompt variable allowlist | An agent file declares which context variables its prompt may use; any other is an error. Limits which untrusted text reaches each agent. |
@@ -90,10 +94,10 @@ These are roadmap items, **not v0.1**. Each needs its own design note before it 
 
 Later, not ordered:
 
-- Adapters: Linear and Jira coordination, Vercel boards, GitLab and GitLab CI, Devin, Copilot coding agent (needs the identity decision), Codex; `claude-cloud` beyond experimental.
+- Adapters: Linear coordination (Q-LINEAR-EVENTS) and Jira coordination (Q-JIRA), Vercel boards, GitLab and GitLab CI, Devin, Copilot coding agent (Q-COPILOT-IDENTITY), Codex; `claude-cloud` beyond experimental. Each deferred question is answered in its adapter's design note.
+- A plugin interface for third-party adapters, after the built-in adapters settle the traits.
 - `mw eval` for teams ([0009](specs/0009-testing-and-evals.md#mw-eval-evals-for-teams)).
 - `mw import`, `mw migrate`, `mw upgrade`.
-- Guardrails ([0008](specs/0008-guardrails-open-question.md)): whichever option is chosen, plus `mw audit --org`.
 - `mw plan` as a PR check and comment on factory changes.
 - Merge behind an explicit human approval.
 - ratatui `status --watch`, if needed.
@@ -104,33 +108,42 @@ Every open question in the docs, in one place. Each links to where it is discuss
 
 | Id | Question | Where |
 | --- | --- | --- |
-| Q-DEF-LOCATION | Separate factory repository: how generated jobs read the directory, and how `plan` shows changes that have not reached the target. | [0002](specs/0002-agent-files.md#where-the-directory-lives) |
-| Q-EDITOR | Editor completion inside Markdown frontmatter. | [0002](specs/0002-agent-files.md#schema-generation) |
-| Q-PROJECTS-USER | Can the factory app use user-owned Projects? v1 supports organization projects only. | [0002](specs/0002-agent-files.md#coordination-provider-github-issues), [0004](specs/0004-providers.md#github-issues-coordination-adapter) |
-| Q-PROMPTS | cliclack or inquire for the wizard. | [0003](specs/0003-cli-ux.md#interactivity-and-terminal-crates) |
-| Q-PLUGINS | Third-party adapters: none, WASM, or a subprocess protocol. | [0004](specs/0004-providers.md#rust-traits-sketch) |
-| Q-TF-PROVIDERS | Drive existing Terraform providers for `provision`, or use Rust adapters only. | [0004](specs/0004-providers.md#rust-traits-sketch) |
-| Q-SETUP-ACTION | Where the setup action lives; `cargo binstall` support. | [0004](specs/0004-providers.md#github-actions-event-adapter) |
-| Q-CURSOR-AUTOMATIONS | Offer a mode where Cursor Automations own the trigger. | [0004](specs/0004-providers.md#cursor-cloud-agents) |
-| Q-LINEAR-EVENTS | Getting Linear events to the event source without a relay. | [0004](specs/0004-providers.md#later-adapters) |
-| Q-JIRA | Jira task record storage and event delivery. | [0004](specs/0004-providers.md#later-adapters) |
-| Q-COPILOT-IDENTITY | Copilot assignment needs user tokens; how to fit the identity model. | [0004](specs/0004-providers.md#later-adapters) |
-| Q-INVENTORY-HOME | Actions variable versus an issue or a Git ref for `MW_INVENTORY`. | [0005](specs/0005-state-and-reconcile.md#mw_inventory) |
-| Q-APPLY-LOCK | Is a compare-and-swap lock worth it for concurrent applies? | [0005](specs/0005-state-and-reconcile.md#apply-and-idempotency) |
-| Q-TOKEN-ONLY | A reduced GitHub mode without an app, chaining stages with `workflow_dispatch`. | [0006](specs/0006-identity-and-secrets.md#why-a-github-app) |
-| Q-HEADLESS-APP | App creation without a local browser redirect. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
-| Q-SHARED-APP | One org-wide factory app for many repositories. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
-| Q-DEVICE-FLOW-APP | Ship a millwright OAuth client id for `mw auth login`, or require `gh`. | [0006](specs/0006-identity-and-secrets.md#local-github-authentication) |
-| Q-VENDOR-WORKFLOWS | Can Cursor's in-VM token and the Claude GitHub App push changes to `.github/workflows/`? Decides whether `MW-S017` fires for each provider. | [0007](specs/0007-security.md#workflow-files-and-vendor-identities) |
-| Q-SIGNING | Sigstore signing of releases and verification in the setup action. | [0007](specs/0007-security.md#supply-chain-of-mw-itself) |
-| Q-GUARDRAILS | Platform guardrails: policy, blueprints, both, platform-native only, audit. Sub-questions Q-GR-1 to Q-GR-7. | [0008](specs/0008-guardrails-open-question.md) |
-| Q-EVAL-CORPUS | Where the shared eval corpus lives and how teams contribute without leaking code. | [0009](specs/0009-testing-and-evals.md#mw-eval-evals-for-teams) |
-| Q-EVAL-JUDGE | Which judge model, and whether judge scores ever gate a release. | [0009](specs/0009-testing-and-evals.md#mw-eval-evals-for-teams) |
-| Q-SANDBOX-ORG | Who owns the sandbox GitHub organization and test app, and how credentials rotate. | [0009](specs/0009-testing-and-evals.md#open-questions) |
-| Q-LICENSE | No license is chosen yet. Choose one before the first release or any external contribution. Until then, crates set `publish = false` or are not published. | This file |
+| Q-VENDOR-WORKFLOWS | Can Cursor's in-VM token and the Claude GitHub App push changes to `.github/workflows/`? A research question, answered by test in the Cursor and Claude cloud slices. Decides whether `MW-S017` fires for each provider. | [0007](specs/0007-security.md#workflow-files-and-vendor-identities) |
+| Q-GR-1 | Which policy rules do platform teams ask for first? | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-GR-5 | Can a policy require a range of `mw` versions? | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-GR-6 | How exceptions to a policy rule are approved and recorded. | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-GR-7 | Can a policy require the shared org-wide app, and check its permissions? | [0008](specs/0008-guardrails.md#open-questions) |
 
-Decided in this design (were open earlier):
+## Decided
 
-| Id | Decision |
-| --- | --- |
-| Q-PR-AUTHOR | mw opens every pull request in the outputs step. Cursor runs with `autoCreatePR: false`. The one exception is the experimental `claude-cloud` adapter, whose session opens its own pull request and is checked after the fact ([0004](specs/0004-providers.md#claude-cloud-scheduled-tasks-experimental)). |
+Questions that were open and are now decided. The linked spec has the design.
+
+| Id | Decision | Where |
+| --- | --- | --- |
+| Q-GUARDRAILS | Option A, policy as code: an org policy file that mw evaluates and a platform-owned required check enforces. `mw audit` complements it. No blueprints. | [0008](specs/0008-guardrails.md) |
+| Q-GR-2 | Moot under Option A: control (policy) was chosen; there are no blueprints. | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-GR-3 | Moot under Option A: there is no `extends`. Reuse may come later through `imports:`, whose layers only tighten. | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-GR-4 | Moot under Option A: a policy cannot ship prompts. | [0008](specs/0008-guardrails.md#open-questions) |
+| Q-LICENSE | MIT. `LICENSE` added; `license = "MIT"` in `Cargo.toml`. Crates stay `publish = false` until the first release. | [LICENSE](../LICENSE) |
+| Q-DEF-LOCATION | The factory lives in the app repository by default. A factory can also target other repositories, so a factory repository with no code drives several repositories as one factory: jobs, tasks, and secrets at home; a forwarding job in each target. | [0002](specs/0002-agent-files.md#where-the-directory-lives) |
+| Q-PLUGINS | Built-in adapters only for v0.1. | [0004](specs/0004-providers.md#rust-traits-sketch) |
+| Q-TF-PROVIDERS | Rust adapters only; no Terraform. | [0004](specs/0004-providers.md#rust-traits-sketch) |
+| Q-CURSOR-AUTOMATIONS | Yes: Cursor automation mode, where a Cursor Automation owns the trigger and mw sets the marker it fires on. Experimental, because writes are checked after the fact. | [0004](specs/0004-providers.md#cursor-automation-mode) |
+| Q-TOKEN-ONLY | Yes: a reduced token-only mode (`kind: actions-token`) with `workflow_dispatch` chaining. Its losses (CI on factory PRs, a distinct identity, Projects, multiple repositories) are documented. | [0006](specs/0006-identity-and-secrets.md#token-only-mode) |
+| Q-SHARED-APP | Both: a per-factory app (default) or one shared org-wide app. | [0006](specs/0006-identity-and-secrets.md#shared-org-wide-app) |
+| Q-DEVICE-FLOW-APP | Ship a millwright OAuth client id for `mw auth login github` (device flow). `gh` is not required. | [0006](specs/0006-identity-and-secrets.md#local-github-authentication) |
+| Q-SIGNING | Sigstore-signed releases (GitHub artifact attestations), verified by the setup action, from v0.1. | [0007](specs/0007-security.md#supply-chain-of-mw-itself) |
+| Q-SANDBOX-ORG | The `liatrio-labs` organization, with throwaway repositories per run. | [0009](specs/0009-testing-and-evals.md#sandbox-integration-and-end-to-end-tests) |
+| Q-EVAL-JUDGE | Judge scores can gate a release above a per-stage threshold. The judge model is configurable. | [0009](specs/0009-testing-and-evals.md#the-harness) |
+| Q-EVAL-CORPUS | In the millwright repository (`evals/`), synthetic tasks only, no customer code. | [0009](specs/0009-testing-and-evals.md#the-harness) |
+| Q-INVENTORY-HOME | A hidden Git ref in the home repository, `refs/mw/inventory`. | [0005](specs/0005-state-and-reconcile.md#inventory-ref) |
+| Q-APPLY-LOCK | No lock in v0.1. Inventory writes are fast-forward only, so concurrent applies never overwrite each other's entries. | [0005](specs/0005-state-and-reconcile.md#apply-and-idempotency) |
+| Q-PROMPTS | cliclack. | [0003](specs/0003-cli-ux.md#interactivity-and-terminal-crates) |
+| Q-SETUP-ACTION | The setup action lives in the millwright repository (`liatrio-labs/millwright/setup`); `cargo binstall` is supported. | [0004](specs/0004-providers.md#github-actions-event-adapter) |
+| Q-PROJECTS-USER | Organization-owned Projects only for v0.1. | [0002](specs/0002-agent-files.md#coordination-provider-github-issues) |
+| Q-EDITOR | Publish the JSON Schemas and document editor setup. No editor extension in v0.1. | [0002](specs/0002-agent-files.md#editor-setup) |
+| Q-HEADLESS-APP | Print a URL to open on any machine, then paste the code back into mw. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
+| Q-LINEAR-EVENTS | Deferred past v0.1; stays on the roadmap with the Linear adapter. | [0004](specs/0004-providers.md#later-adapters) |
+| Q-JIRA | Deferred past v0.1; stays on the roadmap with the Jira adapter. | [0004](specs/0004-providers.md#later-adapters) |
+| Q-COPILOT-IDENTITY | Deferred past v0.1; stays on the roadmap with the Copilot adapter. | [0004](specs/0004-providers.md#later-adapters) |
+| Q-PR-AUTHOR | mw opens every pull request in the outputs step. Cursor runs with `autoCreatePR: false`. The exceptions are the experimental `claude-cloud` adapter and Cursor automation mode, whose agents open their own pull requests and are checked after the fact. | [0004](specs/0004-providers.md#claude-cloud-scheduled-tasks-experimental) |

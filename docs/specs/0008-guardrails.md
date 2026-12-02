@@ -1,157 +1,179 @@
-# 0008: Platform guardrails (OPEN)
+# 0008: Platform guardrails: policy as code
 
-- Status: **OPEN**. This document lists options and trade-offs. It does not decide.
-- Applies to: after v0.1. v0.1 ships no guardrail mechanism beyond the per-repository lint in [0007](0007-security.md).
+- Status: Decided (Option A, policy as code). Audit is a complement.
+- Applies to: after v0.1 (see the [roadmap](../roadmap.md#next-after-v01)). v0.1 reserves the CLI flag and lock table below so nothing has to change shape later.
 
-## The question
+## Decision
 
-The primary user is an app team that owns its factory. Platform teams also need to set limits across many repositories: which agent providers are allowed, which models, minimum intake permission, a required human approval before merge, banned `run:` hooks, budget caps, required security rules, banned risk acceptances. How should a platform team express and enforce those limits, given that millwright has **no control plane**?
+A platform team writes an **org policy file**. mw evaluates every factory against it, and the platform team makes that evaluation a required check, so a factory that breaks the policy cannot merge. App teams keep full ownership of their agent files; the policy only constrains them. A read-only **`mw audit`** reports, across many repositories, which factories break the policy or never run the check.
 
-## Constraint that shapes every option
+Options considered and not chosen:
 
-There is no millwright server. Every check mw runs, it runs on a machine the app team controls: a laptop or the team's own job runner. An app team with admin rights on its systems can edit the generated jobs, skip `mw validate`, or pin an older `mw`. So:
+| Option | Why not chosen |
+| --- | --- |
+| B: Base factories (blueprints) with `extends` | Mixes reuse and control in one mechanism; inheritance across two directories is hard to predict; teams that fork a blueprint lose governance. Reuse may come later through `imports:` (roadmap), whose layers may only tighten settings. |
+| C: Both policy and blueprints | Two mechanisms to build and debug before either is proven with users. |
+| D: Platform-native controls only | Human review does not scale, and cannot express rules such as "models must be in this list". Platform-native controls are still how the policy is enforced (below). |
+| A2: Rego or CEL instead of a small declarative format | Harder for app developers to read, and a large dependency. Revisit only if real policies need expressions. |
+
+## Constraint that shapes the design
+
+There is no millwright server. Every check mw runs, it runs on a machine the app team controls: a laptop or the team's own job runner. An app team with admin rights can edit its generated jobs, skip `mw validate`, or pin an older `mw`. So:
 
 > A check inside `mw` is advisory unless something the team's code host, tracker, or event source enforces depends on it.
 
-Enforcement points differ per system. Each adapter should document the ones its system offers. For the first-release GitHub adapters, the enforcement points that exist without a server are:
+The policy is therefore enforced by a check that the platform team owns and the code host requires (see [Enforcement](#enforcement)). Checks in the team's own `mw validate`, `mw plan`, and `mw run` give fast feedback and defense in depth, not enforcement.
 
-- Organization **rulesets** that require a status check, or require a **workflow** to pass, before merging to the default branch.
-- **CODEOWNERS** with required review from a platform team on factory files.
-- **Organization secrets** shared only with selected repositories (the platform controls which repositories get provider keys at all).
-- **GitHub App installation** control: org owners decide where the factory app or vendor apps can be installed.
+## The policy file
+
+One Markdown file with YAML frontmatter, the same format family as agent files and parsed by the same code. The frontmatter holds the rules; the body explains them to app teams, and diagnostics link to it. Unknown keys are errors. The schema is `schema/v1/policy.json`, generated like the agent file schemas.
+
+```markdown
+---
+version: 1
+name: acme-baseline
+applies-to:
+  repos: ["acme/*"]
+  exclude: ["acme/sandbox-*"]
+  custom-properties: { tier: [production, internal] }   # GitHub adapter selector
+lint:
+  as-errors: [MW-S001, MW-S004, MW-S009]                # these findings fail validate
+  no-accept: [MW-S001]                                   # risk acceptances for these are not allowed
+rules:
+  - id: providers
+    field: agent.provider
+    in: [cursor, claude-code-action]
+  - id: models
+    field: agent.model
+    in: [composer-2, sonnet, opus]
+  - id: no-label-writes
+    field: agent.outputs
+    not-in: [add-labels]
+  - id: one-pr
+    field: agent.outputs.open-pr.max
+    at-most: 1
+  - id: no-run-hooks
+    field: agent.hooks.run
+    equals: false
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 10usd
+  - id: intake-permission
+    field: factory.coordination.intake.require-permission
+    at-least: write
+  - id: human-merge
+    field: graph.approval-after-open-pr
+    equals: true
+  - id: daily-runs
+    field: factory.limits.max-runs-per-day
+    at-most: 100
+    mode: warn                       # report only, until the date below
+    enforce-from: 2027-03-01
+---
+Acme's baseline for factories on production and internal repositories.
+
+**providers / models:** only vendors with a signed data agreement. Ask #platform to add one.
+**human-merge:** every pull request a factory opens needs a person's approval before the task is done.
+```
+
+| Key | Description |
+| --- | --- |
+| `version` | Policy format major version. |
+| `name` | `^[a-z][a-z0-9-]{0,31}$`. Shown in every diagnostic. |
+| `applies-to` | Which factories the policy covers. `repos` and `exclude` are `owner/name` globs on the repository that holds the factory directory and on every repository the factory targets. Adapter selectors (on GitHub, repository `custom-properties`) narrow it further. Omitted: every factory under the policy's owner. |
+| `lint.as-errors` | Lint rule ids whose findings are errors for covered factories, whatever their default severity. |
+| `lint.no-accept` | Lint rule ids that a factory may not accept in `security.accept`. |
+| `rules` | A list of rules. Each has a unique `id`, one `field`, one operator, and optionally `mode` and `enforce-from`. |
+
+Operators (exactly one per rule):
+
+| Operator | Meaning |
+| --- | --- |
+| `equals` | The value equals this scalar. |
+| `in` / `not-in` | The value (or each element of a set-valued field) is in, or not in, this list. |
+| `at-most` / `at-least` | Ordered comparison. Works on integers, durations, amounts, and ordered enums such as roles (`triage` < `write` < `maintain` < `admin`). A limit of `none` fails `at-most`. |
+| `required` | `true`: the field must be set (after inheritance). |
+
+`mode` is `enforce` (default) or `warn`. A rule with `enforce-from: <date>` is a warning before that date and enforced from it. This is how a platform team rolls a stricter rule out across many repositories without breaking them all on one day.
+
+### Fields
+
+Rules see **effective** values, after `_factory.md` defaults and profiles are merged into each agent file ([inheritance](0002-agent-files.md#inheritance)). A team cannot pass a rule by moving a setting between files.
+
+| Prefix | Evaluated | Examples |
+| --- | --- | --- |
+| `factory.` | Once, on the effective `_factory.md` settings | `factory.coordination.intake.require-permission`, `factory.limits.budget-per-day`, `factory.identities.github.kind`, `factory.repository.repos` |
+| `agent.` | On every agent file | `agent.provider`, `agent.model`, `agent.tools`, `agent.outputs` (the set of output kinds), `agent.outputs.<kind>.max`, `agent.limits.<name>`, `agent.approval.before`, `agent.hooks.run` (true when any hook uses `run`), `agent.adapter.mode` |
+| `graph.` | On the inferred flow graph | `graph.approval-after-open-pr` (every path through an agent with `open-pr` reaches an approval gate before `done`), `graph.max-chain-length`, `graph.cycles-without-limits` |
+
+The list of fields is closed and versioned with the policy format, like agent file keys. An unknown field is an error in the policy file, not a silent pass.
+
+## Where the policy lives
+
+The policy lives in a repository the platform team controls. The code host adapter defines the default location:
+
+- **GitHub:** `millwright/policy.md` on the default branch of the owner's `.github` repository, for example `acme/.github/millwright/policy.md`. The `.github` repository is where organizations already keep shared community files and workflow templates.
+
+`mw validate`, `mw plan`, and `mw apply` look for the policy at that location automatically, or at `--policy <repo>//<path>[@ref]`. If no file exists there, no policy applies. If a file exists but the person running mw cannot read it, mw warns locally and continues; the required check (which can read it) still applies.
+
+Policies are not inherited or layered in v1: a factory is covered by at most one policy file, its owner's. A policy cannot set or change any factory setting. It only accepts or rejects.
+
+## Evaluation
+
+- `mw validate` evaluates the policy as layer 8, after security lint ([validation layers](0002-agent-files.md#validation-layers)). Violations are diagnostics in the normal format, with the agent file and line of the effective value, the policy name and rule id, and a link to the policy body:
+
+```text
+error[MW0500]: coder breaks policy rule acme-baseline/budget-cap
+  --> .millwright/agents/coder.md:15:46
+   |
+15 | limits: { timeout: 45m, max-turns: 60, budget: 12usd, cooldown: 5m }
+   |                                              ^^^^^ at most 10usd allowed
+   |
+   = note: policy acme/.github/millwright/policy.md@3f2a91c
+   = help: lower the budget, or ask the policy owner (see the policy's notes)
+   = see: mw explain MW0500
+```
+
+- `mw plan` shows a "Policy" section with the policy name, digest, and any warnings or violations. `mw apply` refuses to apply a factory with policy errors unless `--ignore-policy` is passed; that flag is printed in the plan output and recorded in the lock, and the required check still fails.
+- `millwright.lock` records the policy's location and digest in a `[policy]` table. `mw plan` reports when the policy changed since the last apply.
+- `mw run` re-evaluates the policy recorded in the lock before each stage and fails the stage with reason `policy` on a violation. This catches a factory that was changed without `apply`; it is defense in depth, not enforcement.
+
+Error codes `MW0500` to `MW0509` are reserved for policy. The first four: `MW0500` rule violated, `MW0501` policy file invalid, `MW0502` policy unreadable, `MW0503` unknown rule field.
+
+## Enforcement
+
+The policy is binding only where the code host or event source requires a check that the platform team owns. Each adapter documents its enforcement points.
+
+**GitHub.** The platform team adds an organization **ruleset** that requires a platform-owned workflow to pass before merging to the default branch, targeted at repositories by name or custom property. That workflow runs `mw validate --policy <org>/.github//millwright/policy.md --strict` on any pull request that touches a factory directory or `.github/workflows/mw-*`. Because the workflow file lives in the platform repository, an app team cannot edit it. Supporting controls the platform team already operates:
+
+- **CODEOWNERS** with the platform team as required reviewers of the policy file in the `.github` repository.
+- **Organization secrets** shared only with selected repositories, so only covered repositories get agent provider keys.
+- **GitHub App installation** control: org owners decide where the factory app and vendor apps may be installed. A shared org-wide factory app ([0006](0006-identity-and-secrets.md#shared-org-wide-app)) puts the app's maximum permissions under the platform team's control too.
 - Org-level **Actions policies**: allowed actions, required SHA pinning, runner groups.
-- **Repository custom properties** to target rulesets at classes of repositories.
 
-## Options
+## Audit
 
-### Option A: Policy as code
+`mw audit --org <owner>` is read-only. It lists repositories that contain a factory directory or `mw-*` workflows, evaluates each factory against the policy at its default branch, and reports:
 
-A platform team publishes a policy file in a central repository (for example `acme/.github/millwright-policy.yaml`). `mw validate` and `mw plan` fetch it (by repository and pinned ref in `millwright.lock`) and evaluate the factory against it. Violations are errors with the same diagnostic format as lint findings.
+- violations and warnings per factory and rule;
+- factories with a stale lock, or a lock that records `--ignore-policy`;
+- covered repositories where the required check is missing;
+- the `mw` version each factory runs.
 
-Rules target frontmatter fields, as effective values after inheritance, and properties of the inferred graph:
+It runs on a schedule in a platform repository with a read-only token and, with `--open-issues`, opens or updates one issue per factory in the platform repository. It finds problems after the fact; the required check prevents them. Use both.
 
-```yaml
-# acme/.github/millwright-policy.yaml (illustrative)
-version: 1
-applies-to: { custom-property: { tier: [production] } }
-require:
-  factory.coordination.intake.require-permission: { at-least: write }
-  graph.approval-before-done-after-pr: true       # some approval gate on every path after a pull request
-  lint-rules-as-errors: [MW-S001, MW-S004, MW-S009]
-allow:
-  agent.provider: [cursor, claude-code-action]
-  agent.model: { cursor: [composer-2], claude-code-action: [sonnet, opus] }
-  agent.outputs: [comment, open-pr, review]       # no add-labels anywhere
-  agent.hooks.run: false                          # no arbitrary commands in hooks
-deny:
-  risk-acceptance: [MW-S001]
-limits:
-  agent.limits.budget: { at-most: 10usd }
-  agent.outputs.open-pr.max: { at-most: 1 }
-  factory.limits.max-runs-per-day: { at-most: 100 }
-```
+## Open questions
 
-Enforcement: an org ruleset requires a workflow (owned by the platform team, not generated per repository) that runs `mw validate --policy` on PRs touching factory files.
+Option A makes Q-GR-2 (onboarding or control first), Q-GR-3 (`extends` override rules), and Q-GR-4 (platform-owned prompts) moot: there are no blueprints, and a policy cannot ship prompts. They are listed as decided in the [roadmap](../roadmap.md#decided). These remain open:
 
-| For | Against |
-| --- | --- |
-| App teams keep full ownership of their agent files; policy only constrains. | A new language to design, version, and document (expressions, targeting, exceptions). |
-| Clear separation of concerns: platform says "what must hold", teams say "what we want". | Policy evolution can break many repositories at once; needs dry-run and rollout. |
-| Maps well to existing GitHub enforcement (required workflows). | Does not help teams start: they still write a factory from scratch. |
-| Same model as Conftest/OPA, safe-settings override validators. | Fetching a remote policy adds a network dependency to `validate` (cacheable, pinned). |
+- **OPEN (Q-GR-1):** Which rules do real platform teams ask for first? The fields above are a candidate list: allowed providers and models, required human approval after a pull request, minimum intake permission, budget caps, banned risk acceptances, required lint rules. Interview at least three platform teams before building the first set.
+- **OPEN (Q-GR-5):** Should a policy be able to require a range of `mw` versions?
+- **OPEN (Q-GR-6):** How do exceptions work (a team needs one rule waived for one agent file)? Who approves, and where is the approval recorded: in the policy file, or in the factory as an `allow:` waiver (roadmap) that the policy permits?
+- **OPEN (Q-GR-7):** With a shared org-wide factory app now supported, should a policy be able to require it (for example `factory.identities.github.shared: true`), and how does the policy check that the app's permissions are the ones the platform team approved?
 
-Sub-option A2: write policies in an existing policy language (Rego, CEL) instead of a bespoke YAML. More expressive, but heavier for app developers to read, and adds a large dependency.
+## What v0.1 does to keep the design open
 
-### Option B: Base factories (blueprints)
-
-A platform team publishes versioned blueprints. A blueprint is a factory directory: a base `_factory.md` (tracker connection, profiles, defaults, limits) and, optionally, agent files. A team's `_factory.md` extends it with `extends:` (reserved in format v1).
-
-```markdown
----
-# .millwright/agents/_factory.md in the app repository
-version: 1
-name: acme-web
-extends: github:acme/factory-blueprints//standard@v2.3.0   # pinned in millwright.lock with a digest
-profiles:
-  cursor:
-    model: composer-2      # allowed override
----
-```
-
-Inheritance follows the same merge rules as `_factory.md` defaults ([0002](0002-agent-files.md#inheritance)): the blueprint's `_factory.md` applies first, then the team's. A blueprint agent file is part of the team's factory unless the team's directory has a file with the same id, which overrides the blueprint file's frontmatter key by key and replaces its body, but only where the blueprint allows:
-
-```markdown
----
-# blueprint: _factory.md (illustrative)
-version: 1
-blueprint:
-  name: standard
-  final: [coordination.intake.require-permission, security, "reviewer.approval"]
-  overridable: ["*.model", "*.timeout", "*.body"]
----
-```
-
-Enforcement: the lockfile pins blueprint version and digest; a required workflow checks that the factory still extends an approved blueprint and that `final` fields are untouched.
-
-| For | Against |
-| --- | --- |
-| Great onboarding: `mw init --blueprint acme/standard` gives a working, compliant factory. | Inheritance across two directories is hard to make predictable (which file wins, partial frontmatter overrides, prompt bodies that drift from the base). |
-| Upgrades are explicit: bump the version, review the plan. | Teams that need a slightly different pipeline fork the blueprint, and governance is lost. |
-| Reuse of agent files and prompts across teams. | Mixes two jobs (reuse and control) in one mechanism; a change made for reuse can loosen control. |
-| Familiar from Terraform modules, reusable workflows, devcontainer features. | `final` fields are still only advisory unless a required check verifies them. |
-
-### Option C: Both
-
-Blueprints for reuse; policy for control. A blueprint must satisfy the policy for the repositories it targets, and so must every factory, whether or not it uses a blueprint.
-
-| For | Against |
-| --- | --- |
-| Each mechanism does one job; neither needs to be as expressive alone. | Two mechanisms to build, document, and debug ("is this error from the blueprint or the policy?"). |
-| Teams can leave the blueprint and still be governed. | Highest cost; risk of building both before either is validated with users. |
-
-### Option D: Platform-native controls only
-
-No millwright policy feature. Document how to use each system's own controls. For GitHub: CODEOWNERS on factory files with a platform team as required reviewer, org secrets limited to approved repositories, rulesets requiring `mw validate --strict` as a status check from a platform-owned workflow, Actions allowlists.
-
-| For | Against |
-| --- | --- |
-| Nothing new to build; uses controls platform teams already operate. | Human review does not scale to many repositories and cannot express "models must be in this list". |
-| Real enforcement, no false sense of security. | Weak onboarding; every team designs its own factory. |
-
-### Option E: Audit, not enforce
-
-`mw audit --org acme` (read-only) scans repositories, reads each factory directory and lock, and reports factories that violate a policy or use an old blueprint. Can run on a schedule in a platform repository and open issues.
-
-| For | Against |
-| --- | --- |
-| Visibility first; cheap to build on top of `validate`. | Detection after the fact, not prevention. |
-| Works across org boundaries where rulesets do not reach. | Needs a token with read access to many repositories. |
-
-Options are not exclusive: E complements any of A to D.
-
-## Evaluation criteria
-
-1. **Enforcement reality:** what is blocked by the team's systems (code host, tracker, event source), not just warned by mw?
-2. **App team experience:** can a team still read and change its factory in one file and understand errors?
-3. **Onboarding:** time from zero to a compliant factory.
-4. **Change safety:** how a platform change rolls out across many repositories without breaking them all at once.
-5. **Cost to build and explain.**
-6. **Fit with no control plane:** works with only the team's existing systems and its own job runners.
-7. **Fit with any tracker:** does not depend on one vendor's enforcement features, or degrades clearly where a system lacks them.
-
-## Questions to answer before deciding
-
-- **OPEN (Q-GR-1):** Which guardrails do real platform teams ask for first? Candidate list: allowed providers and models, required human merge, minimum intake permission, budget caps, banned risk acceptances, required lint rules. Interview at least three platform teams.
-- **OPEN (Q-GR-2):** Is onboarding (blueprints) or control (policy) the stronger pull for early adopters?
-- **OPEN (Q-GR-3):** Under `extends`, does a team's agent file override a blueprint file with the same id key by key (as drafted above), or must it replace the whole file? Can a team remove a blueprint agent? The roadmap's `imports:` idea (layers may only tighten `outputs`, `limits`, and `approval`, never loosen them) is one answer.
-- **OPEN (Q-GR-4):** Where do platform-owned prompts live, and can app teams override them?
-- **OPEN (Q-GR-5):** Should a policy be able to require a specific `mw` version range?
-- **OPEN (Q-GR-6):** How do exceptions work (a team needs `MW-S001` accepted for one agent file)? Who approves, and where is the approval recorded?
-- **OPEN (Q-GR-7):** Interaction with a shared org-wide factory app ([0006 Q-SHARED-APP](0006-identity-and-secrets.md)).
-
-## What v0.1 does to keep options open
-
-- The `extends` key is reserved in schema v1 and rejected with "not yet supported; see 0008".
-- `millwright.lock` reserves a `[blueprints]` table.
-- `mw validate` has a `--policy <path>` flag reserved (rejected in v0.1) so the CLI shape does not need to change.
-- Lint rules have stable ids so any future policy can refer to them.
+- `mw validate --policy <path>` is reserved and rejected in v0.1 with "not yet supported; see 0008".
+- `millwright.lock` reserves a `[policy]` table.
+- Lint rules and error codes have stable ids so policies can refer to them.
+- The `extends` key is not reserved. A factory that uses it gets the normal unknown-key error.

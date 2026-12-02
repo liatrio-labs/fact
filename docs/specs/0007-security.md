@@ -63,7 +63,7 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 | `MW-S016` | error | A risk acceptance is expired, or has no reason. |
 | `MW-S017` | warning | An agent file uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
 | `MW-S018` | error | An `add-labels` allowlist contains the intake label, a label with the `mw:` prefix, or a label an approval `signal` uses. An agent could otherwise start the factory, move a task, or approve its own work. |
-| `MW-S019` | warning | An agent file uses `claude-cloud`, which writes directly instead of through safe outputs (`outputs.proposed: unsupported`). |
+| `MW-S019` | warning | An agent file uses `claude-cloud` or Cursor automation mode, which write directly instead of through safe outputs (`outputs.proposed: unsupported`). |
 
 `mw explain <rule>` gives the long form: the attack, an example, and the fixes. Rules have stable ids; new rules ship as warnings for one minor release before they can become errors.
 
@@ -143,12 +143,15 @@ mw-generated workflows follow GitHub's [security hardening guide](https://docs.g
 - No `pull_request_target`. No `workflow_run` with checkout of the triggering PR's code.
 - No expression interpolation of untrusted event fields into `run:` scripts. Event data reaches mw through `GITHUB_EVENT_PATH`, never through `${{ github.event.issue.title }}` in shell.
 - `persist-credentials: false` on any checkout.
-- The `mw` binary is downloaded from a pinned release and checksum-verified before it runs.
+- The `mw` binary is downloaded from a pinned release, and its checksum and Sigstore signature are verified before it runs.
 - Concurrency per item; no `cancel-in-progress` on write paths.
 
 ## Supply chain of mw itself
 
-- Releases are built by `cargo-dist` in GitHub Actions from tags, with checksums and GitHub artifact attestations. **OPEN (Q-SIGNING):** add Sigstore signing and verification in the setup action.
+- Releases are built by `cargo-dist` in GitHub Actions from tags, with SHA-256 checksums.
+- From v0.1, every release artifact is signed with Sigstore through [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds): keyless signing with the release workflow's OIDC identity, recorded in the public Sigstore transparency log. No long-lived signing key exists.
+- The setup action verifies each download before `mw` runs: the SHA-256 from `millwright.lock`, then `gh attestation verify <file> --repo liatrio-labs/millwright` with the release workflow as the required signer. Either failure stops the job. On a runner without `gh`, the action fails rather than skipping the check.
+- `mw self update` and the shell installer verify the checksum and, when `gh` is installed, the attestation, and print the `gh attestation verify` command otherwise.
 - `cargo deny` (licenses, advisories, duplicate versions) and `cargo audit` run in CI before the first release.
 - Dependencies are reviewed when added. Prefer fewer, well-maintained crates.
 
@@ -161,5 +164,6 @@ These are the known limits of this design. Read them before pointing a factory a
 - **Branch rules depend on GitHub settings mw does not own.** Without branch protection or a ruleset on the default branch, a steered agent with push access through its vendor integration could push to it. mw warns (`MW-S009`) but cannot enforce it.
 - **Vendor GitHub integrations have their own scope.** Cursor's and Claude's GitHub apps are installed and scoped by the organization, outside mw. mw cannot narrow them per stage. Without a push ruleset, an agent on these integrations may be able to push a workflow change to its branch and have it run there before mw's diff check sees it.
 - **Concurrency limits are budgets, not controls.** Two items can race past `max-items-in-flight` by one.
-- **The inventory variable is writable by repository admins.** Someone with admin can edit `MW_INVENTORY` to make mw "own" a resource and then delete it with `destroy`. `destroy` therefore also requires the marker on the resource itself where one is possible, and lists every deletion for confirmation.
+- **The inventory ref is writable by anyone who can push.** Someone with write access can move `refs/mw/inventory` to make mw "own" a resource and then delete it with `destroy`. `destroy` therefore also requires the marker on the resource itself where one is possible, and lists every deletion for confirmation.
+- **A shared org-wide app widens the blast radius of one key.** Its key can mint tokens for every repository the app is installed on. Per-factory apps are the default for this reason ([0006](0006-identity-and-secrets.md#shared-org-wide-app)).
 - **Hidden-text stripping is best effort.** It removes known carriers, not every way to hide meaning in text.

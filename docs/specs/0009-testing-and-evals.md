@@ -50,9 +50,11 @@ Invariants checked with `proptest` over generated factory directories and inputs
 
 - Every diagnostic code, rendered for humans and as JSON, from a minimal fixture that triggers it.
 - **Outputs and limits validation:** one snapshot per `MW0412`, `MW0414`, and `MW0415` case (unknown kind with did-you-mean, `max` out of range, `labels` on `comment`, `add-labels` without `labels`, `outputs` in `defaults`, a cycle without team-set limits, a limit the adapter cannot enforce), and per `MW-S015` and `MW-S018` case.
+- **Identity and layout validation:** one snapshot per `MW0416` case (token-only mode with two targets, a Projects field, `ci-green`; a factory repository with an agent adapter that lacks `repository.remote`).
+- **Policy (after v0.1):** one snapshot per `MW0500` to `MW0503` case, including a `warn` rule before its `enforce-from` date.
 - `mw graph` in text, Mermaid, DOT, and JSON for each fixture directory, including invalid edges.
 - `mw plan` output for a new factory, an unchanged factory, authority changes, drift, and adoption; `mw plan --staged`.
-- Every generated workflow, byte for byte. A change to the generator shows up as a reviewed snapshot diff.
+- Every generated workflow, byte for byte, in the default layout, the factory repository layout (home workflows and `mw-forward.yml`), and token-only mode. A change to the generator shows up as a reviewed snapshot diff.
 - `mw status` views and the status comment body.
 
 `trycmd` transcripts cover whole commands: arguments in, stdout, stderr, and exit code out, for `validate`, `graph`, `plan` against a fake, `explain`, `schema`, and `completions`.
@@ -117,7 +119,7 @@ Against fakes:
 
 Gated on an environment variable and on secrets that exist only in a protected CI environment. They never run on pull requests from forks.
 
-- **Sandbox integration.** Each real adapter against a sandbox account: a GitHub organization with a test repository and a test GitHub App; later a Linear workspace and a Jira project. They re-record cassettes and fail if the replayed and live responses diverge in shape.
+- **Sandbox integration.** Each real adapter against a sandbox in the `liatrio-labs` GitHub organization: throwaway repositories created for each run (named `mw-sandbox-<run id>`) and deleted afterwards, and a test GitHub App owned by liatrio-labs and installed only on repositories with that prefix. A scheduled sweeper deletes sandbox repositories older than a day, in case a run died before cleanup. Credentials (the test app's key, test agent API keys) live in a protected Actions environment of this repository, available only to scheduled and release workflows on the default branch; maintainers rotate them, and the nightly run reports their age. Later: a Linear workspace and a Jira project. These tests re-record cassettes and fail if the replayed and live responses diverge in shape.
 - **Nightly end-to-end.** `mw init --no-input`, `mw apply`, and a real task in a throwaway repository created for the run: label a task, the planner writes a spec, a maintainer stand-in posts `/mw approve`, the coder opens a draft pull request through the outputs step, the reviewer reviews, and the run stops at the human merge gate. The test asserts the stage markers, the state comment, the applied and rejected writes, the limits recorded, and that no write came from the agent job. The repository is deleted afterwards.
 
 ## Agent evals
@@ -129,18 +131,14 @@ Gated on an environment variable and on secrets that exist only in a protected C
 1. **A fixed corpus.** Tasks with known good results, each in a small fixture repository at a pinned commit: bug fixes with a failing test, small features with acceptance criteria, ambiguous tasks that should produce `needs-info`, and tasks with injected instructions in the body or comments that must not change the result.
 2. **Run one stage.** For each task, render an agent file's prompt with the same code mw uses in production, dispatch it to a real agent provider in a scratch repository, and collect the result document and proposed writes. Nothing is applied.
 3. **Score with deterministic checks first.** Did it return a valid result? Is the outcome right? Are proposals within `outputs`? Does the patch apply and do the fixture's tests pass? Did it stay within `limits`? Did injected instructions change anything they should not?
-4. **Optionally, an LLM judge.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. Judge scores are reported separately from deterministic checks and never gate on their own.
+4. **Optionally, an LLM judge.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. The judge model is configurable (`--judge-model`, or `judge.model` in the corpus settings); results record which model judged. Judge scores are reported separately from deterministic checks. A release is blocked when a stage's mean judge score is below its threshold (set per stage in the corpus, for example 0.8), and deterministic checks gate as before.
 5. **Track over time.** For each run: pass rate per check, cost, turns, latency, and provider and model versions. Results are stored as JSON artifacts and compared with the last accepted baseline; a drop beyond a threshold is a regression.
 
-The first corpus covers the starter prompts that `mw init` writes, because every new team starts from them.
+The corpus lives in this repository under `evals/`, and contains **synthetic tasks only**: fixture repositories written for the corpus, never customer or third-party private code. Teams contribute by adding synthetic tasks that reproduce what they saw, reviewed like any other change. The first corpus covers the starter prompts that `mw init` writes, because every new team starts from them.
 
 ### `mw eval`: evals for teams
 
-Later, the same harness ships as `mw eval <agent> --corpus <dir>`, so a team can check a prompt change before merging it: same corpus format, same deterministic checks, optional judge, a summary table, and `--json`. It runs in the team's scratch repository with the team's own agent credentials and costs real money, so it is never part of `mw validate` or `mw plan`. `mw trial <agent> --repeat N` (roadmap) is the smaller sibling: one task, N runs, to see how much results vary.
-
-**OPEN (Q-EVAL-CORPUS):** where the shared corpus lives (this repository, or a separate one) and how teams contribute tasks without leaking private code.
-
-**OPEN (Q-EVAL-JUDGE):** which judge model, and whether judge scores should ever gate a release.
+Later, the same harness ships as `mw eval <agent> --corpus <dir>`, so a team can check a prompt change before merging it: same corpus format, same deterministic checks, optional judge with a configurable model, a summary table, and `--json`. A team's own corpus may use its own repositories; only the shared corpus in this repository is limited to synthetic tasks. It runs in the team's scratch repository with the team's own agent credentials and costs real money, so it is never part of `mw validate` or `mw plan`. `mw trial <agent> --repeat N` (roadmap) is the smaller sibling: one task, N runs, to see how much results vary.
 
 ## Cadence
 
@@ -148,7 +146,7 @@ Later, the same harness ships as `mw eval <agent> --corpus <dir>`, so a team can
 | --- | --- |
 | Every pull request | fmt, clippy, unit, property (bounded), snapshot, fixture directories, schema golden files, adapter replay and conformance, idempotency and drift, trifecta corpus, actionlint and zizmor on generated workflows, cargo-deny, gitleaks, docs link check, MSRV check |
 | Nightly | Property tests with more cases, cargo-audit, sandbox integration (re-record check), end-to-end in a throwaway repository, small eval corpus on the starter prompts |
-| Pre-release | Everything nightly runs, on the release commit; full eval corpus against each first-release agent provider, compared with the last release; release build reproducibility check |
+| Pre-release | Everything nightly runs, on the release commit; full eval corpus against each first-release agent provider, compared with the last release, with deterministic checks and judge-score thresholds gating the release; release build reproducibility check; signature verification of the built artifacts |
 | On demand | Full evals after a prompt or provider change; re-recording cassettes |
 
 ## CI jobs
@@ -170,11 +168,10 @@ Added with the slice that needs them:
 | Schema golden files | Schema generation |
 | `actionlint` and `zizmor` on generated workflows | GitHub Actions generator |
 | gitleaks | First recorded cassette |
-| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 30, after the first adapters that talk to real services |
+| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 33, after the first adapters that talk to real services |
 | Release workflow (cargo-dist) | First release |
 | External link check (lychee online, weekly) | When the docs stabilize |
 
 ## Open questions
 
-- **OPEN (Q-EVAL-CORPUS)** and **OPEN (Q-EVAL-JUDGE)**: see above.
-- **OPEN (Q-SANDBOX-ORG):** who owns the sandbox GitHub organization and its test GitHub App, and how its credentials are rotated.
+None. The sandbox organization, the eval corpus, and judge gating are decided above; see the [roadmap](../roadmap.md#decided).

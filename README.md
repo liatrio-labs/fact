@@ -215,9 +215,13 @@ All commands support `--json`, honour `NO_COLOR`, and never prompt without a TTY
 | [0005 State and reconcile](docs/specs/0005-state-and-reconcile.md) | State in your systems, ownership, drift, task and stage state machines |
 | [0006 Identity and secrets](docs/specs/0006-identity-and-secrets.md) | Factory identities, secret references; the GitHub App |
 | [0007 Security](docs/specs/0007-security.md) | Per-agent lint, safe outputs, least privilege, prompt injection |
-| [0008 Guardrails (OPEN)](docs/specs/0008-guardrails-open-question.md) | Options for platform teams |
+| [0008 Guardrails](docs/specs/0008-guardrails.md) | Org policy as code for platform teams, plus audit |
 | [0009 Testing and evals](docs/specs/0009-testing-and-evals.md) | Test layers, conformance suite, evals, CI cadence |
 | [Prior art](docs/prior-art.md) | What exists and what we borrow |
-| [Roadmap](docs/roadmap.md) | v0.1 slices with their tests, what comes next, and open questions |
+| [Roadmap](docs/roadmap.md) | v0.1 slices with their tests, what comes next, decided and open questions |
 
 Contributing with a coding agent? Read [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE).
