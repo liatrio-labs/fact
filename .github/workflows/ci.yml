@@ -29,9 +29,15 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-insta
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      # Runs the tests. Fails on a pending snapshot or an unreferenced one. cargo-insta
+      # passes its own flags to the test binary, so this step cannot take `--locked`; the
+      # clippy step above already checks the lock file.
+      - run: cargo insta test --workspace --check --unreferenced reject
 
   msrv:
     name: msrv (1.89)
