@@ -1,0 +1,20 @@
+---
+source: crates/millwright-cli/tests/policy.rs
+expression: text
+---
+exit: 3
+--- stdout
+validate: 1 error, 0 warnings in 1 file (<time>)
+--- stderr
+error[MW0500]: `coder` breaks policy rule acme-baseline/budget-cap
+ --> .millwright/agents/coder.md:8:11
+  |
+8 | limits: { budget: 12usd }
+  |           ^^^^^^^^^^^^^ at most 10usd allowed
+  |
+  = note: `agent.limits.budget` is 12usd
+  = note: policy <crate>/tests/fixtures/policy/cap-warning-only.md
+  = note: a warning only: the rule has `mode: warn`
+  = note: --strict is set, so this warning counts as an error
+  = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+  = help: for the long form, run `mw explain MW0500`
