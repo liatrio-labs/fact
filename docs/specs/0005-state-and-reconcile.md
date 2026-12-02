@@ -1,0 +1,332 @@
+# 0005: State and reconcile
+
+- Status: Draft
+- Applies to: v0.1
+
+millwright has no database and no server. All state lives in the systems the team already uses, through each adapter: the tracker holds each task's stage and record, the code host holds pull requests and the factory's inventory, and the event source's secret store holds the factory's credentials. This spec says what state exists, how mw knows what it owns, how `plan` computes a diff, how drift is handled, and how run-time stage transitions stay correct without a central coordinator. The first part is neutral. The [GitHub adapter section](#github-adapter-labels-the-state-comment-and-the-inventory) says where each piece lives with the first-release adapters.
+
+There are two kinds of state:
+
+| Kind | Examples | Changed by | Reconciled by |
+| --- | --- | --- | --- |
+| **Factory state** (deploy time) | Bot identities, stage markers (labels, workflow states, field options), secrets, variables, generated job files | `mw apply` | `mw plan` / `mw apply` |
+| **Task state** (run time) | Which stage a task is in, attempts, provider run ids, handoffs | `mw run`, humans | `mw run signal`, `mw reconcile` |
+
+## Where state lives
+
+| State | Neutral location | Authoritative? |
+| --- | --- | --- |
+| Desired factory | The factory directory (`.millwright/agents/`: agent files, `_factory.md`, `millwright.lock`) at the revision you run mw from | Yes, for desired state. |
+| Deployed jobs | Wherever the event adapter's system reads them, on the branch that runs | Yes, for what actually runs. |
+| Managed resource inventory | One inventory per factory, kept by the repository adapter in the factory's home repository (see [Inventory](#inventory)) | Yes, for ownership of resources that cannot carry a marker. |
+| Ownership markers | On each resource, where the adapter's system allows | Yes, for those resources. |
+| Factory identities | The event adapter's secret store (identifiers as variables, keys as secrets) | Yes. |
+| Task stage | The tracker's stage marker on the task | Yes. Humans may change it. |
+| Task detail | The task record | Yes, for detail. Loses to the stage marker on stage. |
+| Handoffs | Tracker comments and code host pull requests, with handoff markers | Yes. |
+
+No state lives on a developer's machine. Two teammates running `mw plan` see the same result.
+
+Every coordination adapter must say, for its system, where the stage marker, the task record, and handoffs live, and how it guarantees that only the factory identity can author a task record. A coordination adapter that cannot guarantee authorship cannot ship.
+
+## Ownership markers
+
+mw never changes or deletes a resource it did not create. It knows what it created from a marker on the resource or an entry in the inventory. This follows [safe-settings](https://github.com/github/safe-settings)' additive mode, where settings not declared in config are kept rather than deleted, but makes ownership explicit per resource.
+
+Each adapter lists, per resource type, the marker it uses or states "inventory only" when the system has no place for one (secrets, for example, carry no metadata in most stores). Task records and handoffs always need both a marker in the body and authorship by the factory identity.
+
+A resource with a marker but no inventory entry (for example, inventory lost) is shown by `plan` as `? reclaim`. `mw apply` re-adds it to the inventory after confirmation. A resource in the inventory whose marker is missing (someone edited it) is drift on an owned resource; `apply` restores the marker.
+
+## Inventory
+
+One JSON document per factory, holding an entry per managed resource across all adapters:
+
+```json
+{
+  "inventory_version": 1,
+  "factory": "acme-web",
+  "updated_at": "2026-12-02T00:41:03Z",
+  "updated_by": "alice",
+  "mw_version": "0.1.0",
+  "resources": [
+    { "address": "github.app.acme-web-factory", "ownership": "owned", "id": "912345", "slug": "acme-web-factory" },
+    { "address": "github.secret.MW_APP_PRIVATE_KEY", "ownership": "owned", "scope": "repo" },
+    { "address": "github-issues.label.mw:stage:planner", "ownership": "owned", "id": "LA_kwDO...", "digest": "sha256:..." },
+    { "address": "github-issues.label.factory", "ownership": "adopted", "id": "LA_kwDO..." }
+  ],
+  "journal": null
+}
+```
+
+Ownership values: `owned` (created by mw; mw may change and delete it), `adopted` (existed before, a person agreed mw may manage it; mw may change it but `destroy` only removes the marker and leaves the resource), `referenced` (used but never changed; for example an existing bot identity or a secret the user created).
+
+The repository adapter stores the inventory in the factory's home repository, as a hidden version-control ref that is not a branch or a tag (on GitHub, `refs/mw/inventory`; see [the GitHub section](#inventory-ref)). Every factory has a code host, and everyone who can read the factory directory can read the ref, so two teammates' plans always agree. Each write is a commit, so the ref's history is an audit trail of applies. In the factory repository layout there is still one inventory, in the home repository; addresses name the repository each resource lives in.
+
+## Resource addresses
+
+Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-coder`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
+
+## Plan
+
+```text
+desired  = render(agent files, _factory.md, inferred graph, lock, mw version)   # pure, per adapter
+observed = read(each adapter's system) for every desired address
+           + every inventory address + every marker found           # read-only
+changes  = diff(desired, observed, inventory)                       # pure
+```
+
+Per address:
+
+| Desired | Observed | Ownership | Action |
+| --- | --- | --- | --- |
+| yes | no | — | `create` |
+| yes | yes, equal | owned/adopted | none |
+| yes | yes, different | owned/adopted | `update` (reason `config` if config changed since the last apply, `drift` if the resource changed) |
+| yes | yes | none (not created by mw) | `adopt` (needs confirmation; never automatic) |
+| no | yes | owned | `delete` |
+| no | yes | adopted | `release` (remove marker and inventory entry; keep resource) |
+| no | yes | none | ignored; counted in "Not managed" |
+| yes | — | adapter says `manual` | `manual` (steps shown; verified at apply) |
+| yes | — | needs a missing secret | `blocked` |
+
+Comparison is on normalized fields only, defined per resource type by the adapter (for a label: name, color lowercase, description; for a file: bytes). Read-only fields (ids, timestamps) never produce a diff. A field mw does not manage is never compared.
+
+Generated job files are compared twice: against the working tree (what `apply` will write) and against the branch that runs (what actually runs). If the working tree is current but the running branch is behind, `plan` says "generated files are up to date locally but not merged; the factory still runs mw X with the old jobs".
+
+`plan --out` writes the desired state, observed digests, and changes. `apply --plan` re-observes and refuses with exit `9` if any observed digest changed, so a saved plan is never applied to a world it was not computed against.
+
+## Drift
+
+Drift is any difference between an owned or adopted resource and its desired state that was not caused by a config change. Sources: someone edited a stage marker in the tracker's settings, deleted a secret, edited a generated job file, or changed a bot identity's permissions.
+
+| Drift | Plan shows | Apply does |
+| --- | --- | --- |
+| Owned resource changed | `~ restore` with field diff, under "Drift" | Restores declared state. |
+| Owned resource deleted | `+ recreate` under "Drift" | Recreates it. |
+| Generated job file hand-edited | `~ restore` with a diff of the hand edit | Overwrites it, after an explicit warning that names the lines that will be lost. |
+| Identity permissions differ | `~ update permissions` | Applies through the API where the system allows; otherwise a `manual` step with the needed changes listed. |
+| Secret missing | `! missing` | Blocks the steps that need it; `mw secrets set` fixes it. |
+
+`mw plan --refresh-only` reports drift without planning config changes. `mw reconcile` (the scheduled job) runs the same drift check in read-only mode and, when it finds drift, posts or updates one factory task titled "millwright: drift detected" in the tracker, with the plan. It never fixes drift by itself, because fixing drift can mean writing with permissions the factory identity does not have (secrets, identity settings) and because a person should see the cause.
+
+## Adoption
+
+When a desired resource already exists without a marker (most commonly an intake label or a tracker state the team already uses), `plan` shows `? adopt` and explains. `apply` asks for each adoption separately. `--yes` does not adopt; `--adopt <address>` does. After adoption, mw adds the marker where possible and records `adopted` in the inventory.
+
+## Apply and idempotency
+
+Apply executes the plan's changes in dependency order. Each adapter places its changes into these phases:
+
+1. Identities (may include `manual` browser steps).
+2. Secrets and variables that come from identity creation.
+3. Identity installation or authorization (may be `manual`; mw waits and polls).
+4. Other adapters' `manual` steps (mw prints them and waits or blocks).
+5. Tracker resources: stage markers, intake markers.
+6. Generated job files in the working tree, and the lock.
+7. Inventory update.
+
+Every step is idempotent: it is written as "make this address match this desired value", never as "create". A create that finds the resource already present with the right value is a success. A create that finds it present with the wrong value becomes an update if owned, and stops with a clear error if not owned.
+
+Resumability:
+
+- Before the first remote write, apply writes a journal into the inventory (`journal: { apply_id, started_at, by, planned: [addresses], done: [] }`) and updates `done` after each step.
+- Running `apply` again recomputes the plan from scratch. Because steps are idempotent, finished steps are no-ops and unfinished ones run. The journal is used only to tell the user what happened ("previous apply by alice stopped after 9 of 21 steps 3 hours ago") and to warn that another apply may be running.
+- There is no rollback. A half-applied factory is safe because nothing runs until the generated jobs are merged, and stage jobs check that the identity and secrets exist before doing anything.
+
+Concurrent applies: v0.1 has no lock. Two teammates applying the same files converge to the same result, because every step is idempotent and the desired state is identical. Two applies of different files can interleave; the second to finish wins, and the next `plan` shows any difference. A journal less than 15 minutes old makes `apply` print who else is applying and ask before it continues. Inventory writes never silently overwrite each other: each is a fast-forward-only ref update, so an apply whose inventory changed underneath it re-reads the inventory, merges its own entries, and retries.
+
+## Task state machine
+
+Each task's stage is the agent file it is at, shown by the tracker's stage marker. Its status is one of `queued`, `running`, `waiting`, `failed`, `paused`, `done`, `closed`. The adapter maps these to its system (GitHub: status labels).
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: intake (by someone permitted)\nand max-items-in-flight reached
+    [*] --> running: intake (by someone permitted)
+    queued --> running: capacity frees up (reconcile or signal)
+    running --> queued: next stage's cooldown not over
+    running --> running: outcome triggers the next agent file
+    running --> waiting: approval gate reached,\nor agent returned needs-info
+    waiting --> running: approved, or trusted reply to needs-info
+    waiting --> closed: rejected, and no file is triggered by rejected
+    running --> failed: failure, timeout, loop limit, budget, failed hook
+    failed --> running: /mw retry or mw retry
+    running --> paused: a person pauses the task
+    waiting --> paused: a person pauses the task
+    paused --> running: a person resumes (current phase restarts)
+    running --> done: outcome done, and no file is triggered by it
+    waiting --> done: approval after given, and no file is triggered by done
+    failed --> closed: /mw cancel
+    done --> [*]
+    closed --> [*]
+```
+
+### Stage phases
+
+Within one stage, the task record tracks the phase, so a stage can span several jobs and survive restarts:
+
+```mermaid
+stateDiagram-v2
+    [*] --> approval_before: approval.before set
+    [*] --> hooks_before: no approval.before
+    approval_before --> hooks_before: approved
+    approval_before --> [*]: rejected -> outcome rejected
+    hooks_before --> agent: all hooks passed, cooldown over
+    hooks_before --> [*]: a hook failed -> outcome failed
+    agent --> outputs: agent result recorded (or limit hit -> failed)
+    outputs --> hooks_after: allowed writes applied, staged writes recorded
+    hooks_after --> approval_after: success-like result and approval.after set
+    hooks_after --> [*]: otherwise -> agent outcome
+    approval_after --> [*]: approved -> done; rejected or changes requested
+```
+
+The record stores the phase as `approval.before`, `hooks.before`, `agent`, `outputs`, `hooks.after`, or `approval.after`. Phases that run code, write, or need stage secrets always run in that stage's own job, and the agent phase never runs in the same job as the outputs phase, so the agent never holds a write token. Waiting phases (`approval_before`, `approval_after`, an async agent in progress) hold no job. When the awaited event arrives, the signal job records it and re-triggers the stage's job, which continues from the recorded phase.
+
+### Task record
+
+One factory-authored record per task, created at intake and updated in place. It holds the machine detail: current stage, phase, and status, attempts, provider run ids, deadlines, each stage's outcome and summary (the handoff), applied, staged, and rejected writes, reported cost, cooldown timestamps, and an event log. Its schema is neutral and versioned (`mw:state v1`); only its storage differs per adapter.
+
+```json
+{"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1,
+ "stages":{"planner":{"outcome":"done","attempts":1,"summary":"Spec with 4 acceptance criteria.",
+                      "writes":[{"kind":"comment","id":"2291","applied":true}],"cost_usd":0.41},
+           "coder":{"attempts":1,"approval_before":{"by":"alice","at":"2026-12-02T00:11:40Z"},
+                    "provider":"claude-code-action","run":"13800291","branch":"mw/38-dark-mode-toggle",
+                    "started_at":"2026-12-02T00:12:09Z","deadline":"2026-12-02T00:57:09Z",
+                    "last_run_ended_at":null}},
+ "agent_runs":2,"cost_usd_today":3.10,"graph_digest":"sha256:e41b...",
+ "events":[["2026-12-02T00:10:01Z","intake","alice"]]}
+```
+
+mw trusts a record only if the factory identity authored it. A record from anyone else is ignored and reported.
+
+### The stage marker wins on stage
+
+If a person moves a task by changing its stage marker in the tracker, that is a valid instruction. `mw run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and mw rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.
+
+### Concurrency
+
+None of the target systems offers transactions across a task's marker and record. The event adapter must guarantee that at most one `mw` job works on a task at a time (`serialize.per_task`). Within that guarantee, read-modify-write of the marker and record is safe.
+
+Every job re-reads the current state and acts on that, never on the event payload alone. So an event source that drops or merges queued jobs loses nothing: the next job, or `reconcile`, sees the current state and does what is needed.
+
+Factory-wide limits (`max-items-in-flight`, `max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) are checked by reading current state. Two tasks can race past a limit by one. This is acceptable and documented; the limits are budgets, not security controls.
+
+### Run-time transition protocol
+
+Every `mw run stage` and `mw run signal` invocation does:
+
+1. Obtain credentials for this stage, narrowed where the systems allow.
+2. Read the task: stage marker, task record, linked pull requests.
+3. Decide from current state, not from the event: is this a legal transition for this stage? Is this attempt already recorded as finished? If not legal, log why, write nothing, exit `0`.
+4. Write intent first: update the task record (`phase`, `status`, `attempt`, `deadline`) and set the status.
+5. Do the work of the current phase (approval request, hook actions, agent dispatch).
+6. Write the result: handoff, phase result in the task record; when the stage has an outcome, emit `<id>.<outcome>` and change the stage marker to the triggered agent file, last.
+
+Because the stage marker change is last, a job that dies after step 4 leaves the task in `running` with a deadline. `reconcile` finds it past the deadline, checks the provider (an agent may have finished; a pull request may exist), and either completes the transition or marks it `failed` with reason `interrupted`. Dispatch is idempotent (Cursor `agentId`, record checks for others), so retrying step 5 does not start a second agent.
+
+### Reconcile
+
+`mw reconcile` runs on a schedule on the team's own event source. It is the only "background" process, and it holds no state of its own:
+
+- Tasks `running` past their deadline: check provider status; complete, fail, or cancel.
+- Tasks whose async provider run ended in error: mark the stage `failed`.
+- Queued tasks whose agent's `cooldown` has passed: start the stage.
+- Queued tasks: start them when capacity frees up.
+- Tasks with a stage marker but no run recorded for the current attempt (a dropped job, or an outage): re-trigger the stage through the event adapter without giving the reconcile job any stage's secrets.
+- Intake for trackers without `events.push`: find tasks that newly match the intake rule.
+- `waiting` tasks: re-notify approvers after a configurable delay (later).
+- Approvals that arrived while the event source was down: detect them (merged pull request, `/mw approve` reply) and continue the stage.
+- Factory drift: read-only check; update the drift task.
+- Stale task records (markers changed while the event source was down): repair.
+
+It processes tasks oldest first and stops at a time budget (default 5 minutes) so a large backlog does not create a long-running job.
+
+## GitHub adapter: labels, the state comment, and the inventory
+
+This section applies when `coordination` is `github-issues`, `repository` is `github`, and `events` is `github-actions`.
+
+### Where state lives (GitHub)
+
+| State | Location |
+| --- | --- |
+| Deployed jobs | `.github/workflows/mw-*.yml` on the default branch |
+| Inventory | Git ref `refs/mw/inventory` in the home repository: a commit whose tree holds `inventory.json` |
+| Factory identity | Variable `MW_APP_ID`, secret `MW_APP_PRIVATE_KEY` |
+| Task stage | The `mw:stage:<id>` label (one per agent file; or the Projects field value) on the issue |
+| Task status | Status labels: `mw:running`, `mw:waiting`, `mw:failed`, `mw:done`, `mw:paused`; `queued` is the stage label `mw:stage:queued` |
+| Task record | The state comment (below) |
+| Handoffs | Issue and pull request comments with handoff markers; pull requests themselves |
+
+### Ownership markers (GitHub)
+
+| Resource | Marker |
+| --- | --- |
+| Label | Description ends with `(managed by millwright)`. GitHub limits label descriptions to 100 characters, so mw keeps its descriptions short. Also in inventory. |
+| Workflow file | First lines: `# Generated by millwright...` and `# mw:owned factory=<name> stage=<id> source=<agent file> digest=<sha256>`. |
+| `millwright.lock` | Header line. |
+| Secret | No metadata possible on secrets. Inventory only, plus the `MW_` name prefix as a hint (never as proof). |
+| Variable | Inventory only (`MW_APP_ID`, adapter variables). |
+| GitHub App | Inventory (app id, slug, owner, created by mw: yes/no). An app given through `existing` is recorded as `referenced`, never `owned`: mw checks it and never deletes it. |
+| Project field option | Inventory (field id, option ids). Options mw did not add are never removed. |
+| Labels and statuses referenced by hooks | Same as stage labels when mw creates them; `adopted` when they existed. |
+| State comment, handoff comments | Hidden HTML marker in the body, and authored by the factory app. Both are required. |
+
+### Inventory ref
+
+The inventory lives at `refs/mw/inventory` in the factory's home repository. The ref points to a commit whose tree holds one file, `inventory.json`. It is not under `refs/heads/` or `refs/tags/`, so it does not show as a branch, is not fetched by a normal clone, and does not trigger workflows.
+
+- **Read.** `GET /repos/{owner}/{repo}/git/ref/mw/inventory`, then the commit's tree and blob. Anyone with read access to the repository can read it, so `mw plan` works for a developer with read access only.
+- **Write.** `mw apply`, with the credentials of the person applying: create a blob, a tree, and a commit whose parent is the current ref target, then update the ref with `force: false`. GitHub rejects the update if the ref moved, which gives the fast-forward-only rule above. Each commit message names the apply id, the person, and the `mw` version.
+- **Size.** No practical limit for a factory's inventory.
+- **Trust.** Anyone who can push to the repository can move the ref. mw treats the inventory as a record, not proof: `destroy` and deletes of inventory-only resources (secrets, variables) list every deletion for confirmation, and `plan` flags an inventory commit that `mw apply` did not write (wrong message format or tree shape) as `inventory changed outside mw`.
+- **Token-only mode.** The same ref; run-time jobs never write it.
+
+### State comment
+
+The task record is one comment per issue, authored by the factory app, created at intake and edited in place. The visible part is for humans: the current stage's `description` and `intent`, then one row per agent with its `description`, status, and the writes it made or may make (staged and rejected writes are listed too). The hidden part is the record. Agent-written text never appears in this comment; only mw-written facts do.
+
+```markdown
+**millwright** · factory `acme-web` · now at **coder**: Implement the approved spec and open a draft pull request.
+> Turn an approved spec into the smallest change that meets its acceptance criteria, with tests, so a maintainer reviews one focused pull request.
+
+| Stage | What it does | Status | Detail |
+| --- | --- | --- | --- |
+| planner | Write a spec with acceptance criteria on the task. | done | wrote [spec](#issuecomment-2291) · $0.41 |
+| coder | Implement the approved spec and open a draft pull request. | running | approved by @bob · [run 13800104](https://github.com/acme/web/actions/runs/13800104) · may write: open-pr ≤1, comment ≤1 |
+| reviewer | Review the pull request against the spec. | — | |
+
+<!-- mw:state v1
+{"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1, ...}
+-->
+```
+
+A label change by a user with write access is a manual move. A label change by someone below write access, or by any bot other than the factory app, is reverted.
+
+### Concurrency (GitHub)
+
+mw serializes all work on one issue with an Actions concurrency group shared by every mw workflow:
+
+```yaml
+concurrency:
+  group: mw-<factory>-item-<issue number>
+  cancel-in-progress: false
+```
+
+Stage workflows take the group at workflow level from the issue number in the event. `mw-signal.yml` handles pull request events too, which do not expose the issue number to Actions expressions, so it resolves the task in a first job and takes the group at job level in a second job (see [0004](0004-providers.md#github-actions-event-adapter)). GitHub keeps at most one pending run per concurrency group and cancels older pending ones; the re-read rule above makes that safe.
+
+### Re-triggering a stage (GitHub)
+
+For a task with a stage label but no recorded run, reconcile removes and re-adds the stage label with the app token. That starts the stage workflow again, so the reconcile job never needs any stage's secrets.
+
+### Apply phases (GitHub)
+
+1. App create (manual browser step via manifest flow; see [0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app)).
+2. `MW_APP_ID` and `MW_APP_PRIVATE_KEY`.
+3. App installation (manual browser step; mw waits and polls).
+4. Agent adapters' `manual` steps.
+5. Labels and Project options.
+6. Workflow files in the working tree, and the lock.
+7. Inventory ref update (`refs/mw/inventory`).
+
+App permission drift: GitHub requires app permission changes in the browser, and organization owners must approve them, so `~ update permissions` is a `manual` step that opens the app settings page with the needed changes listed.

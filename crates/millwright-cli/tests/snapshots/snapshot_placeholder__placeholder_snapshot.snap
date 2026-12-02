@@ -1,0 +1,5 @@
+---
+source: crates/millwright-cli/tests/snapshot_placeholder.rs
+expression: "\"mw: pre-alpha, no commands yet\""
+---
+mw: pre-alpha, no commands yet

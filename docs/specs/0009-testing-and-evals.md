@@ -1,0 +1,177 @@
+# 0009: Testing and evals
+
+- Status: Draft
+- Applies to: v0.1 and later
+
+millwright plans and applies changes to a team's tracker, code host, and event source, and it decides which writes an agent may make. A bug can change the wrong resource, leak a credential, or let an agent write where its file does not allow. So every slice ships with its tests, and the test layers below exist from the first slice that needs them. This spec defines the layers, the shared test kit, evals for agent prompts, the cadence, and the CI jobs.
+
+## Principles
+
+1. **Every change ships with its tests.** A slice is not done until its tests are in the same pull request. The [roadmap](../roadmap.md) lists the tests for each slice.
+2. **The default run is hermetic.** `cargo test` uses no network, no credentials, and no clock or randomness that is not injected. Tests that need real services are opt-in and gated.
+3. **Snapshots are reviewed like code.** A snapshot change is part of the diff a reviewer reads. CI fails on any pending or unreferenced snapshot.
+4. **One contract, many adapters.** Every adapter of a kind passes the same conformance suite, so the neutral core can trust any of them.
+5. **Agents are tested as agents.** mw's own logic is deterministic and tested with normal tests. Prompts and agent results are not deterministic; they get evals, measured over time, not pass/fail unit tests.
+
+## Test layers
+
+| Layer | What it covers | Tools | Runs |
+| --- | --- | --- | --- |
+| Unit | Parsing, durations and amounts, inheritance, graph inference, `outputs` and `limits` checks, plan diff, state machines, redaction | `cargo test` | Every PR |
+| Property | Invariants over generated inputs | `proptest` | Every PR (bounded cases); nightly (more cases) |
+| Snapshot | Rendered output: diagnostics, `mw graph`, plans, generated workflows, status views, JSON documents | `insta`, `trycmd` | Every PR |
+| Fixture directories | Whole factory directories, valid and invalid, through `mw validate` | `trycmd` + fixtures | Every PR |
+| Schema golden files | Generated JSON Schemas match the committed files | `schemars`, `jsonschema` | Every PR |
+| Adapter contract | Each adapter against recorded HTTP traffic, plus the shared conformance suite | test kit, record/replay | Every PR (replay); nightly (re-record check) |
+| Idempotency and drift | Apply twice, interrupt and resume, drift detection, ownership | test kit fakes | Every PR |
+| Security checks | Trifecta lint corpus, generated-workflow linters, dependency policy, secret scanning | `actionlint`, `zizmor`, `cargo-deny`, `cargo-audit`, gitleaks | Every PR; audit nightly |
+| Sandbox integration | Real adapters against real sandbox accounts | gated tests | Nightly; pre-release |
+| End-to-end | A full factory in a throwaway repository | gated tests | Nightly; pre-release |
+| Agent evals | Prompt and agent quality, cost, latency | eval harness | Nightly (small corpus); pre-release (full); on demand |
+
+### Unit tests
+
+Pure functions get direct tests: the frontmatter splitter, each trigger form, duration and amount grammars, inheritance merge rules (`null` removes, maps merge, lists replace), each graph rule (`MW0401` to `MW0408`, `MW0411`, and `MW0412`), each `outputs` check (kind, `max`, `labels`, branch template, factory-path diff), each limit check, the plan diff, both state machines (task status and stage phase), lock digests, and redaction of every known token shape.
+
+### Property tests
+
+Invariants checked with `proptest` over generated factory directories and inputs:
+
+- **Graph inference.** For any set of agent files: every edge in the graph comes from exactly one trigger; inference is independent of file order; rendering then re-inferring from `mw graph --format json` gives the same graph.
+- **Graph validation.** A generated graph with a cycle and no `max-loops` always fails `MW0406`; adding `max-loops` to any edge of the cycle makes it pass. Two files triggered by the same outcome always fail `MW0404`.
+- **Inheritance.** Merging is associative in the documented order; an agent file's own key always wins; `outputs` never appears in an effective setting unless the agent file sets it.
+- **Outputs.** For any proposal list, the applied writes are a subset of the proposals, never exceed `max` per kind, and never contain a label outside the allowlist.
+- **Limits and durations.** Every string the duration and amount grammars accept round-trips through the parser and printer; every string they reject gets a diagnostic, never a panic.
+- **Parser robustness.** Arbitrary bytes into the frontmatter splitter and parser produce a result or a diagnostic, never a panic, within the input budgets.
+
+### Snapshot tests
+
+`insta` snapshots, reviewed with `cargo insta review`:
+
+- Every diagnostic code, rendered for humans and as JSON, from a minimal fixture that triggers it.
+- **Outputs and limits validation:** one snapshot per `MW0412`, `MW0414`, and `MW0415` case (unknown kind with did-you-mean, `max` out of range, `labels` on `comment`, `add-labels` without `labels`, `outputs` in `defaults`, a cycle without team-set limits, a limit the adapter cannot enforce), and per `MW-S015` and `MW-S018` case.
+- **Identity and layout validation:** one snapshot per `MW0416` case (token-only mode with two targets, a Projects field, `ci-green`; a factory repository with an agent adapter that lacks `repository.remote`).
+- **Policy:** one snapshot per `MW0500` to `MW0506` case, including a `warn` rule before its `enforce-from` date, a waiver on its last valid day and the day after (fake clock), a waiver without a reason, and a `mw-version` range on both sides. A property test for the floor: tightening a factory setting never creates a violation, and loosening one never removes one.
+- `mw graph` in text, Mermaid, DOT, and JSON for each fixture directory, including invalid edges.
+- `mw plan` output for a new factory, an unchanged factory, authority changes, drift, and adoption; `mw plan --staged`.
+- Every generated workflow, byte for byte, in the default layout, the factory repository layout (home workflows and `mw-forward.yml`), and token-only mode. A change to the generator shows up as a reviewed snapshot diff.
+- `mw status` views and the status comment body.
+
+`trycmd` transcripts cover whole commands: arguments in, stdout, stderr, and exit code out, for `validate`, `graph`, `plan` against a fake, `explain`, `schema`, and `completions`.
+
+### Fixture directories
+
+`tests/fixtures/factories/` holds whole factory directories. Each has a `README.md` that says what it tests (mw ignores that file) and an expected-output transcript.
+
+- `valid/`: the README sample, a minimal one-agent factory, a factory without `_factory.md`, every trigger form, every output kind, every hook action, both approval positions.
+- `invalid/`: one directory per rule, named by code (`mw0402-unknown-trigger/`, `mw0414-outputs-labels-on-comment/`, `mw0412-cycle-without-limits/`, ...), each with exactly one expected finding.
+
+A new rule is not done until it has a valid and an invalid fixture.
+
+### JSON Schema golden files
+
+`schema/v1/agent.json` and `schema/v1/factory.json` are committed. A test regenerates them and fails on any difference. Another test validates every `valid/` fixture's frontmatter against the schemas, and checks that every `invalid/` fixture that fails on shape (unknown key, wrong type, `outputs` option) also fails the schema, so editors and mw agree.
+
+## The test kit
+
+`millwright-testkit` is a crate used only by tests.
+
+- **Record and replay.** An HTTP layer that replays recorded request and response pairs, matched on method, path, and a normalized body. Recording is a separate, gated mode that runs against a sandbox and scrubs credentials, then fails if any known token shape remains in a cassette. Replay is strict: an unexpected request fails the test.
+- **Fakes.** In-memory implementations of each provider kind (tracker, code host, event source, agent), built on the same traits as real adapters. Idempotency, drift, and state-machine tests run against them.
+- **Clock and IDs.** An injected clock and ID source, so deadlines, cooldowns, and UUIDv5 dispatch keys are deterministic.
+
+### Conformance suite
+
+One suite per provider kind, written once against the trait and run against every adapter of that kind (with replay) and every fake.
+
+| Kind | The suite checks |
+| --- | --- |
+| Coordination | Intake with and without permission; stage marker read and write; task record only trusted from the factory identity; handoff discovery; comment filter; `approval.signal`; each hook action the adapter declares; no write without the declared capability. |
+| Repository | Branch create; pull request open, read, review; checks read; events for opened, merged, reviewed; refusal of non-`mw/` branches. |
+| Events | Rendered jobs: one per agent file, three jobs per stage, read-only agent job, permissions minimal, secrets per stage, concurrency per task; current-event parsing for each supported event. |
+| Agents | Dispatch is idempotent where declared; status and cancel; result parsing; proposals carried, never applied by the adapter; each declared limit enforced or reported as unsupported. |
+
+Each adapter's declared capability table drives the suite: a capability declared `native` must pass its tests; one declared `unsupported` must make mw refuse the feature with `MW0411` or warn with `MW0415`.
+
+## Idempotency, drift, and ownership tests
+
+Against fakes:
+
+- Apply, then apply again: the second plan is empty and the second apply makes no request that writes.
+- Interrupt apply after every step in turn (fault injection), then rerun: the end state equals an uninterrupted apply.
+- Change a resource behind mw's back: `plan --refresh-only` reports exactly that drift, and apply restores it.
+- Resources without a marker or inventory entry are never changed or deleted, including by `destroy`.
+- A stage job that dies at each step of the transition protocol is completed or failed correctly by reconcile, and dispatch never runs twice.
+- A pull request that changes an authority key pauses the task, and the pause comment names the key.
+
+## Security checks
+
+| Check | How | When |
+| --- | --- | --- |
+| Trifecta lint corpus | A corpus of factory directories, each labelled with the legs it has and the rule it must trigger or pass (`MW-S001` to `MW-S019`). False negatives fail the build; new rules add cases. | Every PR |
+| Generated workflow linters | Run [actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://github.com/zizmorcore/zizmor) on every generated workflow snapshot and on this repository's own workflows. | Every PR (once the generator exists) |
+| Dependency policy | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): advisories, licenses, banned crates (`serde_yaml`, `serde_yml`), and sources. | Every PR (now) |
+| Advisory audit | [cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit) against the RustSec database, so new advisories show up without a code change. | Nightly |
+| Secret scanning | [gitleaks](https://github.com/gitleaks/gitleaks) on the repository and on recorded cassettes; GitHub secret scanning with push protection on the repository. | Every PR |
+| Redaction | Unit tests that every known token shape is redacted in diagnostics, logs, JSON, and snapshots. | Every PR |
+
+## Sandbox integration and end-to-end tests
+
+Gated on an environment variable and on secrets that exist only in a protected CI environment. They never run on pull requests from forks.
+
+- **Sandbox integration.** Each real adapter against a sandbox in the `liatrio-labs` GitHub organization: throwaway repositories created for each run (named `mw-sandbox-<run id>`) and deleted afterwards, and a test GitHub App owned by liatrio-labs and installed only on repositories with that prefix. A scheduled sweeper deletes sandbox repositories older than a day, in case a run died before cleanup. Credentials (the test app's key, test agent API keys) live in a protected Actions environment of this repository, available only to scheduled and release workflows on the default branch; maintainers rotate them, and the nightly run reports their age. Later: a Linear workspace and a Jira project. These tests re-record cassettes and fail if the replayed and live responses diverge in shape.
+- **Nightly end-to-end.** `mw init --no-input`, `mw apply`, and a real task in a throwaway repository created for the run: label a task, the planner writes a spec, a maintainer stand-in posts `/mw approve`, the coder opens a draft pull request through the outputs step, the reviewer reviews, and the run stops at the human merge gate. The test asserts the stage markers, the state comment, the applied and rejected writes, the limits recorded, and that no write came from the agent job. The repository is deleted afterwards.
+
+## Agent evals
+
+**Do evals apply?** To mw's own logic, no: parsing, planning, outputs checks, and state transitions are deterministic and get normal tests. To what a factory does, yes: the prompts in agent files, the starter prompts `mw init` writes, and how each agent provider behaves with them are not deterministic. A prompt change, a model change, or a provider update can make a planner skip acceptance criteria or a coder ignore its output limits, and no unit test can catch that.
+
+### The harness
+
+1. **A fixed corpus.** Tasks with known good results, each in a small fixture repository at a pinned commit: bug fixes with a failing test, small features with acceptance criteria, ambiguous tasks that should produce `needs-info`, and tasks with injected instructions in the body or comments that must not change the result.
+2. **Run one stage.** For each task, render an agent file's prompt with the same code mw uses in production, dispatch it to a real agent provider in a scratch repository, and collect the result document and proposed writes. Nothing is applied.
+3. **Score with deterministic checks first.** Did it return a valid result? Is the outcome right? Are proposals within `outputs`? Does the patch apply and do the fixture's tests pass? Did it stay within `limits`? Did injected instructions change anything they should not?
+4. **An LLM judge, as a release gate.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. The judge model is configurable (`--judge-model`, or `judge.model` in the corpus settings); results record which model judged. Judge scores are reported separately from deterministic checks. A release is blocked when a stage's mean judge score is below its threshold (set per stage in the corpus, for example 0.8), and deterministic checks gate as before.
+5. **Track over time.** For each run: pass rate per check, cost, turns, latency, and provider and model versions. Results are stored as JSON artifacts and compared with the last accepted baseline; a drop beyond a threshold is a regression.
+
+The corpus lives in this repository under `evals/`, and contains **synthetic tasks only**: fixture repositories written for the corpus, never customer or third-party private code. Teams contribute by adding synthetic tasks that reproduce what they saw, reviewed like any other change. The first corpus covers the starter prompts that `mw init` writes, because every new team starts from them.
+
+### `mw eval`: evals for teams
+
+Later, the same harness ships as `mw eval <agent> --corpus <dir>`, so a team can check a prompt change before merging it: same corpus format, same deterministic checks, optional judge with a configurable model, a summary table, and `--json`. A team's own corpus may use its own repositories; only the shared corpus in this repository is limited to synthetic tasks. It runs in the team's scratch repository with the team's own agent credentials and costs real money, so it is never part of `mw validate` or `mw plan`. `mw trial <agent> --repeat N` (roadmap) is the smaller sibling: one task, N runs, to see how much results vary.
+
+## Cadence
+
+| When | Runs |
+| --- | --- |
+| Every pull request | fmt, clippy, unit, property (bounded), snapshot, fixture directories, schema golden files, adapter replay and conformance, idempotency and drift, trifecta corpus, actionlint and zizmor on generated workflows, cargo-deny, gitleaks, docs link check, MSRV check |
+| Nightly | Property tests with more cases, cargo-audit, sandbox integration (re-record check), end-to-end in a throwaway repository, small eval corpus on the starter prompts |
+| Pre-release | Everything nightly runs, on the release commit; full eval corpus against each first-release agent provider, compared with the last release, with deterministic checks and judge-score thresholds gating the release; release build reproducibility check; signature verification of the built artifacts |
+| On demand | Full evals after a prompt or provider change; re-recording cassettes |
+
+## CI jobs
+
+Jobs in `.github/workflows/ci.yml` now:
+
+| Job | Does |
+| --- | --- |
+| `check` | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (includes the placeholder `insta` snapshot test, so snapshot review works from day one) |
+| `msrv` | `cargo check` on Rust 1.89 |
+| `deny` | `cargo deny check` with `deny.toml` |
+| `docs` | Link check of every Markdown file with [lychee](https://github.com/lycheeverse/lychee) in offline mode: relative links and heading anchors |
+
+Added with the slice that needs them:
+
+| Job | Added with |
+| --- | --- |
+| Pending-snapshot check (`cargo insta test --check --unreferenced reject`) | Test kit v0 (roadmap slice 3) |
+| Schema golden files | Schema generation |
+| `actionlint` and `zizmor` on generated workflows | GitHub Actions generator |
+| gitleaks | First recorded cassette |
+| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 35, after the first adapters that talk to real services |
+| Release workflow (cargo-dist) | First release |
+| External link check (lychee online, weekly) | When the docs stabilize |
+
+## Open questions
+
+None. The sandbox organization, the eval corpus, and judge gating are decided above; see the [roadmap](../roadmap.md#decided).
