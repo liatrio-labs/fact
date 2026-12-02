@@ -1,7 +1,7 @@
 ---
 description: Implement the approved spec.
 profile: null
-provider: cursor
+provider: claude-code-action
 trigger: intake
 limits: { timeout: null, max-turns: 12 }
 ---

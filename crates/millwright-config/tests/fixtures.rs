@@ -76,6 +76,41 @@ fn invalid_factories_report_the_code_in_their_name() {
     assert!(checked >= 20, "only {checked} invalid cases ran");
 }
 
+#[test]
+fn warned_factories_report_only_the_code_in_their_name() {
+    let checked = fixture::run_cases(&root("warnings"), |case| {
+        let expected = expected_code(case.name())?;
+        let report = report_for(case)?;
+        if report.errors() != 0 {
+            return Err(format!("{} unexpected error(s)", report.errors()));
+        }
+        if report.findings.is_empty() {
+            return Err("no warning".to_owned());
+        }
+        let wrong: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|finding| finding.code().id)
+            .filter(|id| *id != expected)
+            .collect();
+        if !wrong.is_empty() {
+            return Err(format!("expected only {expected}, also got {wrong:?}"));
+        }
+        let rendered = report
+            .findings
+            .iter()
+            .map(|finding| human(finding, Style::Plain))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        insta::with_settings!({ snapshot_suffix => case.name() }, {
+            insta::assert_snapshot!(rendered);
+        });
+        Ok(())
+    })
+    .expect("every warned factory reports its code");
+    assert!(checked >= 3, "only {checked} warning cases ran");
+}
+
 fn expected_code(case: &str) -> Result<&'static str, String> {
     let prefix = case
         .split('-')

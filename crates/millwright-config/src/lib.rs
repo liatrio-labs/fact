@@ -5,6 +5,7 @@
 //! that reads the file system.
 
 pub mod agent;
+pub mod capability;
 pub mod discover;
 pub mod factory;
 pub mod frontmatter;
@@ -13,6 +14,7 @@ pub mod inherit;
 pub mod keys;
 pub mod layers;
 pub mod node;
+pub mod outputs;
 pub mod parse;
 pub mod shape;
 pub mod source;

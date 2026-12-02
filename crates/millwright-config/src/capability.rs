@@ -1,0 +1,124 @@
+//! The adapter capability tables that `mw validate` checks: which limits a provider enforces
+//! (`docs/specs/0004-providers.md`), and which providers are built into this mw.
+
+use std::ops::Range;
+
+use millwright_diag::{Diagnostic, codes};
+
+use crate::agent::AgentFile;
+use crate::factory::FactoryFile;
+use crate::inherit::{EffectiveAgent, Layer, Value};
+use crate::source::Source;
+
+/// How far a provider enforces a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    /// The vendor enforces it.
+    Native,
+    /// mw enforces it with a deadline or with checks on reported usage.
+    Emulated,
+    /// Nothing enforces it.
+    Unsupported,
+}
+
+/// The providers built into this mw.
+pub const PROVIDERS: &[&str] = &["claude-code-action", "cursor"];
+const LATER_PROVIDERS: &[&str] = &["claude-cloud", "devin", "copilot", "codex"];
+
+/// How far `provider` enforces `limit`. `None` for a limit that mw enforces itself, such as
+/// `cooldown`, or a provider that is not built in.
+#[must_use]
+pub fn limit_support(provider: &str, limit: &str) -> Option<Support> {
+    match (provider, limit) {
+        ("claude-code-action", "timeout" | "max-turns" | "budget") => Some(Support::Native),
+        ("cursor", "timeout") => Some(Support::Emulated),
+        ("cursor", "max-turns" | "budget") => Some(Support::Unsupported),
+        _ => None,
+    }
+}
+
+/// Checks the provider and the limits of one agent after inheritance. Built-in defaults are
+/// not reported: only a limit that the team set can be a mistake.
+#[must_use]
+pub fn check(
+    agent: &AgentFile,
+    factory: Option<&FactoryFile>,
+    effective: &EffectiveAgent,
+) -> Vec<Diagnostic> {
+    let mut findings = Vec::new();
+    let Some(provider) = effective.get("provider") else {
+        return findings;
+    };
+    let name = match &provider.value {
+        Value::Plain(value) => value.to_string(),
+        Value::Map(_) => String::new(),
+    };
+    if !PROVIDERS.contains(&name.as_str()) {
+        if let Some(source) = source_of(&provider.origin.layer, agent, factory) {
+            findings.push(unknown_provider(
+                source,
+                &name,
+                provider.origin.range.clone(),
+            ));
+        }
+        return findings;
+    }
+
+    let Some(limits) = effective.get("limits") else {
+        return findings;
+    };
+    let Value::Map(limits) = &limits.value else {
+        return findings;
+    };
+    for limit in limits {
+        if limit.origin.layer == Layer::Builtin || is_none(&limit.value) {
+            continue;
+        }
+        if limit_support(&name, &limit.key) != Some(Support::Unsupported) {
+            continue;
+        }
+        let Some(source) = source_of(&limit.origin.layer, agent, factory) else {
+            continue;
+        };
+        findings.push(
+            source
+                .finding(
+                    &codes::MW0415,
+                    format!("`{name}` cannot enforce `limits.{}`", limit.key),
+                    limit.origin.range.clone(),
+                )
+                .help(format!(
+                    "remove `{}`, or choose a provider that enforces it; `claude-code-action` enforces every limit",
+                    limit.key
+                )),
+        );
+    }
+    findings
+}
+
+fn source_of<'a>(
+    layer: &Layer,
+    agent: &'a AgentFile,
+    factory: Option<&'a FactoryFile>,
+) -> Option<&'a Source> {
+    match layer {
+        Layer::Agent => Some(&agent.source),
+        Layer::Defaults | Layer::Profile(_) => factory.map(|factory| &factory.source),
+        Layer::Builtin => None,
+    }
+}
+
+fn is_none(value: &Value) -> bool {
+    matches!(value, Value::Plain(crate::inherit::Plain::Text(text)) if text == "none")
+}
+
+fn unknown_provider(source: &Source, name: &str, range: Range<usize>) -> Diagnostic {
+    let summary = if LATER_PROVIDERS.contains(&name) {
+        format!("`{name}` is not built into this version of mw")
+    } else {
+        format!("`{name}` is not an adapter")
+    };
+    source
+        .finding(&codes::MW0424, summary, range)
+        .help(format!("use one of: {}", PROVIDERS.join(", ")))
+}

@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: `max` must be a whole number
+ --> .millwright/agents/coder.md:6:19
+  |
+6 |   comment: { max: many }
+  |                   ^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`

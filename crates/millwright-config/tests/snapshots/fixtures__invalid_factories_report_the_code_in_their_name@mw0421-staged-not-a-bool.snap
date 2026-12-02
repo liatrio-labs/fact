@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: `staged` must be true or false
+ --> .millwright/agents/coder.md:6:22
+  |
+6 |   comment: { staged: sometimes }
+  |                      ^^^^^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `mw explain MW0421`

@@ -81,6 +81,7 @@ fn origin(layer: Layer) -> Origin {
         path: "f.md".to_owned(),
         line: 1,
         column: 1,
+        range: 0..0,
     }
 }
 

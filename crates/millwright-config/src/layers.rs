@@ -9,6 +9,7 @@ use std::ops::Range;
 use millwright_diag::{Diagnostic, Severity, codes};
 
 use crate::agent::AgentFile;
+use crate::capability;
 use crate::discover::is_markdown;
 use crate::factory::{self, FACTORY_FILE, FactoryFile};
 use crate::frontmatter::{self, Split, SplitError};
@@ -116,6 +117,7 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
     for agent in &agents {
         let settings = inherit::effective(agent, factory.as_ref());
         findings.extend(required(agent, &settings));
+        findings.extend(capability::check(agent, factory.as_ref(), &settings));
         effective.push(settings);
     }
     resolved(files, findings, effective)

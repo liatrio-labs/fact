@@ -6,7 +6,7 @@ defaults:
   model: sonnet
   tools: [Read, Grep]
   context: [task]
-  limits: { timeout: 20m, max-turns: 40 }
+  limits: { timeout: 20m }
 profiles:
   claude:
     provider: claude-code-action
