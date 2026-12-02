@@ -1,2 +1,4 @@
-error: `mw plan` is not yet implemented
-  = help: mw v0.1 is built one slice at a time; see docs/roadmap.md
+error[MW0002]: `mw plan` is not yet implemented
+ |
+ = help: mw v0.1 is built one slice at a time; see docs/roadmap.md
+ = help: for the long form, run `mw explain MW0002`

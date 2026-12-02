@@ -1,0 +1,10 @@
+---
+source: crates/millwright-diag/tests/renderers.rs
+expression: "human(&remote_error(), Style::Plain)"
+---
+error[MW1103]: the factory app cannot add labels to acme/web
+ |
+ = note: at stage review, item #36: POST /repos/acme/web/issues/36/labels
+ = note: GitHub answered 403 "Resource not accessible by integration"
+ = help: run `mw plan` to see the permission change, then `mw apply`
+ = help: for the long form, run `mw explain MW1103`

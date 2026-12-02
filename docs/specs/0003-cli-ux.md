@@ -401,7 +401,7 @@ Plans the deletion of every resource in the inventory and every generated file, 
 
 Every error has:
 
-1. A stable code. `MW0xxx` for agent files and usage, `MW1xxx` for coordination, repository, and event adapters, `MW2xxx` for agent adapters, `MW-Sxxx` for security lint.
+1. A stable code. `MW0xxx` for agent files and usage (`MW000x` is reserved for usage and command errors: `MW0001` unknown code, `MW0002` command not yet implemented, `MW0003` internal error), `MW1xxx` for coordination, repository, and event adapters, `MW2xxx` for agent adapters, `MW-Sxxx` for security lint.
 2. A one-line summary in plain words: what went wrong, not what the code was doing.
 3. Where: a source snippet with a span in the right file for agent-file errors; the resource address and API call for remote errors.
 4. Why, when it is not obvious (`note:`).

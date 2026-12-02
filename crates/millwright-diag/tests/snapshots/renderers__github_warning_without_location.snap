@@ -1,0 +1,5 @@
+---
+source: crates/millwright-diag/tests/renderers.rs
+expression: github(&cycle_warning())
+---
+::warning title=MW0412::trigger cycle coder → reviewer → coder has an agent without team-set limits%0Anote: reviewer.md and _factory.md set no `limits`; built-in defaults apply%0Ahelp: set `limits` in reviewer.md, or `defaults.limits` in _factory.md

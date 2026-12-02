@@ -8,12 +8,9 @@
 use std::io::{self, Stderr, Stdout, Write};
 
 use anstream::AutoStream;
-use anstyle::{AnsiColor, Style};
+use millwright_diag::{Diagnostic, Style, human};
 
 use crate::cli::ColorWhen;
-
-const ERROR: Style = AnsiColor::Red.on_default().bold();
-const HINT: Style = Style::new().bold();
 
 /// The output streams of one `mw` run.
 #[derive(Debug)]
@@ -47,24 +44,15 @@ impl<O: Write, E: Write> Output<O, E> {
     }
 
     /// Print a result line on stdout.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no stub prints a result yet; `validate` is the first"
-        )
-    )]
     pub(crate) fn result(&mut self, line: &str) {
         // A closed pipe (for example `mw plan | head`) is not an error worth reporting.
         writeln!(self.out, "{line}").ok();
     }
 
-    /// Print an error on stderr: what went wrong, then one `help:` line for each fix.
-    pub(crate) fn error(&mut self, summary: &str, help: &[&str]) {
-        writeln!(self.err, "{ERROR}error{ERROR:#}: {summary}").ok();
-        for line in help {
-            writeln!(self.err, "  = {HINT}help{HINT:#}: {line}").ok();
-        }
+    /// Print a diagnostic on stderr. It is always rendered with styling; `anstream` strips
+    /// the styling when the stream is not a terminal or color is off.
+    pub(crate) fn diagnostic(&mut self, diagnostic: &Diagnostic) {
+        writeln!(self.err, "{}", human(diagnostic, Style::Styled)).ok();
     }
 }
 
@@ -78,6 +66,8 @@ fn anstream_choice(color: ColorWhen) -> anstream::ColorChoice {
 
 #[cfg(test)]
 mod tests {
+    use millwright_diag::codes;
+
     use super::*;
 
     fn captured(color: ColorWhen) -> Output<AutoStream<Vec<u8>>, AutoStream<Vec<u8>>> {
@@ -92,15 +82,20 @@ mod tests {
         String::from_utf8(stream.into_inner()).unwrap_or_default()
     }
 
+    fn sample() -> Diagnostic {
+        Diagnostic::new(&codes::MW0002, "`mw plan` is not yet implemented")
+            .help("see docs/roadmap.md")
+    }
+
     #[test]
-    fn error_writes_summary_and_help_to_stderr_only() {
+    fn diagnostic_writes_to_stderr_only() {
         let mut output = captured(ColorWhen::Never);
-        output.error("`mw plan` is not yet implemented", &["see docs/roadmap.md"]);
+        output.diagnostic(&sample());
         assert_eq!(text(output.out), "");
-        assert_eq!(
-            text(output.err),
-            "error: `mw plan` is not yet implemented\n  = help: see docs/roadmap.md\n"
-        );
+        let rendered = text(output.err);
+        assert!(rendered.starts_with("error[MW0002]: `mw plan` is not yet implemented\n"));
+        assert!(rendered.contains("= help: see docs/roadmap.md\n"));
+        assert!(rendered.contains("mw explain MW0002"));
     }
 
     #[test]
@@ -114,14 +109,14 @@ mod tests {
     #[test]
     fn color_never_strips_styling() {
         let mut output = captured(ColorWhen::Never);
-        output.error("boom", &[]);
+        output.diagnostic(&sample());
         assert!(!text(output.err).contains('\u{1b}'));
     }
 
     #[test]
     fn color_always_keeps_styling_and_the_word_error() {
         let mut output = captured(ColorWhen::Always);
-        output.error("boom", &[]);
+        output.diagnostic(&sample());
         let rendered = text(output.err);
         assert!(rendered.contains('\u{1b}'));
         assert!(rendered.contains("error"));

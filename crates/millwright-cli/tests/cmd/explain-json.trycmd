@@ -1,0 +1,12 @@
+```console
+$ mw --json explain MW-S009
+{
+  "schema": "mw.explain/v1",
+  "mw_version": "0.0.3",
+  "code": "MW-S009",
+  "severity": "warning",
+  "title": "default branch has no rule that requires pull requests",
+  "explain": "The default branch has no branch protection or ruleset that requires pull requests. Agents push only to `mw/*` branches by instruction, so GitHub must enforce the rest. Add a ruleset that requires pull requests on the default branch."
+}
+
+```

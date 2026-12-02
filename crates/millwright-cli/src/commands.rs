@@ -1,21 +1,34 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
-use crate::cli::Command;
+use crate::cli::{Command, GlobalArgs};
+use crate::explain;
 use crate::output::Output;
 use std::io::Write;
+
+use millwright_diag::{Diagnostic, codes};
 
 /// Exit code of a command that has no implementation yet (spec 0003, exit code 1).
 const NOT_IMPLEMENTED: u8 = 1;
 
 /// Run one command and return the process exit code.
-pub(crate) fn run<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
-    not_implemented(command, output)
+pub(crate) fn run<O: Write, E: Write>(
+    command: &Command,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    match command {
+        Command::Explain(args) => explain::run(args, global.json, output),
+        _ => not_implemented(command, output),
+    }
 }
 
 fn not_implemented<O: Write, E: Write>(command: &Command, output: &mut Output<O, E>) -> u8 {
-    output.error(
-        &format!("`mw {}` is not yet implemented", command.path()),
-        &["mw v0.1 is built one slice at a time; see docs/roadmap.md"],
+    output.diagnostic(
+        &Diagnostic::new(
+            &codes::MW0002,
+            format!("`mw {}` is not yet implemented", command.path()),
+        )
+        .help("mw v0.1 is built one slice at a time; see docs/roadmap.md"),
     );
     NOT_IMPLEMENTED
 }
@@ -36,7 +49,7 @@ mod tests {
         };
         let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
         let mut output = Output::new(plain(), plain());
-        let code = run(&cli.command, &mut output);
+        let code = run(&cli.command, &cli.global, &mut output);
         assert_eq!(code, NOT_IMPLEMENTED);
         String::from_utf8(output.into_parts().1.into_inner()).unwrap_or_default()
     }
@@ -63,7 +76,6 @@ mod tests {
             ("auth login github", "auth login"),
             ("auth status github", "auth status"),
             ("auth logout github", "auth logout"),
-            ("explain MW0402", "explain"),
             ("schema", "schema"),
             ("completions bash", "completions"),
             ("run stage coder", "run stage"),
@@ -75,7 +87,9 @@ mod tests {
             let args: Vec<&str> = std::iter::once("mw").chain(line.split(' ')).collect();
             let message = stub_message(&args);
             assert!(
-                message.starts_with(&format!("error: `mw {expected}` is not yet implemented\n")),
+                message.starts_with(&format!(
+                    "error[MW0002]: `mw {expected}` is not yet implemented\n"
+                )),
                 "{line}: {message}"
             );
         }
