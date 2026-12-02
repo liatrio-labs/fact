@@ -462,7 +462,7 @@ pub(crate) struct InitArgs {
 }
 
 /// Values of `mw init --template`.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Template {
     /// Plan, code, review, human merge.
     Standard,
@@ -473,21 +473,21 @@ pub(crate) enum Template {
 }
 
 /// Values of `mw init --tracker`.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Tracker {
     /// GitHub Issues.
     GithubIssues,
 }
 
 /// Values of `mw init --events`.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Events {
     /// GitHub Actions.
     GithubActions,
 }
 
 /// Values of `mw init --agent`.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum AgentProvider {
     /// Cursor.
     Cursor,
@@ -496,7 +496,7 @@ pub(crate) enum AgentProvider {
 }
 
 /// Values of `mw init --stage-marker`.
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum StageMarker {
     /// Labels on the task.
     Label,

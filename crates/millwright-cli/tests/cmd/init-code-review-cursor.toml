@@ -1,0 +1,4 @@
+bin.name = "mw"
+args = ["--repo", "acme/web", "init", "--no-input", "--dir", "factory", "--template", "code-review", "--agent", "claude", "--agent", "cursor"]
+status.code = 0
+fs.sandbox = true

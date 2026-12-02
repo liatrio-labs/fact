@@ -7,6 +7,7 @@ mod color;
 mod commands;
 mod explain;
 mod graph;
+mod init;
 mod output;
 mod policy;
 mod schema;
