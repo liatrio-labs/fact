@@ -330,14 +330,7 @@
       ]
     },
     "defaults": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Defaults"
-        },
-        {
-          "type": "null"
-        }
-      ],
+      "$ref": "#/$defs/Defaults",
       "description": "Agent settings that every agent file inherits."
     },
     "events": {
@@ -357,14 +350,7 @@
       ]
     },
     "limits": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/FactoryLimits"
-        },
-        {
-          "type": "null"
-        }
-      ],
+      "$ref": "#/$defs/FactoryLimits",
       "description": "Factory-wide limits."
     },
     "name": {
@@ -375,20 +361,10 @@
     },
     "profiles": {
       "additionalProperties": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/Profile"
-          },
-          {
-            "type": "null"
-          }
-        ]
+        "$ref": "#/$defs/Profile"
       },
       "description": "Named sets of agent settings that an agent file selects with `profile`.",
-      "type": [
-        "object",
-        "null"
-      ]
+      "type": "object"
     },
     "repository": {
       "default": null,

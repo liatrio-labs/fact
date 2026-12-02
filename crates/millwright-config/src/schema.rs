@@ -175,6 +175,25 @@ fn open_list(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": ["array", "null"] })
 }
 
+fn factory_limits(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<FactoryLimits>()
+}
+
+fn factory_defaults(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<Defaults>()
+}
+
+fn profiles(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = json_schema!({ "type": "object" });
+    if let Some(object) = schema.as_object_mut() {
+        object.insert(
+            "additionalProperties".to_owned(),
+            generator.subschema_for::<Profile>().to_value(),
+        );
+    }
+    schema
+}
+
 fn trigger(_: &mut SchemaGenerator) -> Schema {
     let edge = format!(r"^[a-z][a-z0-9-]{{0,23}}\.{OUTCOME_PATTERN}$");
     let one = json_schema!({
@@ -417,11 +436,17 @@ pub struct FactoryFrontmatter {
     #[serde(default)]
     pub identities: Option<BTreeMap<String, Value>>,
     /// Factory-wide limits.
+    #[schemars(schema_with = "factory_limits")]
+    #[serde(default)]
     pub limits: Option<FactoryLimits>,
     /// Agent settings that every agent file inherits.
+    #[schemars(schema_with = "factory_defaults")]
+    #[serde(default)]
     pub defaults: Option<Defaults>,
     /// Named sets of agent settings that an agent file selects with `profile`.
-    pub profiles: Option<BTreeMap<String, Option<Profile>>>,
+    #[schemars(schema_with = "profiles")]
+    #[serde(default)]
+    pub profiles: Option<BTreeMap<String, Profile>>,
     /// Security lint settings and risk acceptances.
     #[schemars(schema_with = "open_object")]
     #[serde(default)]

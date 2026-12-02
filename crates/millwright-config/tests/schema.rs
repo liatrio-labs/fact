@@ -161,3 +161,21 @@ fn the_schemas_reject_what_the_spec_calls_out() {
         "description: Do it.\ntrigger: { command: \"/mw approve\" }\n"
     ));
 }
+
+#[test]
+fn the_factory_schema_rejects_null_sections() {
+    let factory = validator(Kind::Factory).expect("the schema compiles");
+    let valid = |text: &str| {
+        let value: Value = serde_saphyr::from_str(text).expect("the YAML parses");
+        factory.is_valid(&value)
+    };
+    let base = "version: 1\n";
+    assert!(valid(base));
+    assert!(valid(&format!(
+        "{base}defaults:\n  model: m\nlimits:\n  budget-per-day: 50usd\nprofiles:\n  worker:\n    model: m\n"
+    )));
+    assert!(!valid(&format!("{base}defaults: null\n")));
+    assert!(!valid(&format!("{base}limits: null\n")));
+    assert!(!valid(&format!("{base}profiles: null\n")));
+    assert!(!valid(&format!("{base}profiles:\n  worker: null\n")));
+}
