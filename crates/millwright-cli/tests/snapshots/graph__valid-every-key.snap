@@ -58,7 +58,7 @@ digraph millwright {
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {

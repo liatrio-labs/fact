@@ -24,7 +24,8 @@ coder: Do one job.
     limits.cooldown = 1m  (built-in)
     approval.after.wait-for = pr-merged  (.millwright/agents/coder.md:6:12, agent file)
 --- stderr
-warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr` output
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
  --> .millwright/agents/coder.md:6:12
   |
 6 |   after: { wait-for: pr-merged }
@@ -38,7 +39,8 @@ flowchart LR
   n_coder["coder<br/>Do one job."]
   t0(["intake"]) --> n_coder
 --- stderr
-warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr` output
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
  --> .millwright/agents/coder.md:6:12
   |
 6 |   after: { wait-for: pr-merged }
@@ -56,7 +58,8 @@ digraph millwright {
   "start:intake:coder" -> "stage:coder";
 }
 --- stderr
-warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr` output
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
  --> .millwright/agents/coder.md:6:12
   |
 6 |   after: { wait-for: pr-merged }
@@ -68,7 +71,7 @@ warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it 
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -138,7 +141,8 @@ $ mw graph --format json --settings  (exit 0)
   "edges": []
 }
 --- stderr
-warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr` output
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
  --> .millwright/agents/coder.md:6:12
   |
 6 |   after: { wait-for: pr-merged }

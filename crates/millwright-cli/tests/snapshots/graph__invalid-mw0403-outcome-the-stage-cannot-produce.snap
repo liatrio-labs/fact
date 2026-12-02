@@ -44,7 +44,8 @@ error[MW0403]: `planner` cannot end with `changes-requested`
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: `planner` can end with: done, failed, needs-info
-  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so
+          that it can end with `changes-requested`
   = help: for the long form, run `mw explain MW0403`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -61,7 +62,8 @@ error[MW0403]: `planner` cannot end with `changes-requested`
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: `planner` can end with: done, failed, needs-info
-  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so
+          that it can end with `changes-requested`
   = help: for the long form, run `mw explain MW0403`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -82,13 +84,14 @@ error[MW0403]: `planner` cannot end with `changes-requested`
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: `planner` can end with: done, failed, needs-info
-  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so
+          that it can end with `changes-requested`
   = help: for the long form, run `mw explain MW0403`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -224,5 +227,6 @@ error[MW0403]: `planner` cannot end with `changes-requested`
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: `planner` can end with: done, failed, needs-info
-  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so that it can end with `changes-requested`
+  = help: give `planner` a `review` output, or an `approval.after` with `wait-for: pr-approval`, so
+          that it can end with `changes-requested`
   = help: for the long form, run `mw explain MW0403`

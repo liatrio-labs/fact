@@ -60,7 +60,8 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
   |          ^^^^^^^^^^^^
   |
   = note: `coder.md` has the same trigger
-  = help: v1 has no parallel stages, so both would start on one task; give one of them a different trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
   = help: for the long form, run `mw explain MW0404`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -79,7 +80,8 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
   |          ^^^^^^^^^^^^
   |
   = note: `coder.md` has the same trigger
-  = help: v1 has no parallel stages, so both would start on one task; give one of them a different trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
   = help: for the long form, run `mw explain MW0404`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -102,13 +104,14 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
   |          ^^^^^^^^^^^^
   |
   = note: `coder.md` has the same trigger
-  = help: v1 has no parallel stages, so both would start on one task; give one of them a different trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
   = help: for the long form, run `mw explain MW0404`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -308,5 +311,6 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
   |          ^^^^^^^^^^^^
   |
   = note: `coder.md` has the same trigger
-  = help: v1 has no parallel stages, so both would start on one task; give one of them a different trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
   = help: for the long form, run `mw explain MW0404`

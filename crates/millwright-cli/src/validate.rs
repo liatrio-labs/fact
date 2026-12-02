@@ -12,7 +12,7 @@ use millwright_config::lint::{Accepted, Context, Visibility};
 use millwright_config::policy::{Facts, Version};
 use millwright_config::{Report, SourceFile, resolve_with};
 use millwright_diag::render::JsonDiagnostic;
-use millwright_diag::{Diagnostic, Severity, codes, github, json};
+use millwright_diag::{Diagnostic, Severity, code, codes, github, json};
 use serde::Serialize;
 
 use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat, VisibilityArg};
@@ -24,6 +24,8 @@ use crate::policy::{self, DiskCache, NoClient, Request, Status, Summary, World};
 const INVALID_DIRECTORY: u8 = 3;
 /// Exit code for a failure that is not a usage error.
 const RUNTIME: u8 = 1;
+/// Exit code for a usage mistake.
+const USAGE: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -97,6 +99,17 @@ pub(crate) fn run<O: Write, E: Write>(
         Err(flag) => return commands::not_implemented(&format!("mw validate {flag}"), output),
     };
 
+    if let Some(unknown) = args.rule.iter().find(|id| code::lookup(id).is_none()) {
+        let help = match code::suggest(unknown) {
+            Some(near) => format!("did you mean `{}`?", near.id),
+            None => "rules look like `MW0402` or `MW-S001`".to_owned(),
+        };
+        output.diagnostic(
+            &Diagnostic::new(&codes::MW0001, format!("unknown rule `{unknown}`")).help(help),
+        );
+        return USAGE;
+    }
+
     let started = Instant::now();
     let (label, report, policy, accepted) = match find(global) {
         Ok(found) => {
@@ -117,6 +130,7 @@ pub(crate) fn run<O: Write, E: Write>(
         ),
     };
 
+    let report = only_rules(report, &args.rule);
     let report = if args.strict { strict(report) } else { report };
 
     match format {
@@ -207,8 +221,6 @@ pub(crate) fn find(global: &GlobalArgs) -> Result<Discovered, (String, Box<Diagn
 fn unsupported_flag(args: &ValidateArgs) -> Option<&'static str> {
     if args.locked {
         Some("--locked")
-    } else if !args.rule.is_empty() {
-        Some("--rule")
     } else if args.watch {
         Some("--watch")
     } else {
@@ -326,6 +338,19 @@ fn print_json<O: Write, E: Write>(
     let text = serde_json::to_string_pretty(&document)?;
     output.result(&text);
     Ok(())
+}
+
+/// Keeps the findings of the named rules. No rules keeps every finding. Every layer still runs,
+/// because a later layer needs the facts of the earlier ones.
+fn only_rules(mut report: Report, rules: &[String]) -> Report {
+    if !rules.is_empty() {
+        report.findings.retain(|finding| {
+            rules
+                .iter()
+                .any(|rule| finding.code().id.eq_ignore_ascii_case(rule))
+        });
+    }
+    report
 }
 
 /// Under `--strict` a warning fails the run, so it is shown and counted as the error it is.

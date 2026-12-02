@@ -95,7 +95,7 @@ pub(crate) struct GlobalArgs {
     #[arg(long, env = "MW_NO_INPUT", value_parser = BoolishValueParser::new(), global = true)]
     pub(crate) no_input: bool,
 
-    /// Make no network requests. Commands that need the network exit 7.
+    /// Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those steps.
     #[arg(long, env = "MW_OFFLINE", value_parser = BoolishValueParser::new(), global = true)]
     pub(crate) offline: bool,
 
@@ -523,7 +523,7 @@ pub(crate) struct ValidateArgs {
     #[arg(long)]
     pub(crate) ignore_policy: bool,
 
-    /// Run one rule. Repeatable.
+    /// Show only the findings of this rule, such as MW0402 or MW-S001. Repeatable.
     #[arg(long, value_name = "ID")]
     pub(crate) rule: Vec<String>,
 

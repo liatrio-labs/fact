@@ -30,7 +30,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `--json` | | Machine-readable output on stdout. Implies `--no-input`. |
 | `--color <auto\|always\|never>` | `NO_COLOR`, `CLICOLOR_FORCE` | Color control. |
 | `--no-input` | `MW_NO_INPUT`, `CI` | Never prompt. |
-| `--offline` | `MW_OFFLINE` | Make no network requests. Commands that need the network fail with exit code `7`; `validate` uses the cached org policy. |
+| `--offline` | `MW_OFFLINE` | Make no network requests. Commands that cannot work without the network fail with exit code `7`. `validate` uses the cached org policy, and `doctor` skips its network checks and exits `0` (see below). |
 | `-y, --yes` | | Answer yes to confirmations. |
 | `-q, --quiet` | | Only errors and results. |
 | `-v, --verbose` (repeatable) | `MW_LOG` | More detail on stderr. `-vv` includes HTTP request lines (never bodies or headers with credentials). `MW_LOG` takes a `tracing` filter. |
@@ -117,7 +117,7 @@ Behavior:
 
 ### `mw validate`
 
-Flags: `--strict` (warnings are errors: each warning is shown as an error, counted as an error, and exits 3), `--locked` (fail if `millwright.lock` does not match the files), `--policy <repo>//<path>[@ref]|<file>` (use this policy instead of the owner's default), `--ignore-policy` (skip the policy layer; the required check still fails), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)), `--visibility <public|private|internal>` (the visibility of the repository, for the security lint; offline, mw does not ask the code host, so without it the lint treats the repository as private, the cautious reading).
+Flags: `--strict` (warnings are errors: each warning is shown as an error, counted as an error, and exits 3), `--locked` (fail if `millwright.lock` does not match the files), `--policy <repo>//<path>[@ref]|<file>` (use this policy instead of the owner's default), `--ignore-policy` (skip the policy layer; the required check still fails), `--rule <id>` (show only the findings of one rule, such as `MW0402` or `MW-S001`; repeatable; every layer still runs, because a later layer needs the facts of the earlier ones, and an unknown id exits `2`), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)), `--visibility <public|private|internal>` (the visibility of the repository, for the security lint; offline, mw does not ask the code host, so without it the lint treats the repository as private, the cautious reading).
 
 Security findings print like any other. A risk the factory accepted under `security.accept` is not a finding: it prints as an `accepted risk: <rule> for <agent> until <date>: <reason>` hint, and `--format json` lists it under `accepted_risks`.
 

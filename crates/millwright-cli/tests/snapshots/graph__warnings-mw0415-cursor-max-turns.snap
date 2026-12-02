@@ -32,7 +32,8 @@ warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
 7 | limits: { max-turns: 10 }
   |           ^^^^^^^^^
   |
-  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
   = help: for the long form, run `mw explain MW0415`
 
 $ mw graph --format mermaid --settings  (exit 0)
@@ -46,7 +47,8 @@ warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
 7 | limits: { max-turns: 10 }
   |           ^^^^^^^^^
   |
-  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
   = help: for the long form, run `mw explain MW0415`
 
 $ mw graph --format dot --settings  (exit 0)
@@ -64,13 +66,14 @@ warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
 7 | limits: { max-turns: 10 }
   |           ^^^^^^^^^
   |
-  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
   = help: for the long form, run `mw explain MW0415`
 
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -153,5 +156,6 @@ warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
 7 | limits: { max-turns: 10 }
   |           ^^^^^^^^^
   |
-  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces every limit
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
   = help: for the long form, run `mw explain MW0415`

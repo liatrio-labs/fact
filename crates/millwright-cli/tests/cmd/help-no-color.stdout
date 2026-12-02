@@ -70,7 +70,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 

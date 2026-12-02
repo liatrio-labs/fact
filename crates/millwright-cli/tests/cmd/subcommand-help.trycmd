@@ -81,7 +81,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -121,7 +122,7 @@ Options:
           Skip the org policy layer. The required check still fails
 
       --rule <ID>
-          Run one rule. Repeatable
+          Show only the findings of this rule, such as MW0402 or MW-S001. Repeatable
 
       --format <FORMAT>
           Output format
@@ -181,7 +182,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -278,7 +280,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -362,7 +365,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -438,7 +442,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -521,7 +526,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -584,7 +590,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -650,7 +657,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -715,7 +723,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -776,7 +785,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -844,7 +854,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -906,7 +917,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -972,7 +984,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1034,7 +1047,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1101,7 +1115,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1172,7 +1187,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1235,7 +1251,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1297,7 +1314,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1364,7 +1382,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1433,7 +1452,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1501,7 +1521,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1570,7 +1591,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1635,7 +1657,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1709,7 +1732,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1782,7 +1806,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1849,7 +1874,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -1933,7 +1959,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -2001,7 +2028,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -2063,7 +2091,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -2129,7 +2158,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 
@@ -2190,7 +2220,8 @@ Global options:
           [env: MW_NO_INPUT=]
 
       --offline
-          Make no network requests. Commands that need the network exit 7
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
           
           [env: MW_OFFLINE=]
 

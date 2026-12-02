@@ -24,14 +24,16 @@ reviewer: Review it.
     limits.budget = 5usd  (built-in)
     limits.cooldown = 1m  (built-in)
 --- stderr
-warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
+warning[MW0408]: `reviewer` can request changes, but no agent is triggered by
+                 `reviewer.changes-requested`
  --> .millwright/agents/reviewer.md:6:3
   |
 6 |   review: { max: 1 }
   |   ^^^^^^
   |
   = note: an unhandled `changes-requested` fails the task with reason `unhandled-changes`
-  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what the review found
+  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what
+          the review found
   = help: for the long form, run `mw explain MW0408`
 
 $ mw graph --format mermaid --settings  (exit 0)
@@ -39,14 +41,16 @@ flowchart LR
   n_reviewer["reviewer<br/>Review it."]
   t0(["intake"]) --> n_reviewer
 --- stderr
-warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
+warning[MW0408]: `reviewer` can request changes, but no agent is triggered by
+                 `reviewer.changes-requested`
  --> .millwright/agents/reviewer.md:6:3
   |
 6 |   review: { max: 1 }
   |   ^^^^^^
   |
   = note: an unhandled `changes-requested` fails the task with reason `unhandled-changes`
-  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what the review found
+  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what
+          the review found
   = help: for the long form, run `mw explain MW0408`
 
 $ mw graph --format dot --settings  (exit 0)
@@ -58,20 +62,22 @@ digraph millwright {
   "start:intake:reviewer" -> "stage:reviewer";
 }
 --- stderr
-warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
+warning[MW0408]: `reviewer` can request changes, but no agent is triggered by
+                 `reviewer.changes-requested`
  --> .millwright/agents/reviewer.md:6:3
   |
 6 |   review: { max: 1 }
   |   ^^^^^^
   |
   = note: an unhandled `changes-requested` fails the task with reason `unhandled-changes`
-  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what the review found
+  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what
+          the review found
   = help: for the long form, run `mw explain MW0408`
 
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -143,12 +149,14 @@ $ mw graph --format json --settings  (exit 0)
   "edges": []
 }
 --- stderr
-warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
+warning[MW0408]: `reviewer` can request changes, but no agent is triggered by
+                 `reviewer.changes-requested`
  --> .millwright/agents/reviewer.md:6:3
   |
 6 |   review: { max: 1 }
   |   ^^^^^^
   |
   = note: an unhandled `changes-requested` fails the task with reason `unhandled-changes`
-  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what the review found
+  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what
+          the review found
   = help: for the long form, run `mw explain MW0408`

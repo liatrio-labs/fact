@@ -1,6 +1,6 @@
 ---
 source: crates/millwright-cli/tests/graph.rs
-expression: "every_format(&fixture(\"invalid\", &case))"
+expression: drawn
 ---
 $ mw graph --format text --settings  (exit 3)
 --- stderr
@@ -10,7 +10,8 @@ error[MW0413]: `description` must be one line
 3 |   Implement the approved spec
   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: join the text into one line of at most 120 characters; `intent` holds the longer explanation
+  = help: join the text into one line of at most 120 characters; `intent` holds the longer
+          explanation
   = help: for the long form, run `mw explain MW0413`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -21,7 +22,8 @@ error[MW0413]: `description` must be one line
 3 |   Implement the approved spec
   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: join the text into one line of at most 120 characters; `intent` holds the longer explanation
+  = help: join the text into one line of at most 120 characters; `intent` holds the longer
+          explanation
   = help: for the long form, run `mw explain MW0413`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -32,7 +34,8 @@ error[MW0413]: `description` must be one line
 3 |   Implement the approved spec
   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: join the text into one line of at most 120 characters; `intent` holds the longer explanation
+  = help: join the text into one line of at most 120 characters; `intent` holds the longer
+          explanation
   = help: for the long form, run `mw explain MW0413`
 
 $ mw graph --format json --settings  (exit 3)
@@ -43,5 +46,6 @@ error[MW0413]: `description` must be one line
 3 |   Implement the approved spec
   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: join the text into one line of at most 120 characters; `intent` holds the longer explanation
+  = help: join the text into one line of at most 120 characters; `intent` holds the longer
+          explanation
   = help: for the long form, run `mw explain MW0413`

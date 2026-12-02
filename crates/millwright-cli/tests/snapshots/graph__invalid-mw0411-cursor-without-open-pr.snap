@@ -27,7 +27,8 @@ error[MW0411]: `cursor` agent `coder` has no `open-pr` output
 3 | provider: cursor
   | ^^^^^^^^
   |
-  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push must be a declared write
+  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push
+          must be a declared write
   = help: add `outputs: { open-pr: { max: 1 } }` to `coder.md`, or choose `claude-code-action`
   = help: for the long form, run `mw explain MW0411`
 
@@ -42,7 +43,8 @@ error[MW0411]: `cursor` agent `coder` has no `open-pr` output
 3 | provider: cursor
   | ^^^^^^^^
   |
-  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push must be a declared write
+  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push
+          must be a declared write
   = help: add `outputs: { open-pr: { max: 1 } }` to `coder.md`, or choose `claude-code-action`
   = help: for the long form, run `mw explain MW0411`
 
@@ -61,14 +63,15 @@ error[MW0411]: `cursor` agent `coder` has no `open-pr` output
 3 | provider: cursor
   | ^^^^^^^^
   |
-  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push must be a declared write
+  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push
+          must be a declared write
   = help: add `outputs: { open-pr: { max: 1 } }` to `coder.md`, or choose `claude-code-action`
   = help: for the long form, run `mw explain MW0411`
 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.11",
+  "mw_version": "0.0.12",
   "directory": ".millwright/agents",
   "stages": [
     {
@@ -138,6 +141,7 @@ error[MW0411]: `cursor` agent `coder` has no `open-pr` output
 3 | provider: cursor
   | ^^^^^^^^
   |
-  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push must be a declared write
+  = note: a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push
+          must be a declared write
   = help: add `outputs: { open-pr: { max: 1 } }` to `coder.md`, or choose `claude-code-action`
   = help: for the long form, run `mw explain MW0411`
