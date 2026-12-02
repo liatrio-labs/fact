@@ -241,3 +241,55 @@ fn a_span_in_an_inline_map_ends_at_the_value() {
     assert_eq!(location["column"], 22);
     assert_eq!(location["end_column"], 26);
 }
+
+#[test]
+fn a_bounded_review_loop_with_limits_is_clean() {
+    mw().current_dir(fixture("valid", "review-loop"))
+        .arg("validate")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 0 warnings in 4 files (",
+        ))
+        .stderr("");
+}
+
+#[test]
+fn a_misspelled_trigger_names_the_closest_agent() {
+    mw().current_dir(fixture("invalid", "mw0402-unknown-agent"))
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "error[MW0402]: unknown agent `planer` in trigger",
+        ))
+        .stderr(predicate::str::contains(
+            "did you mean `planner.done`? (.millwright/agents/planner.md)",
+        ));
+}
+
+#[test]
+fn a_cycle_without_max_loops_fails_and_names_the_cycle() {
+    mw().current_dir(fixture("invalid", "mw0406-cycle-without-max-loops"))
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(
+            "trigger cycle coder → reviewer → coder has no `max-loops`",
+        ));
+}
+
+#[test]
+fn a_cycle_without_team_set_limits_warns_and_strict_fails() {
+    mw().current_dir(fixture("warnings", "mw0412-cycle-without-limits"))
+        .arg("validate")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with(
+            "validate: 0 errors, 2 warnings in 3 files (",
+        ));
+    mw().current_dir(fixture("warnings", "mw0412-cycle-without-limits"))
+        .args(["validate", "--strict"])
+        .assert()
+        .code(3);
+}

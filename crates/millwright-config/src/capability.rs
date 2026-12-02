@@ -7,7 +7,9 @@ use millwright_diag::{Diagnostic, codes};
 
 use crate::agent::AgentFile;
 use crate::factory::FactoryFile;
-use crate::inherit::{EffectiveAgent, Layer, Value};
+use crate::graph::output_entry;
+use crate::inherit::{EffectiveAgent, Layer, Plain, Value};
+use crate::shape::key_range;
 use crate::source::Source;
 
 /// How far a provider enforces a limit.
@@ -96,7 +98,70 @@ pub fn check(
     findings
 }
 
-fn source_of<'a>(
+/// What an agent needs from its provider, which `MW0411` rejects when the provider cannot give
+/// it: a Cursor agent needs an `open-pr` output, and Cursor cannot restrict `tools`.
+#[must_use]
+pub fn needs(
+    agent: &AgentFile,
+    factory: Option<&FactoryFile>,
+    effective: &EffectiveAgent,
+) -> Vec<Diagnostic> {
+    let mut findings = Vec::new();
+    let Some(provider) = effective.get("provider") else {
+        return findings;
+    };
+    let Value::Plain(Plain::Text(name)) = &provider.value else {
+        return findings;
+    };
+    if name != "cursor" {
+        return findings;
+    }
+
+    if output_entry(agent, "open-pr").is_none() {
+        let range = agent
+            .entries
+            .iter()
+            .find(|entry| entry.key.value == "outputs")
+            .map_or_else(
+                || provider.origin.range.clone(),
+                |entry| key_range(&agent.source, entry),
+            );
+        let file = agent.source.path.rsplit('/').next().unwrap_or_default();
+        if let Some(source) = source_of(&Layer::Agent, agent, factory) {
+            findings.push(
+                source
+                    .finding(
+                        &codes::MW0411,
+                        format!("`cursor` agent `{}` has no `open-pr` output", agent.id),
+                        range,
+                    )
+                    .note("a Cursor agent can always push to its `mw/` branch, and mw cannot stop it, so the push must be a declared write")
+                    .help(format!(
+                        "add `outputs: {{ open-pr: {{ max: 1 }} }}` to `{file}`, or choose `claude-code-action`"
+                    )),
+            );
+        }
+    }
+
+    if let Some(tools) = effective.get("tools")
+        && matches!(tools.origin.layer, Layer::Agent | Layer::Profile(_))
+        && let Some(source) = source_of(&tools.origin.layer, agent, factory)
+    {
+        findings.push(
+            source
+                .finding(
+                    &codes::MW0411,
+                    "`cursor` cannot restrict `tools`",
+                    tools.origin.range.clone(),
+                )
+                .note("the Cloud Agents API has no tool allowlist")
+                .help("remove `tools`, or choose `claude-code-action`, which can restrict tools"),
+        );
+    }
+    findings
+}
+
+pub(crate) fn source_of<'a>(
     layer: &Layer,
     agent: &'a AgentFile,
     factory: Option<&'a FactoryFile>,

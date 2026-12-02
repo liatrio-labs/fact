@@ -12,6 +12,7 @@ use crate::node::{Entry, Node};
 use crate::outputs;
 use crate::parse::position;
 use crate::source::Source;
+use crate::trigger;
 
 /// The longest `description`, in characters.
 pub const DESCRIPTION_LIMIT: usize = 120;
@@ -34,6 +35,7 @@ pub fn check(agent: &AgentFile) -> Vec<Diagnostic> {
             "limits" => check_limits(&agent.source, entry, &mut findings),
             "profile" => check_text(&agent.source, entry, &mut findings),
             "outputs" => outputs::check(&agent.source, entry, &mut findings),
+            "trigger" => findings.extend(trigger::parse(&agent.source, entry).findings),
             key if keys::is_agent_key(key) || keys::is_ignored(key) => {}
             _ => check_unknown(agent, entry, &mut findings),
         }

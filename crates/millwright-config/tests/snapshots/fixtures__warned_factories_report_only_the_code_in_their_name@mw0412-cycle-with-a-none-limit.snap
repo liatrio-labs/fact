@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+warning[MW0412]: trigger cycle reviewer → coder → reviewer has `limits.budget: none` in `reviewer`
+ --> .millwright/agents/reviewer.md:7:11
+  |
+7 | limits: { budget: none }
+  |           ^^^^^^
+  |
+  = help: set a real value; a cycle of agents that run unbounded can spend without end
+  = help: for the long form, run `mw explain MW0412`

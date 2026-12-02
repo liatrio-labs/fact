@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0406]: trigger cycle loop → loop has no `max-loops`
+ --> .millwright/agents/loop.md:4:19
+  |
+4 | trigger: [intake, loop.done]
+  |                   ^^^^^^^^^
+  |
+  = note: the cycle runs through `loop.done` starting `loop`
+  = help: bound one edge: in `loop.md`, write that trigger as `{ on: loop.done, max-loops: 3 }`
+  = help: for the long form, run `mw explain MW0406`

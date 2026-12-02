@@ -3,7 +3,7 @@
 # millwright
 Define your software factory as code.
 
-> **Status: pre-alpha.** This repository holds the design. The `mw` binary has its full command tree (`mw --help`), `mw explain <code>`, and `mw validate` for the agent files and `_factory.md` (layers 1 to 4). Every other command is a stub that exits `1` until its slice lands. See [docs/roadmap.md](docs/roadmap.md) and the [PR/FAQ](docs/prfaq.md).
+> **Status: pre-alpha.** This repository holds the design. The `mw` binary has its full command tree (`mw --help`), `mw explain <code>`, and `mw validate` for the agent files, `_factory.md`, and the flow graph (layers 1 to 5). Every other command is a stub that exits `1` until its slice lands. See [docs/roadmap.md](docs/roadmap.md) and the [PR/FAQ](docs/prfaq.md).
 
 Every team that puts coding agents into its delivery loop ends up hand-wiring the same parts: a tracker state or label that starts work, jobs that call agents, a bot identity so one step can trigger the next, a prompt per step, a review gate, and some way to see what is in flight. The wiring ends up spread across tracker settings, CI configuration, vendor dashboards, and secrets, and nobody can review it as one change.
 

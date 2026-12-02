@@ -533,14 +533,14 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0401` | Exactly one agent file has `trigger: intake`. |
 | `MW0402` | Every trigger names an existing agent id. Unknown ids get a did-you-mean (`planer.done`: did you mean `planner.done`?). |
 | `MW0403` | Every trigger names an outcome the source stage can produce, given its outputs and gates. |
-| `MW0404` | No two agent files are triggered by the same `<id>.<outcome>` (or both by `intake`). v1 has no parallel stages, so two stages would race on one task. |
-| `MW0405` | Every agent file is reachable from `intake`, or has a `command`, `event`, or `schedule` trigger. An unreachable file is an orphan. |
+| `MW0404` | No two agent files are triggered by the same `<id>.<outcome>`. v1 has no parallel stages, so two stages would race on one task. A second `intake` is reported once, as `MW0401`. |
+| `MW0405` | Every agent file is reachable by triggers from a stage that starts on its own (`intake`, or a `command`, `event`, or `schedule` trigger), or starts on its own. An unreachable file is an orphan. A trigger already reported as `MW0402` or `MW0403` is not reported again. |
 | `MW0406` | Every cycle (including a file that triggers itself) has at least one edge with `max-loops`. |
 | `MW0407` | Required fields are present after inheritance: `description`, `provider`, `trigger`, and a non-empty body. The error names the inheritance chain it checked. |
 | `MW0408` | Warning: an outcome that leads to an unhelpful ending (an unhandled `changes-requested`; a `pr-merged` approval with no `open-pr` output upstream). |
 | `MW0409` | File names: valid ids, no reserved `_` names except `_factory.md`, no case collisions; `name`, if present, equals the file name. |
 | `MW0410` | Unknown keys, and keys in the wrong file (factory keys in an agent file, agent keys at the top level of `_factory.md`). |
-| `MW0411` | Every capability a file needs (hook actions, `tools`, approval `wait-for`, output kinds, completion mode) is not `unsupported` by its adapter. |
+| `MW0411` | Every capability a file needs (hook actions, `tools`, approval `wait-for`, output kinds, completion mode) is not `unsupported` by its adapter. In this version: a Cursor agent needs an `open-pr` output, and `tools` set in an agent file or a profile is rejected on Cursor. The other capabilities arrive with the slices that validate them. |
 | `MW0412` | Warning: a trigger cycle where an agent has no team-set limits, or a limit set to `none`. |
 | `MW0413` | `description` is missing, longer than one line, or longer than 120 characters; `intent` is longer than 500 characters. |
 | `MW0414` | `outputs` is invalid: unknown kind or option (with did-you-mean), `max` outside 1 to 10 or above 1 on `open-pr`, an option the kind does not take (`labels` on `comment`, `draft` or `branch` off `open-pr`), `add-labels` without a `labels` allowlist, a `branch` that does not start with `mw/`, or `outputs` in `defaults` or a profile. |
@@ -553,7 +553,7 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0421` | A setting has the wrong type, such as a number where text is expected, or a frontmatter that is not a map of settings. |
 | `MW0422` | A duration or an amount does not match its grammar. Durations take one unit (`90m`, not `1h30m`); amounts take `usd` (`5usd`, `0.50usd`). |
 | `MW0423` | No factory directory was found from the working directory up to the repository root, or the directory cannot be read. |
-| `MW0424` | A setting has a value mw does not accept: `_factory.md` `version` is not `1`, `name` is not a valid factory name, or `provider` is not an adapter in this mw. |
+| `MW0424` | A setting has a value mw does not accept: `_factory.md` `version` is not `1`, `name` is not a valid factory name, `provider` is not an adapter in this mw, or a `trigger` is malformed (not `intake` or `<agent>.<outcome>`, `max-loops` below 1, a built-in `command`, an `event` v1 does not accept, a `schedule` without five fields). |
 
 The codes `MW0417` to `MW0424` cover the file and parse checks of layers 1 and 2, and the value checks of layer 3, which the frontmatter splitter, the YAML parser, and the grammars need before the rules above can run.
 

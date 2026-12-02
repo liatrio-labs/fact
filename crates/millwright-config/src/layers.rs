@@ -13,6 +13,7 @@ use crate::capability;
 use crate::discover::is_markdown;
 use crate::factory::{self, FACTORY_FILE, FactoryFile};
 use crate::frontmatter::{self, Split, SplitError};
+use crate::graph::{self, Graph, Stage};
 use crate::inherit::{self, EffectiveAgent};
 use crate::node::Entry;
 use crate::parse::{self, ParseError, Position};
@@ -68,6 +69,9 @@ pub struct Resolved {
     pub report: Report,
     /// The agents after inheritance, in file name order. Empty when a layer stopped the run.
     pub agents: Vec<EffectiveAgent>,
+    /// The flow graph, when the run got through layer 4. It is kept when the graph rules find
+    /// errors, so that a broken graph can still be drawn.
+    pub graph: Option<Graph>,
 }
 
 /// Validates the agent files and `_factory.md` of one factory directory.
@@ -82,7 +86,7 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
     let mut findings = Vec::new();
     let candidates = files_and_fences(files, &mut findings);
     if has_errors(&findings) {
-        return resolved(files, findings, Vec::new());
+        return resolved(files, findings, Vec::new(), None);
     }
 
     let factory = candidates
@@ -100,7 +104,7 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
         }
     }
     if has_errors(&findings) {
-        return resolved(files, findings, Vec::new());
+        return resolved(files, findings, Vec::new(), None);
     }
 
     if let Some(factory) = &factory {
@@ -110,7 +114,7 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
         findings.extend(shape::check(agent));
     }
     if has_errors(&findings) {
-        return resolved(files, findings, Vec::new());
+        return resolved(files, findings, Vec::new(), None);
     }
 
     let mut effective = Vec::new();
@@ -120,13 +124,29 @@ pub fn resolve(files: &[SourceFile]) -> Resolved {
         findings.extend(capability::check(agent, factory.as_ref(), &settings));
         effective.push(settings);
     }
-    resolved(files, findings, effective)
+
+    let mut graph = None;
+    if !has_errors(&findings) {
+        let stages: Vec<Stage<'_>> = agents
+            .iter()
+            .zip(&effective)
+            .map(|(agent, settings)| Stage::new(agent, settings))
+            .collect();
+        let (inferred, found) = graph::analyze(&stages, factory.as_ref());
+        findings.extend(found);
+        for (agent, settings) in agents.iter().zip(&effective) {
+            findings.extend(capability::needs(agent, factory.as_ref(), settings));
+        }
+        graph = Some(inferred);
+    }
+    resolved(files, findings, effective, graph)
 }
 
 fn resolved(
     files: &[SourceFile],
     findings: Vec<Diagnostic>,
     agents: Vec<EffectiveAgent>,
+    graph: Option<Graph>,
 ) -> Resolved {
     let agents = if has_errors(&findings) {
         Vec::new()
@@ -139,6 +159,7 @@ fn resolved(
             findings,
         },
         agents,
+        graph,
     }
 }
 
