@@ -36,7 +36,6 @@ $ mw graph --format mermaid --settings  (exit 0)
 flowchart LR
   n_coder["coder<br/>Do one job."]
   t0(["intake"]) --> n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 warning[MW0415]: `cursor` cannot enforce `limits.budget`
  --> .millwright/agents/_factory.md:5:13
@@ -68,7 +67,7 @@ warning[MW0415]: `cursor` cannot enforce `limits.budget`
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.8",
+  "mw_version": "0.0.9",
   "directory": ".millwright/agents",
   "stages": [
     {

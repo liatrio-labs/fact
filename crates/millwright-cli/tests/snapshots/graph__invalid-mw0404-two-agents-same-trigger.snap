@@ -71,7 +71,6 @@ flowchart LR
   t0(["intake"]) --> n_planner
   n_planner -->|"done"| n_coder
   n_planner -->|"done"| n_reviewer
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
  --> .millwright/agents/reviewer.md:4:10
@@ -109,7 +108,7 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.8",
+  "mw_version": "0.0.9",
   "directory": ".millwright/agents",
   "stages": [
     {

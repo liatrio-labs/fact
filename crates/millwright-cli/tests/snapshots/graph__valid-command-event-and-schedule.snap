@@ -97,7 +97,6 @@ flowchart LR
   t2(["command /mw triage"]) --> n_triage
   t3(["schedule 0 9 * * 1"]) --> n_weekly
   n_triage -->|"done"| n_report
-  classDef invalid stroke:#b00020,color:#b00020
 
 $ mw graph --format dot --settings  (exit 0)
 digraph millwright {
@@ -122,7 +121,7 @@ digraph millwright {
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.8",
+  "mw_version": "0.0.9",
   "directory": ".millwright/agents",
   "stages": [
     {

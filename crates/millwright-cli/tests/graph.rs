@@ -189,3 +189,21 @@ fn an_output_kind_without_max_allows_one_write() {
         "{document}"
     );
 }
+
+#[test]
+fn mermaid_declares_the_invalid_class_only_when_a_node_uses_it() {
+    let valid = mw()
+        .current_dir(fixture("valid", "minimal"))
+        .args(["graph", "--format", "mermaid"])
+        .output()
+        .expect("mw runs");
+    assert!(
+        !String::from_utf8_lossy(&valid.stdout).contains("classDef"),
+        "a graph with no unknown stage declares no class"
+    );
+    mw().current_dir(fixture("invalid", "mw0402-unknown-agent"))
+        .args(["graph", "--format", "mermaid"])
+        .assert()
+        .stdout(predicate::str::contains(":::invalid\n"))
+        .stdout(predicate::str::contains("classDef invalid "));
+}

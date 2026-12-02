@@ -4,6 +4,7 @@ use crate::cli::{Command, GlobalArgs};
 use crate::explain;
 use crate::graph;
 use crate::output::Output;
+use crate::schema;
 use crate::validate;
 use std::io::Write;
 
@@ -22,6 +23,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Validate(args) => validate::run(args, global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Graph(args) => graph::run(args, global, output),
+        Command::Schema(args) => schema::run(args, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -76,7 +78,6 @@ mod tests {
             ("auth login github", "auth login"),
             ("auth status github", "auth status"),
             ("auth logout github", "auth logout"),
-            ("schema", "schema"),
             ("completions bash", "completions"),
             ("run stage coder", "run stage"),
             ("run signal", "run signal"),

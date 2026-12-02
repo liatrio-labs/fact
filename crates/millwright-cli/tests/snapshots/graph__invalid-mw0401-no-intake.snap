@@ -30,7 +30,6 @@ $ mw graph --format mermaid --settings  (exit 3)
 flowchart LR
   n_coder["coder<br/>Do one job."]
   t0(["command /mw triage"]) --> n_coder
-  classDef invalid stroke:#b00020,color:#b00020
 --- stderr
 error[MW0401]: no agent file has `trigger: intake`
  |
@@ -54,7 +53,7 @@ error[MW0401]: no agent file has `trigger: intake`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.8",
+  "mw_version": "0.0.9",
   "directory": ".millwright/agents",
   "stages": [
     {

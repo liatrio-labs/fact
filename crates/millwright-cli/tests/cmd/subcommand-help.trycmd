@@ -1650,7 +1650,8 @@ Examples:
 $ mw schema --help
 Print the JSON Schema for agent files or _factory.md
 
-Usage: mw schema [OPTIONS] [KIND]
+Usage: mw schema <KIND>
+       mw schema --out <DIR>
 
 Arguments:
   [KIND]

@@ -1,0 +1,398 @@
+{
+  "$defs": {
+    "AgentLimits": {
+      "additionalProperties": false,
+      "description": "Per-run limits of one agent. A duration or an amount can be `none`, which lint flags.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "budget": {
+          "default": null,
+          "description": "Most spend for one run, for example `5usd`.",
+          "pattern": "^(\\d+(\\.\\d{1,2})?usd|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cooldown": {
+          "default": null,
+          "description": "Least time between two runs of this agent on the same task, for example `1m`.",
+          "pattern": "^(\\d+(s|m|h|d)|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max-turns": {
+          "default": null,
+          "description": "Most agent turns in one run.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout": {
+          "default": null,
+          "description": "Wall-clock time for the agent phase, for example `30m`.",
+          "pattern": "^(\\d+(s|m|h|d)|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "description": "Agent settings that every agent file inherits. `outputs` and the keys that belong to one\nagent (`name`, `description`, `intent`, `trigger`) are not allowed here.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "adapter": {
+          "default": null,
+          "description": "Settings that only the agent's adapter understands.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "approval": {
+          "default": null,
+          "description": "Human gates around the stage.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "auth": {
+          "default": null,
+          "description": "Credential references for the adapter. Never values.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "context": {
+          "default": null,
+          "description": "What the prompt may read beyond the task facts.",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hooks": {
+          "default": null,
+          "description": "Deterministic actions before and after the agent.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-run limits."
+        },
+        "mcp-servers": {
+          "default": null,
+          "description": "MCP servers.",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "Vendor model id, passed through.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "description": "The profile that agent files use when they name none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "default": null,
+          "description": "The agent adapter.",
+          "enum": [
+            "claude-code-action",
+            "cursor",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tool allowlist."
+        }
+      },
+      "type": "object"
+    },
+    "FactoryLimits": {
+      "additionalProperties": false,
+      "description": "Limits across all stages and tasks.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "budget-per-day": {
+          "default": null,
+          "description": "Most spend in one day, for example `50usd`.",
+          "pattern": "^(\\d+(\\.\\d{1,2})?usd|none)$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max-items-in-flight": {
+          "default": null,
+          "description": "Most tasks in the factory at once.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max-runs-per-day": {
+          "default": null,
+          "description": "Most runs in one day.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max-runs-per-item": {
+          "default": null,
+          "description": "Most runs for one task.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "description": "A named set of agent settings. A profile cannot select another profile.",
+      "patternProperties": {
+        "^x-": true
+      },
+      "properties": {
+        "adapter": {
+          "default": null,
+          "description": "Settings that only the agent's adapter understands.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "approval": {
+          "default": null,
+          "description": "Human gates around the stage.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "auth": {
+          "default": null,
+          "description": "Credential references for the adapter. Never values.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "context": {
+          "default": null,
+          "description": "What the prompt may read beyond the task facts.",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "hooks": {
+          "default": null,
+          "description": "Deterministic actions before and after the agent.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-run limits."
+        },
+        "mcp-servers": {
+          "default": null,
+          "description": "MCP servers.",
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "Vendor model id, passed through.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "default": null,
+          "description": "The agent adapter.",
+          "enum": [
+            "claude-code-action",
+            "cursor",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tool allowlist."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Frontmatter of `_factory.md`.",
+  "patternProperties": {
+    "^x-": true
+  },
+  "properties": {
+    "coordination": {
+      "default": null,
+      "description": "The tracker adapter and its settings.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults",
+      "description": "Agent settings that every agent file inherits."
+    },
+    "events": {
+      "default": null,
+      "description": "The event source adapter and its settings.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "identities": {
+      "default": null,
+      "description": "The identities mw acts as.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "limits": {
+      "$ref": "#/$defs/FactoryLimits",
+      "description": "Factory-wide limits."
+    },
+    "name": {
+      "default": null,
+      "description": "The factory name: lowercase letters, digits, and `-`, at most 32 characters.",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "type": "string"
+    },
+    "profiles": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Profile"
+      },
+      "description": "Named sets of agent settings that an agent file selects with `profile`.",
+      "type": "object"
+    },
+    "repository": {
+      "default": null,
+      "description": "The code host adapter and its settings.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "security": {
+      "default": null,
+      "description": "Security lint settings and risk acceptances.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "version": {
+      "description": "The format version. This mw reads `1`.",
+      "format": "uint64",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "millwright factory frontmatter",
+  "type": "object"
+}
