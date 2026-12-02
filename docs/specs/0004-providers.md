@@ -152,6 +152,18 @@ pub trait AgentProvider: Provider {
 }
 ```
 
+### Traits in code
+
+Slice 13 puts the neutral half of the traits in `crates/millwright-adapters` (`capability`, `model`, and `provider` modules). The code differs from the sketch in these ways:
+
+- `Provider` has `id`, `kind`, and `capabilities`, and a provided method `require(capability)`. `require` turns the declared level into `Ok`, `ProviderError::Manual`, or `ProviderError::Unsupported`. An adapter calls `require` before each operation that a capability covers. `requires` and `validate` come with the slices that need them.
+- `Reconcile::desired` takes no factory yet, `observe` takes no context, and `diff` is a free function in `model`. `diff` returns creates and updates only. It never returns a delete.
+- `CapabilitySet` must hold a level for each capability of its kind, and no other level. `CapabilitySet::new` rejects a table that does not.
+- `EventsPush` applies to repository adapters only.
+- `RepositoryProvider::open_pr` returns the open pull request of a branch if one exists. `CoordinationProvider::comment_trust` returns `Untrusted` for every comment when `intake.permission` is not available.
+- `AgentProvider::completion_from_event` is not in code yet.
+- The traits use `async fn` without a `Send` bound, because adapters are built in and run on one runtime. Tests run futures with `block_on`.
+
 Rules for adapter code:
 
 - `desired`, `diff`, `prepare`, `render`, `interpret`, and `completion_from_event` are pure and snapshot-tested.
