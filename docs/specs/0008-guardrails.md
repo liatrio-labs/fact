@@ -136,7 +136,7 @@ A waiver excuses one rule for one repository, or for one agent file in it. The p
 
 The policy sets the minimum, and a factory may only tighten it. A factory may set a lower budget, a narrower provider list, a stricter approval, or more limits than the policy requires. Nothing in a factory loosens a rule: policies are not layered, `_factory.md` has no key that overrides a rule, and only a waiver in the policy file lowers the floor.
 
-This matters most with a shared org-wide app ([0006](0006-identity-and-secrets.md#shared-org-wide-app)). Every factory in the organization mints tokens from the same app, so the platform team's policy is the one control they all share. For every factory that uses the shared app, the policy applies as the floor, whatever that factory's own settings say. A factory on the shared app still narrows each token to one repository and the permissions its job needs, so a factory's own settings can only make its tokens narrower than the app allows, never wider.
+This matters most with a shared org-wide app ([0006](0006-identity-and-secrets.md#shared-org-wide-app)). Every factory in the organization mints tokens from the same app, so the platform team's policy is the one control they all share. For every factory that uses the shared app and that the policy covers (see `applies-to`), the policy applies as the floor, whatever that factory's own settings say. A factory the policy does not cover has no floor from it; narrow `applies-to` with care, and use `mw audit` to find factories on the shared app that fall outside it. A factory on the shared app still narrows each token to one repository and the permissions its job needs, so a factory's own settings can only make its tokens narrower than the app allows, never wider.
 
 ## Where the policy lives
 
@@ -144,7 +144,7 @@ The policy lives in a repository the platform team controls. The code host adapt
 
 - **GitHub:** `millwright/policy.md` on the default branch of the owner's `.github` repository, for example `acme/.github/millwright/policy.md`. The `.github` repository is where organizations already keep shared community files and workflow templates.
 
-`mw validate`, `mw plan`, and `mw apply` look for the policy at that location automatically, or at `--policy <repo>//<path>[@ref]`. If no file exists there, no policy applies. If a file exists but the person running mw cannot read it, mw warns locally and continues; the required check (which can read it) still applies.
+`mw validate`, `mw plan`, and `mw apply` look for the policy at that location automatically, or at `--policy <repo>//<path>[@ref]` (or a local file path). mw caches the file by commit, so `--offline` and a short outage still evaluate the last policy it read; with no cache, `MW0502` applies. If no file exists there, no policy applies. If a file exists but the person running mw cannot read it, mw warns locally and continues; the required check (which can read it) still applies.
 
 Policies are not inherited or layered in v1: a factory is covered by at most one policy file, its owner's. A policy cannot set or change any factory setting. It only accepts or rejects.
 
@@ -204,7 +204,7 @@ It runs on a schedule in a platform repository with a read-only token and, with 
 
 ## Open questions
 
-None. Q-GR-1 (first rule set), Q-GR-2 to Q-GR-4 (moot under Option A), Q-GR-5 (`mw` version range), Q-GR-6 (waivers), and Q-GR-7 (shared app floor) are decided; see the [roadmap](../roadmap.md#decided). The one open question in the docs is [Q-VENDOR-WORKFLOWS](../roadmap.md#open-questions).
+None. Q-GR-1 (first rule set), Q-GR-5 (`mw` version range), Q-GR-6 (waivers), and Q-GR-7 (shared app floor) are decided; see the [roadmap](../roadmap.md#decided). Q-GR-2 to Q-GR-4 do not apply under policy as code. The one open question in the docs is [Q-VENDOR-WORKFLOWS](../roadmap.md#open-questions).
 
 ## What v0.1 does and does not do
 

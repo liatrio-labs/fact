@@ -31,7 +31,7 @@ millwright plans and applies changes to a team's tracker, code host, and event s
 
 ### Unit tests
 
-Pure functions get direct tests: the frontmatter splitter, each trigger form, duration and amount grammars, inheritance merge rules (`null` removes, maps merge, lists replace), each graph rule (`MW0401` to `MW0415`), each `outputs` check (kind, `max`, `labels`, branch template, factory-path diff), each limit check, the plan diff, both state machines (task status and stage phase), lock digests, and redaction of every known token shape.
+Pure functions get direct tests: the frontmatter splitter, each trigger form, duration and amount grammars, inheritance merge rules (`null` removes, maps merge, lists replace), each graph rule (`MW0401` to `MW0408`, `MW0411`, and `MW0412`), each `outputs` check (kind, `max`, `labels`, branch template, factory-path diff), each limit check, the plan diff, both state machines (task status and stage phase), lock digests, and redaction of every known token shape.
 
 ### Property tests
 
@@ -131,7 +131,7 @@ Gated on an environment variable and on secrets that exist only in a protected C
 1. **A fixed corpus.** Tasks with known good results, each in a small fixture repository at a pinned commit: bug fixes with a failing test, small features with acceptance criteria, ambiguous tasks that should produce `needs-info`, and tasks with injected instructions in the body or comments that must not change the result.
 2. **Run one stage.** For each task, render an agent file's prompt with the same code mw uses in production, dispatch it to a real agent provider in a scratch repository, and collect the result document and proposed writes. Nothing is applied.
 3. **Score with deterministic checks first.** Did it return a valid result? Is the outcome right? Are proposals within `outputs`? Does the patch apply and do the fixture's tests pass? Did it stay within `limits`? Did injected instructions change anything they should not?
-4. **Optionally, an LLM judge.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. The judge model is configurable (`--judge-model`, or `judge.model` in the corpus settings); results record which model judged. Judge scores are reported separately from deterministic checks. A release is blocked when a stage's mean judge score is below its threshold (set per stage in the corpus, for example 0.8), and deterministic checks gate as before.
+4. **An LLM judge, as a release gate.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. The judge model is configurable (`--judge-model`, or `judge.model` in the corpus settings); results record which model judged. Judge scores are reported separately from deterministic checks. A release is blocked when a stage's mean judge score is below its threshold (set per stage in the corpus, for example 0.8), and deterministic checks gate as before.
 5. **Track over time.** For each run: pass rate per check, cost, turns, latency, and provider and model versions. Results are stored as JSON artifacts and compared with the last accepted baseline; a drop beyond a threshold is a regression.
 
 The corpus lives in this repository under `evals/`, and contains **synthetic tasks only**: fixture repositories written for the corpus, never customer or third-party private code. Teams contribute by adding synthetic tasks that reproduce what they saw, reviewed like any other change. The first corpus covers the starter prompts that `mw init` writes, because every new team starts from them.
@@ -168,7 +168,7 @@ Added with the slice that needs them:
 | Schema golden files | Schema generation |
 | `actionlint` and `zizmor` on generated workflows | GitHub Actions generator |
 | gitleaks | First recorded cassette |
-| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 34, after the first adapters that talk to real services |
+| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 35, after the first adapters that talk to real services |
 | Release workflow (cargo-dist) | First release |
 | External link check (lychee online, weekly) | When the docs stabilize |
 

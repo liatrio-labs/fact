@@ -26,7 +26,7 @@ These rules are requirements. Do not break them. If a task needs you to break on
 6. Reject unknown keys in frontmatter. Keep the schema small. Give the reason for each new key in the PR description.
 7. Do not give an agent a write token. The agent proposes writes. A separate step applies only the writes that the `outputs` key of the file allows.
 8. Make a missing `outputs` key mean "no writes". Do not let `outputs` come from `_factory.md`.
-9. Apply limits to each agent run. Do not add a code path that runs an agent without a timeout.
+9. Apply limits to each agent run. Give each run a timeout, or an explicit `none` that lint `MW-S015` reports. Do not add a code path that runs an agent with no timeout and no `none`.
 10. Do not let `mw` change or delete a resource that it did not create. Check the ownership marker or the inventory first.
 11. Keep `mw plan` read-only. Do not write to a remote system in a plan code path.
 12. Make each apply step idempotent. A second run of the same step must make no change.
@@ -77,7 +77,7 @@ Use these commands from the repository root.
 cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo +1.89 check --workspace --locked
+cargo +1.89 check --workspace --all-targets --locked
 cargo deny check
 ```
 

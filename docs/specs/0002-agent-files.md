@@ -106,7 +106,7 @@ approval:
 hooks:
   after:
     - if: done
-      set-status: In Review        # move the task in the tracker (a Projects field on GitHub)
+      set-status: In Review        # move the task in the tracker (GitHub adapter: a Projects field)
 ---
 You are the coding stage of the {{ factory.name }} software factory for {{ repo.full_name }}.
 
@@ -150,7 +150,7 @@ When all phases pass, the stage's outcome is `done`. mw then emits `<id>.<outcom
 | `model` | string | from profile | Vendor model id, passed through. `inherit` means "use the profile or default". `mw doctor` checks it when the vendor lists models. |
 | `tools` | list or comma-separated string | adapter default | Tool allowlist for the agent, for adapters with `tools.restrict`. |
 | `profile` | string | `defaults.profile` | A profile from `_factory.md`. Its keys apply before this file's keys. |
-| `provider` | enum | from profile | Agent adapter: `cursor`, `claude-code-action`, `claude-cloud` (experimental). Reserved: `devin`, `copilot`, `codex`. |
+| `provider` | enum | from profile | Agent adapter: `cursor`, `claude-code-action`. Later: `claude-cloud` (experimental, after v0.1). Reserved: `devin`, `copilot`, `codex`. |
 | `auth` | map of secret refs | from profile | Adapter-specific credential references. Never values. |
 | `trigger` | trigger or list | required | What starts this stage. See [Triggers](#triggers). |
 | `context` | list | `[handoffs]` | What the prompt may read beyond the task facts: `handoffs`, `task`, `pr-diff`, `ci-logs`, `files: [glob]`. |
@@ -324,7 +324,7 @@ Each action may have `if:` with one outcome or a list (`if: [done, needs-info]`)
 `outputs`, `limits`, `approval`, `auth`, and `hooks` decide what a stage can change, spend, and use, and who must agree. mw treats a change to any of them as a change in authority:
 
 - `mw plan` lists authority changes in their own section, before other changes, with the old and new values.
-- A pull request linked to a task in the factory (for example, one an agent opened) that changes an authority key in any agent file or in `_factory.md` pauses the task until a person with at least `maintain` posts `/mw resume`. This is the same pause as for workflow files ([0007](0007-security.md#runtime-controls)); the pause comment names each changed key.
+- A pull request linked to a task in the factory (for example, one an agent opened) that changes an authority key in any agent file or in `_factory.md` pauses the task until a person with at least the `maintain` role (GitHub adapter; other adapters use their closest role) posts `/mw resume`. This is the same pause as for workflow files ([0007](0007-security.md#runtime-controls)); the pause comment names each changed key.
 
 ## Frontmatter reference: `_factory.md`
 
@@ -424,7 +424,7 @@ Maps merge key by key. Lists and scalars replace. An explicit `null` removes an 
 | `coordination` | `github-issues` | `linear`, `jira`, `vercel` |
 | `repository` | `github` | `gitlab` |
 | `events` | `github-actions` | `gitlab-ci`, `schedule` |
-| agent `provider` | `cursor`, `claude-code-action`, `claude-cloud` | `devin`, `copilot`, `codex` |
+| agent `provider` | `cursor`, `claude-code-action` | `claude-cloud` (experimental, after v0.1), `devin`, `copilot`, `codex` |
 
 Every coordination adapter provides the same core concepts, so agent files do not change when the tracker changes:
 
@@ -468,6 +468,7 @@ A secret reference names where a value lives. It never contains the value. Refer
 ```yaml
 api-key: { secret: MW_CURSOR_API_KEY }               # a secret in the event adapter's store
 api-key: { secret: MW_CURSOR_API_KEY, scope: org }   # explicit scope, if the store has scopes
+api-key: { secret: MW_CURSOR_API_KEY, scope: org-all } # org secret shared with every repository; fails lint MW-S014
 app-id:  { variable: MW_APP_ID }                     # a non-secret variable in the same store
 api-key: { env: CURSOR_API_KEY }                     # local runs only (`mw run --local`); rejected in jobs
 ```
@@ -488,7 +489,7 @@ The body of an agent file is a [MiniJinja](https://github.com/mitsuhiko/minijinj
 | --- | --- |
 | `factory.name`, `repo.full_name`, `repo.default_branch`, `repo.url` | Factory and code repository facts. |
 | `stage.id`, `stage.description`, `stage.intent`, `stage.attempt`, `stage.branch`, `stage.outcome` | Current stage. `stage.outcome` is only defined in `hooks.after` and `approval.after` templates. |
-| `item.key`, `item.title`, `item.url`, `item.author`, `item.tracker` | Task facts from the tracker. Trusted metadata. |
+| `item.key`, `item.slug`, `item.title`, `item.url`, `item.author`, `item.tracker` | Task facts from the tracker. Trusted metadata. |
 | `item.body`, `item.comments` | Untrusted text. Comments are filtered by the coordination adapter's comment filter. |
 | `handoffs.<id>` | The latest handoff from that agent. Written by an agent, so untrusted. Only agents upstream in the graph are defined. |
 | `pr.number`, `pr.url`, `pr.head`, `pr.base` | For stages on or after a pull request. |
@@ -576,6 +577,7 @@ Labels mw creates with the default prefix:
 | `mw:failed` | The last stage failed. `/mw retry` restarts it. |
 | `mw:done` | The pipeline finished. |
 | `mw:paused` | A person paused the task, or mw paused it for review. mw does nothing until `/mw resume`. |
+| `mw:run:<id>` | Cursor automation mode only: the run marker for agent `<id>`. mw sets it after the stage's gates pass, and the Cursor Automation fires on it ([0004](0004-providers.md#cursor-automation-mode)). |
 
 #### Repository: `provider: github`
 
@@ -662,11 +664,12 @@ digest = "sha256:e41b..."
 source = "acme/.github//millwright/policy.md"
 commit = "3f2a91c0d4e5b6a7980123456789abcdef012345"
 digest = "sha256:b7d2..."
+# ignored = true   # written only when `mw apply --ignore-policy` was used
 ```
 
 `mw plan` reports when the lock is stale (a file digest changed, or the running `mw` is newer than `[mw].version`) and names the files. It also reports when the policy at `[policy].source` has a different digest. `mw apply` updates it.
 
-Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network, so a pull request that edits an agent file without updating the lock fails review CI before it merges. A `[policy]` table (the org policy's location and digest) is reserved for [0008](0008-guardrails.md).
+Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network (it needs no policy fetch), so a pull request that edits an agent file without updating the lock fails review CI before it merges. A `[policy]` table records the org policy's location, commit, and digest, and whether `apply` ignored it ([0008](0008-guardrails.md#evaluation)).
 
 ## Durations and amounts
 

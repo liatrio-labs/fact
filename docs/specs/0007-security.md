@@ -43,27 +43,29 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
 
 ## Lint rules (v0.1)
 
-| Rule | Severity | Check |
-| --- | --- | --- |
-| `MW-S001` | error | Lethal trifecta in one agent file. |
-| `MW-S002` | error | Intake does not check the labeler's permission (`require-permission: none`). |
-| `MW-S003` | error | `allowed_bots: "*"` or any wildcard bot allowance. mw never generates it; the rule exists for `x-` overrides and future providers. |
-| `MW-S004` | error | A stage would run untrusted PR code in a job that has secrets (for example a `run:` hook on a fork PR head with secrets in `env`). |
-| `MW-S005` | warning | An agent file has an `open-pr` output and reads untrusted input. |
-| `MW-S006` | error | A secret is referenced by a stage that does not use it (mw generates per-stage env; this catches config that lists extra secrets). |
-| `MW-S007` | error | An action in `events.setup` is not pinned to a full commit SHA. |
-| `MW-S008` | error | A path in the inferred graph reaches the end with outcome `done` after a pull request exists, without passing an `approval` gate with `wait-for: pr-merged` or `pr-approval`. |
-| `MW-S009` | warning (`plan`, `doctor`) | The default branch has no branch protection or ruleset that requires pull requests. |
-| `MW-S010` | warning | The factory directory (`.millwright/agents/`) or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. |
-| `MW-S011` | warning (error on public repos) | `comments.include-from: anyone`. |
-| `MW-S012` | error | A generated job would need permissions broader than the stage's computed set. (Guards mw's own generator; tested in CI.) |
-| `MW-S013` | error | A prompt renders untrusted context without the `untrusted` filter. |
-| `MW-S014` | error | Org secret shared with all repositories. |
-| `MW-S015` | warning | An agent file has an effective limit set to `none`, or `max-runs-per-item` is above 20. Unbounded agents are a cost and abuse risk. |
-| `MW-S016` | error | A risk acceptance is expired, or has no reason. |
-| `MW-S017` | warning | An agent file uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
-| `MW-S018` | error | An `add-labels` allowlist contains the intake label, a label with the `mw:` prefix, or a label an approval `signal` uses. An agent could otherwise start the factory, move a task, or approve its own work. |
-| `MW-S019` | warning | An agent file uses `claude-cloud` or Cursor automation mode, which write directly instead of through safe outputs (`outputs.proposed: unsupported`). |
+"Applies to" names the adapter a rule depends on. Rules marked core check neutral settings and run for every factory; the others check settings of that adapter and are skipped when it is not in use.
+
+| Rule | Severity | Applies to | Check |
+| --- | --- | --- | --- |
+| `MW-S001` | error | core | Lethal trifecta in one agent file. |
+| `MW-S002` | error | core | Intake does not check the labeler's permission (`require-permission: none`). |
+| `MW-S003` | error | GitHub adapter | `allowed_bots: "*"` or any wildcard bot allowance. mw never generates it; the rule exists for `x-` overrides and future providers. |
+| `MW-S004` | error | GitHub Actions adapter | A stage would run untrusted PR code in a job that has secrets (for example a `run:` hook on a fork PR head with secrets in `env`). |
+| `MW-S005` | warning | core | An agent file has an `open-pr` output and reads untrusted input. |
+| `MW-S006` | error | core | A secret is referenced by a stage that does not use it (mw generates per-stage env; this catches config that lists extra secrets). |
+| `MW-S007` | error | GitHub Actions adapter | An action in `events.setup` is not pinned to a full commit SHA. |
+| `MW-S008` | error | core | A path in the inferred graph reaches the end with outcome `done` after a pull request exists, without passing an `approval` gate with `wait-for: pr-merged` or `pr-approval`. |
+| `MW-S009` | warning (`plan`, `doctor`) | GitHub adapter | The default branch has no branch protection or ruleset that requires pull requests. |
+| `MW-S010` | warning | GitHub adapter | The factory directory (`.millwright/agents/`) or `.github/workflows/` is not covered by CODEOWNERS. A factory change should need a named reviewer. |
+| `MW-S011` | warning (error on public repos) | core | `comments.include-from: anyone`. |
+| `MW-S012` | error | GitHub Actions adapter | A generated job would need permissions broader than the stage's computed set. (Guards mw's own generator; tested in CI.) |
+| `MW-S013` | error | core | A prompt renders untrusted context without the `untrusted` filter. |
+| `MW-S014` | error | GitHub adapter | Org secret shared with all repositories. |
+| `MW-S015` | warning | core | An agent file has an effective limit set to `none`, or `max-runs-per-item` is above 20. Unbounded agents are a cost and abuse risk. |
+| `MW-S016` | error | core | A risk acceptance is expired, or has no reason. |
+| `MW-S017` | warning | GitHub adapter | An agent file uses a provider that pushes with its own GitHub identity (Cursor, Claude cloud tasks), and no push ruleset that restricts `.github/workflows/**` is confirmed. See [Workflow files and vendor identities](#workflow-files-and-vendor-identities). |
+| `MW-S018` | error | coordination adapters that use labels (GitHub Issues) | An `add-labels` allowlist contains the intake label, a label with the `mw:` prefix, or a label an approval `signal` uses. An agent could otherwise start the factory, move a task, or approve its own work. |
+| `MW-S019` | warning | Cursor, `claude-cloud` | An agent file uses Cursor automation mode, or `claude-cloud` (after v0.1), which write directly instead of through safe outputs (`outputs.proposed: unsupported`). |
 
 `mw explain <rule>` gives the long form: the attack, an example, and the fixes. Rules have stable ids; new rules ship as warnings for one minor release before they can become errors.
 
@@ -131,7 +133,7 @@ Controls, strongest first:
 2. **The mw diff check.** It stops the item and alerts a human, as described above. It runs after the push, so it cannot stop a workflow run that the push already started.
 3. **Lint `MW-S017`.** It warns when an agent stage uses a provider that pushes with its own GitHub identity and no push ruleset is confirmed.
 
-**OPEN (Q-VENDOR-WORKFLOWS):** whether Cursor's in-VM token and the Claude GitHub App can push workflow changes. Test it in the Cursor and Claude cloud slices. If one cannot, `MW-S017` stops firing for that provider.
+**OPEN (Q-VENDOR-WORKFLOWS):** whether Cursor's in-VM token and the Claude GitHub App can push workflow changes. Test Cursor in the Cursor adapter slice ([roadmap](../roadmap.md#slices) slice 28). Test the Claude GitHub App when the `claude-cloud` adapter is built, after v0.1. If one cannot, `MW-S017` stops firing for that provider. Until `claude-cloud` is tested, treat it as able to.
 
 ## Workflow hardening
 

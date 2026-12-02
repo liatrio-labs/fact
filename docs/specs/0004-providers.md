@@ -10,7 +10,7 @@ An adapter connects millwright's neutral model (tasks, stages, handoffs, agents)
 | `coordination` | Where do tasks live, and how is the stage shown? | GitHub Issues (+ Projects v2) | Linear, Jira, Vercel boards |
 | `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
 | `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; a scheduled-poll mode |
-| `agents` | Who does the work in an agent stage? | Cursor cloud agents, Claude (claude-code-action), Claude cloud scheduled tasks (experimental) | Devin, Copilot coding agent, Codex, others |
+| `agents` | Who does the work in an agent stage? | Cursor cloud agents, Claude (claude-code-action) | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
 
 The first part of this spec is neutral: the capability contract, the traits, and the rules every adapter follows. The second part describes each first-release adapter. GitHub-specific behaviour appears only in sections whose heading names GitHub.
 
@@ -164,7 +164,7 @@ Rules for adapter code:
 
 ## GitHub Issues coordination adapter
 
-Adapter id `github-issues`. Tasks are GitHub issues. A pull request belongs to a task when its head branch matches the stage's `branch` template (default `mw/<number>-<slug>`) and its body contains the task marker `<!-- mw:item 42 -->`. mw adds the marker and a `Closes #42` line if the agent did not.
+Adapter id `github-issues`. Tasks are GitHub issues. A pull request belongs to a task when its head branch matches the stage's `branch` template (default `mw/{item.key}-{item.slug}`) and its body contains the task marker `<!-- mw:item 42 -->`. mw adds the marker and a `Closes #42` line if the agent did not.
 
 | Capability | Level | How |
 | --- | --- | --- |
@@ -172,12 +172,12 @@ Adapter id `github-issues`. Tasks are GitHub issues. A pull request belongs to a
 | `intake.permission` | native | `GET /repos/{o}/{r}/collaborators/{user}/permission` for the `sender` of the `labeled` event. |
 | `stage_marker` (labels) | native | Labels with the `mw:` prefix. |
 | `stage_marker` (Projects v2 field) | native | GraphQL `updateProjectV2ItemFieldValue` on a single-select field. Organization-owned projects only in v0.1; a user-owned project fails `mw plan` with `MW1110`. |
-| `handoff` | native | Issue comments with a hidden marker `<!-- mw:handoff stage=plan attempt=1 -->`. |
+| `handoff` | native | Issue comments with a hidden marker `<!-- mw:handoff stage=planner attempt=1 -->`. |
 | `task_record` | native | One factory-authored comment per task with a hidden JSON block. See [0005](0005-state-and-reconcile.md#github-adapter-labels-the-state-comment-and-the-inventory). |
 | `comment_filter` | native | `author_association` on each comment. |
 | `approval.signal` | native | Labels named in the gate's `signal` settings. |
 | `labels` | native | Issue labels. |
-| `status.set` | native | A single-select field on an organization Project (`project.status_field`). |
+| `status.set` | native | A single-select field on an organization Project (`project.status-field`). |
 | `assign` | native | Issue assignees. |
 | `events.push` | native | Issue and comment events reach GitHub Actions directly. |
 | `identity` | native | The factory GitHub App ([0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app)). |
@@ -459,6 +459,8 @@ Bot actors: claude-code-action refuses to run when the triggering actor is a bot
 Token: mw passes its own read-only installation token as `github_token`, and the action uses no other GitHub identity. Writes appear as the factory app because the `finish` job applies them. The Claude GitHub App is not required.
 
 ## Claude cloud scheduled tasks (experimental)
+
+Status: not in v0.1. This section is a design for a later, experimental adapter; no v0.1 slice builds it ([roadmap](../roadmap.md#next-after-v01)).
 
 Adapter id `claude-cloud`. Fires a Claude Code [cloud scheduled task](https://code.claude.com/docs/en/routines) (earlier called a routine) through its [API trigger](https://platform.claude.com/docs/en/api/claude-code/routines-fire). Use it when a team wants Claude to run on Anthropic's infrastructure with its own repository connectors, not on the team's job runners.
 

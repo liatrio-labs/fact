@@ -20,7 +20,7 @@ millwright talks to each system through an adapter. The core model and the agent
 | Tracker (`coordination`) | GitHub Issues and Projects | Linear, Jira, Vercel boards |
 | Code host (`repository`) | GitHub | GitLab |
 | Event source (`events`) | GitHub Actions | Other CI systems; scheduled polling |
-| Agents (`provider`) | Cursor cloud agents; Claude via claude-code-action; Claude cloud scheduled tasks (experimental) | Devin, Copilot coding agent, Codex |
+| Agents (`provider`) | Cursor cloud agents; Claude via claude-code-action | Claude cloud scheduled tasks (experimental), Devin, Copilot coding agent, Codex |
 
 ## A factory is a directory of agent files
 
@@ -149,6 +149,8 @@ Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
 Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply
 ```
 
+The sample factory runs in the default mode. In Cursor automation mode, the plan also creates one `mw:run:<id>` label per agent that uses it.
+
 Then, after the generated files are merged:
 
 ```text
@@ -187,19 +189,30 @@ brew install liatrio-labs/tap/millwright
 
 # From crates.io (the binary is `mw`; the crate is millwright-cli because `millwright` and `mw` are taken)
 cargo install millwright-cli
+
+# Prebuilt binary through cargo-binstall (uses the release's binstall metadata)
+cargo binstall millwright-cli
 ```
+
+Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub artifact attestation). Verify a download with `gh attestation verify <file> --repo liatrio-labs/millwright`. The shell installer and the setup action (`liatrio-labs/millwright/setup`) check the checksum, and the setup action also verifies the attestation and fails if it cannot ([0007](docs/specs/0007-security.md#supply-chain-of-mw-itself)).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `mw init` | Interactive wizard. Asks about your tracker, event source, and agents. Writes `.millwright/agents/` with starter agent files. Touches nothing remote. |
-| `mw validate` | Offline checks: frontmatter schema, inheritance, flow graph, references, adapter capabilities, security lint. |
+| `mw validate` | Offline checks: frontmatter schema, inheritance, flow graph, references, adapter capabilities, security lint. The one network read is the org policy, which is cached. |
 | `mw graph` | Print the flow inferred from triggers (text, Mermaid, DOT, or JSON). |
 | `mw plan` | Read-only diff of desired versus actual, with authority changes first. `--staged` previews the writes agents may make. |
 | `mw apply` | Make it so. Asks first. Safe to rerun. |
 | `mw status` | Tasks in flight, read from your tracker and code host. |
 | `mw doctor` | Check credentials, permissions, secrets, adapters, limits, and branch rules. |
+| `mw auth login\|status\|logout <system>` | Local credentials. For GitHub, a device-flow login with millwright's OAuth client id; `gh` is not required. |
+| `mw secrets list\|set\|check` | Manage the secrets that agent files reference. Values never touch disk. |
+| `mw explain <code>` | Long explanation of an error or lint code, for example `mw explain MW0402`. |
+| `mw run stage\|signal` | Run one phase of one stage, or route one event. Called by the generated jobs, not by hand. |
+| `mw reconcile` | Timeouts, cooldowns, stuck tasks, and provider polling. Called by the scheduled job. |
+| `mw audit --org <owner>` | Later (after v0.1). Report factories across an organization that break the org policy. |
 
 All commands support `--json`, honour `NO_COLOR`, and never prompt without a TTY. Full reference: [docs/specs/0003-cli-ux.md](docs/specs/0003-cli-ux.md).
 

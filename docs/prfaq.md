@@ -91,11 +91,11 @@ Agent vendors shipped event-driven automation in 2026, and each vendor uses its 
 
 **Who is the customer?**
 
-The primary customer is an app developer on a small team. This developer sets up the factory, and teammates read and change it through code review. The secondary customer is a platform team that must put guardrails on the factories that app teams build. The first release serves the primary customer. Platform teams get an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)), after the first release.
+The primary customer is an app developer on a small team. This developer sets up the factory, and teammates read and change it through code review. The secondary customer is a platform team that must put guardrails on the factories that app teams build. The first release serves the primary customer. Platform teams get an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)) in the first release. Only the read-only `mw audit` across an organization comes later.
 
 **Which adapters ship in the first release?**
 
-The current spec draft lists GitHub Issues and Projects for tasks, and GitHub Actions for events. For agents, it lists Cursor cloud agents and Claude through [claude-code-action](https://github.com/anthropics/claude-code-action). Linear, Vercel boards, Devin, and Copilot are on the later list. Jira is on no list yet.
+The current spec draft lists GitHub Issues and Projects for tasks, and GitHub Actions for events. For agents, it lists Cursor cloud agents and Claude through [claude-code-action](https://github.com/anthropics/claude-code-action). Linear, Jira, Vercel boards, Devin, and Copilot are on the later list, as is the experimental Claude cloud scheduled task adapter.
 
 **Who are the competitors, and how is millwright different?**
 
@@ -138,8 +138,7 @@ All numbers in this section are targets, not results. Leadership must approve th
 
 **What decisions are still open?**
 
-1. Which trackers, event sources, and agents ship first? See the adapter list above.
-2. How does millwright connect to Liatrio's business? This document proposes no revenue model.
-3. What is the real launch date? April 13, 2027 is a placeholder until an estimate exists.
+1. How does millwright connect to Liatrio's business? This document proposes no revenue model.
+2. What is the real launch date? April 13, 2027 is a placeholder until an estimate exists.
 
-Decided since the first draft: platform teams put guardrails on factories with an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)), not with blueprint factories. `mw` uses its own Rust adapters, not Terraform providers. The full list of decisions is in the [roadmap](roadmap.md#decided).
+Decided since the first draft: the first release ships GitHub Issues and Projects, GitHub Actions, Cursor cloud agents, and Claude through claude-code-action (see the adapter list above); Linear, Jira, and the rest are later. Platform teams put guardrails on factories with an org policy file that a required check enforces ([0008](specs/0008-guardrails.md)), not with blueprint factories. `mw` uses its own Rust adapters, not Terraform providers. The full list of decisions is in the [roadmap](roadmap.md#decided).

@@ -41,7 +41,7 @@ app_id:  { variable: MW_APP_ID }                     # non-secret variable in th
 api-key: { env: CURSOR_API_KEY }                     # local development only
 ```
 
-References can appear in a profile's `auth`, an agent file's `auth` or `mcp` headers, and a hook's `env`. mw collects them per agent file, so each stage's job gets only the secrets its own file (after inheritance) refers to. References resolve in the secret store of the event adapter, because that is where stage jobs run and read them. Credentials for every other system (tracker API keys, agent keys, identity keys) live there too.
+References can appear in a profile's `auth`, an agent file's `auth` or `mcp-servers` headers, and a hook's `env`. mw collects them per agent file, so each stage's job gets only the secrets its own file (after inheritance) refers to. References resolve in the secret store of the event adapter, because that is where stage jobs run and read them. Credentials for every other system (tracker API keys, agent keys, identity keys) live there too.
 
 How references are used:
 
@@ -152,6 +152,7 @@ One app per factory is the default. mw also supports one factory app shared by m
 - A factory uses it with `existing` plus `shared: true` in `identities.github`. mw records it as `referenced`: it never changes its permissions, never rotates or deletes its key, and never writes its secrets. `mw plan` shows a missing permission or a missing installation on one of the factory's repositories as a `manual` step for the app's owner.
 - Least privilege still holds per job: every token is minted for one repository and only the permissions that job needs.
 - The trade-off: one key can mint tokens for every repository the app is installed on. A leaked key affects all of them, so rotation is the platform team's job and `mw doctor` reports the key's age. A per-factory app keeps the blast radius to one factory.
+- The platform team can govern every factory on the shared app with an org policy, which acts as a floor that factories can only tighten ([0008](0008-guardrails.md#the-policy-is-a-floor)).
 - Bot gates name the shared bot (for example `acme-factory[bot]` in `allowed_bots`). Writes from every factory in the organization show as that one bot; the state comment and pull request bodies name the factory.
 
 ### Key rotation
@@ -162,7 +163,7 @@ One app per factory is the default. mw also supports one factory app shared by m
 
 `mw secrets set NAME` fetches the repository (or org) public key, encrypts the value with a libsodium sealed box as GitHub requires ([encrypting secrets for the REST API](https://docs.github.com/en/rest/guides/encrypting-secrets-for-the-rest-api)), and uploads it. Candidate crate: `crypto_box` (RustCrypto) with its sealed box feature, which avoids a C libsodium dependency. In jobs, `mw run` masks each value with `::add-mask::`, and each generated job's `env` lists exactly the secrets its stage references (no `secrets: inherit`).
 
-Org-scoped secrets: writing them needs an organization admin. mw sets repository access on the org secret to "selected repositories" including only this repository, never "all repositories", unless `scope: org-all` is written explicitly (which fails lint `MW-S014`).
+Org-scoped secrets: writing them needs an organization admin. mw sets repository access on the org secret to "selected repositories" including only this repository, never "all repositories", unless `scope: org-all` is written explicitly in the secret reference ([0002](0002-agent-files.md#secret-references)), which fails lint `MW-S014`.
 
 ### Local GitHub authentication
 

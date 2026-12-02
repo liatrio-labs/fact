@@ -35,7 +35,7 @@ millwright talks to the outside world only through adapters. Each adapter implem
 | `coordination` | Where do tasks live, and how is each task's stage shown? | GitHub Issues (and Projects) | Linear, Jira, Vercel boards |
 | `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
 | `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; scheduled polling |
-| `agents` | Who does the work in an agent stage? | Cursor cloud agents; Claude through claude-code-action; Claude cloud scheduled tasks (experimental) | Devin, Copilot coding agent, Codex, others |
+| `agents` | Who does the work in an agent stage? | Cursor cloud agents; Claude through claude-code-action | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
 
 The core model (tasks, stages, outcomes, handoffs, ownership, plans) knows nothing about any one vendor. Vendor details live in the adapters and in the adapter sections of each spec. The first release ships GitHub adapters for coordination, repository, and events; the PR/FAQ names Linear and Jira as trackers customers use, and those adapters come later ([roadmap](../roadmap.md)).
 
@@ -79,7 +79,7 @@ Secondary user: a platform team that wants guardrails across many teams. It writ
 5. **Not a general workflow engine.** Stages, triggers, and outcomes are a small fixed vocabulary for software delivery, not arbitrary DAGs of arbitrary steps.
 6. **Not a replacement for CI.** Hooks can run checks, but the team's existing CI stays as it is.
 7. **No hosted secret store.** Secret values live in the secret store of the team's systems. Agent files hold references only.
-8. **No multi-repository factories in v0.1.** One factory works on one code repository. Multi-repository is a later design.
+8. **No task spans repositories.** One task targets one repository. A factory can drive several repositories (a [factory repository](0002-agent-files.md#factory-repository-layout)), but each task works on exactly one of them.
 
 ## Principles
 
@@ -87,7 +87,7 @@ Secondary user: a platform team that wants guardrails across many teams. It writ
 2. **Thin jobs, thick CLI.** Where an event adapter generates job files, they contain triggers, permissions, concurrency, and a call to `mw`. They contain no business logic. Changing behaviour means upgrading `mw` or editing an agent file, not hand-editing generated files.
 3. **One file per agent.** Everything about an agent is in its file: settings in frontmatter, prompt in the body. Shared settings live in `_factory.md`. The flow is inferred, validated, and rendered by mw.
 4. **Neutral core, explicit adapters.** The model, schema, planner, and state machine are vendor-neutral. Vendor-specific behaviour lives only in adapters.
-5. **Plan before apply.** Every change to remote state is shown first. `validate` is offline and fast. `plan` is read-only. `apply` asks before it writes, unless told not to.
+5. **Plan before apply.** Every change to remote state is shown first. `validate` is offline and fast; its one network read is the org policy, which is cached. `plan` is read-only. `apply` asks before it writes, unless told not to.
 6. **Ownership is explicit.** Every resource mw creates carries a marker or an inventory entry. mw ignores everything else, and it says so.
 7. **Capabilities are a contract.** An adapter declares, per capability: native, emulated, manual, or unsupported. The planner and the lint use those declarations. The docs and `mw doctor` show them.
 8. **Humans can always intervene.** A teammate can move a task by changing its stage in the tracker, retry a stage with a comment command, or stop the factory by pausing the task. mw treats a human change as authoritative and records it.
@@ -113,11 +113,13 @@ sequenceDiagram
     AG-->>EV: spec
     EV->>TR: post spec as handoff, emit planner.done, set stage marker "coder"
     EV->>AG: mw run stage coder -> dispatch coder
-    AG->>CH: push branch, open pull request
+    AG-->>EV: commits (a pushed branch or a bundle) and proposal: open-pr
+    EV->>CH: outputs step pushes the branch if needed and opens the pull request
     CH->>EV: pull request opened -> mw run signal
     EV->>TR: link pull request, emit coder.done, set stage marker "reviewer"
     EV->>AG: mw run stage reviewer -> dispatch reviewer
-    AG-->>CH: review comments, verdict approve
+    AG-->>EV: proposal: review comment, verdict approve
+    EV->>CH: outputs step posts the review
     EV->>TR: reviewer approval.after: mark waiting, notify approvers
     Dev->>CH: merge pull request
     CH->>EV: pull request merged -> mw run signal
@@ -147,19 +149,21 @@ sequenceDiagram
     GH->>GA: issues.labeled -> mw-stage-coder.yml
     GA->>CU: POST /v1/agents (idempotent agentId, branch mw/42-...)
     GA->>GH: comment "code agent started", job ends
-    CU->>GH: push branch, open PR #57
+    CU->>GH: push branch mw/42-...
+    CU-->>GA: result: proposal open-pr (final message)
+    GA->>GH: outputs step opens PR #57
     GH->>GA: pull_request.opened -> mw-signal.yml
     GA->>GH: link PR to #42, label mw:stage:reviewer
     GH->>GA: issues.labeled -> mw-stage-reviewer.yml
     GA->>CA: review PR #57
-    CA-->>GA: verdict approve
-    GA->>GH: review comment, label mw:waiting, request review from maintainers
+    CA-->>GA: proposal: review comment, verdict approve
+    GA->>GH: outputs step posts the review, label mw:waiting, request review from maintainers
     Dev->>GH: merge PR #57
     GH->>GA: pull_request.closed (merged) -> mw-signal.yml
     GA->>GH: label mw:done
 ```
 
-With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still opens a pull request on the code host. How Linear events reach the event source without a server is deferred past v0.1 with the Linear adapter (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
+With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still pushes a branch to the code host and mw opens the pull request. How Linear events reach the event source without a server is deferred past v0.1 with the Linear adapter (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
 
 ## Document map
 

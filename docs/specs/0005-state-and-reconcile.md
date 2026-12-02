@@ -64,7 +64,7 @@ The repository adapter stores the inventory in the factory's home repository, as
 
 ## Resource addresses
 
-Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-code`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
+Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-coder`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
 
 ## Plan
 
@@ -278,7 +278,7 @@ The inventory lives at `refs/mw/inventory` in the factory's home repository. The
 
 - **Read.** `GET /repos/{owner}/{repo}/git/ref/mw/inventory`, then the commit's tree and blob. Anyone with read access to the repository can read it, so `mw plan` works for a developer with read access only.
 - **Write.** `mw apply`, with the credentials of the person applying: create a blob, a tree, and a commit whose parent is the current ref target, then update the ref with `force: false`. GitHub rejects the update if the ref moved, which gives the fast-forward-only rule above. Each commit message names the apply id, the person, and the `mw` version.
-- **Size.** No practical limit for a factory's inventory (the old Actions-variable design was capped at 48 KB).
+- **Size.** No practical limit for a factory's inventory.
 - **Trust.** Anyone who can push to the repository can move the ref. mw treats the inventory as a record, not proof: `destroy` and deletes of inventory-only resources (secrets, variables) list every deletion for confirmation, and `plan` flags an inventory commit that `mw apply` did not write (wrong message format or tree shape) as `inventory changed outside mw`.
 - **Token-only mode.** The same ref; run-time jobs never write it.
 

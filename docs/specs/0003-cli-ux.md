@@ -15,7 +15,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 4. **Unicode with an ASCII fallback.** Box-drawing and check marks only when the locale is UTF-8; otherwise `+`, `-`, `*`, `ok`, `!!`.
 5. **Prompts only on a TTY.** Without a TTY, or with `--no-input`, or when `CI` is set, mw never prompts. A command that would need an answer fails with exit code `2` and names the flag that supplies it.
 6. **Safe defaults.** Writes ask for confirmation. `--yes` skips it. Destructive operations (`destroy`, anything that deletes) need `--yes` and also print what they delete, even in non-interactive mode.
-7. **Fast.** `mw validate` must finish in under 100 ms for a typical factory with no network. Commands that use the network show a spinner after 200 ms and a summary line with timing at the end.
+7. **Fast.** `mw validate` must finish in under 100 ms for a typical factory when the org policy is cached or no policy applies. Commands that use the network show a spinner after 200 ms and a summary line with timing at the end.
 8. **Every error says what to do next.** See [Errors](#errors).
 9. **Suggest the next command.** After `init`, suggest `plan`. After `plan` with changes, suggest `apply`. After a failure, suggest the fix or `mw explain <code>`.
 10. **Consistent nouns and verbs.** Top-level verbs for the main loop (`init`, `validate`, `plan`, `apply`, `status`). Noun groups for the rest (`mw secrets set`, `mw app show`).
@@ -30,6 +30,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `--json` | | Machine-readable output on stdout. Implies `--no-input`. |
 | `--color <auto\|always\|never>` | `NO_COLOR`, `CLICOLOR_FORCE` | Color control. |
 | `--no-input` | `MW_NO_INPUT`, `CI` | Never prompt. |
+| `--offline` | `MW_OFFLINE` | Make no network requests. Commands that need the network fail with exit code `7`; `validate` uses the cached org policy. |
 | `-y, --yes` | | Answer yes to confirmations. |
 | `-q, --quiet` | | Only errors and results. |
 | `-v, --verbose` (repeatable) | `MW_LOG` | More detail on stderr. `-vv` includes HTTP request lines (never bodies or headers with credentials). `MW_LOG` takes a `tracing` filter. |
@@ -41,7 +42,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | Command | Network | Writes | Purpose |
 | --- | --- | --- | --- |
 | `mw init` | optional | local files | Interactive wizard. Writes the factory directory: `_factory.md` and one file per agent. |
-| `mw validate` | no | no | Files, parse, shape, inheritance, graph rules, semantics, security lint, and the org policy ([0008](0008-guardrails.md)). Reading the policy from the code host is the one network read; offline, or without access, it is a warning (`MW0502`) and `--policy <path>` reads a local file instead. |
+| `mw validate` | no | policy fetch only | Files, parse, shape, inheritance, graph rules, semantics, security lint, and the org policy ([0008](0008-guardrails.md)). Offline except for one read: the policy file from the code host, which mw caches. `--offline` uses the cache. With no cache and no access, a missing policy is a warning (`MW0502`); `--policy <path>` reads a local file. |
 | `mw graph` | no | no | Print the flow graph inferred from triggers. |
 | `mw plan` | read | no (optional plan file) | Desired versus actual. `--staged` previews the writes agents may make. |
 | `mw apply` | read/write | adapters' systems + local files | Make actual match desired. |
@@ -116,7 +117,7 @@ $ mw init
 
 ### `mw validate`
 
-Flags: `--strict` (warnings are errors), `--locked` (fail if `millwright.lock` does not match the files), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)).
+Flags: `--strict` (warnings are errors), `--locked` (fail if `millwright.lock` does not match the files), `--policy <repo>//<path>[@ref]|<file>` (use this policy instead of the owner's default), `--ignore-policy` (skip the policy layer; the required check still fails), `--rule <id>` (run one rule; repeatable), `--format <human|json|sarif|github>`, `--watch` (re-run when a file in the directory changes; for editor setup, see [0002](0002-agent-files.md#editor-setup)).
 
 `--format github` prints [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) so findings show inline on PRs. `--format sarif` feeds code scanning.
 
@@ -282,7 +283,7 @@ With --item <id>: shows the writes recorded for that task, including staged and 
 
 ### `mw apply`
 
-Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only), `--skip-remote` (files only).
+Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `--policy <repo>//<path>[@ref]|<file>`, `--ignore-policy` (apply despite policy errors; recorded in the lock), `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only), `--skip-remote` (files only).
 
 `apply` always computes a fresh plan, prints it, and asks once. It then runs steps in dependency order with one line per step. Each step is idempotent (see [0005](0005-state-and-reconcile.md#apply-and-idempotency)).
 
@@ -364,7 +365,7 @@ Checks, in order, and prints one line each with `ok`, `warn`, or `fail`, and a f
 $ mw doctor
   ok    mw 0.1.0 matches millwright.lock
   ok    .millwright/agents valid (3 agents)
-  ok    GitHub: signed in as alice via gh (repo, workflow, read:org)
+  ok    GitHub: signed in as alice via mw auth (repo, workflow, read:org)
   ok    acme/web: you have admin
   ok    app acme-web-factory installed (id 912345, installation 51234567)
   warn  app permissions: also has workflows:write, which no stage needs
