@@ -6,7 +6,7 @@ error[MW0414]: `open-pr` has `max: 2`, but mw opens one pull request per run in 
  --> .millwright/agents/coder.md:6:19
   |
 6 |   open-pr: { max: 2 }
-  |                   ^^^
+  |                   ^
   |
   = help: set `max: 1`, or leave `max` out
   = help: for the long form, run `mw explain MW0414`

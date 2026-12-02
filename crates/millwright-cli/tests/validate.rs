@@ -224,3 +224,20 @@ fn strict_fails_on_a_warning() {
         .assert()
         .code(3);
 }
+
+#[test]
+fn a_span_in_an_inline_map_ends_at_the_value() {
+    let output = mw()
+        .current_dir(fixture("invalid", "mw0421-max-turns-not-a-number"))
+        .args(["--json", "validate"])
+        .assert()
+        .code(3)
+        .get_output()
+        .clone();
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
+    let location = &value["diagnostics"][0]["location"];
+    assert_eq!(value["diagnostics"][0]["code"], "MW0421");
+    assert_eq!(location["column"], 22);
+    assert_eq!(location["end_column"], 26);
+}
