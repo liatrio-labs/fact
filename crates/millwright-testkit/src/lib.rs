@@ -4,13 +4,14 @@
 //! depend on time or randomness, and fakes for each provider kind (`docs/specs/0004-providers.md`).
 
 pub mod clock;
+pub mod conformance;
 pub mod fake;
 pub mod fixture;
 pub mod http;
 pub mod ids;
 
 pub use clock::{Clock, FixedClock, SyncClock};
-pub use fake::{Fake, ProviderKind};
+pub use fake::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};
 pub use fixture::{Fixture, FixtureError, cases, run_cases};
 pub use http::{
     CASSETTE_VERSION, Cassette, CassetteError, Exchange, RecordTransport, RecordedRequest,

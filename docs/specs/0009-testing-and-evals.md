@@ -91,6 +91,18 @@ One suite per provider kind, written once against the trait and run against ever
 | Events | Rendered jobs: one per agent file, three jobs per stage, read-only agent job, permissions minimal, secrets per stage, concurrency per task; current-event parsing for each supported event. |
 | Agents | Dispatch is idempotent where declared; status and cancel; result parsing; proposals carried, never applied by the adapter; each declared limit enforced or reported as unsupported. |
 
+The suites live in `millwright_testkit::conformance`: `coordination`, `repository`, `events`, `agents`, `reconcile`, and `reconcile_foreign`. Each takes the adapter and a fixtures value that names the facts the suite needs (an existing task, branch, pull request, or run). A check does not depend on the adapter's other capabilities when it can avoid that. Each suite returns a `Report` with one result for each capability.
+
+The table drives each check. The check expects `native` and `emulated` capabilities to work, `manual` ones to return `ProviderError::Manual`, and `unsupported` ones to return `ProviderError::Unsupported`. A check is `Skipped` when the adapter refuses a different capability that the check needs first, for example `run.schedule` when `run.on_event` is `manual`. An adapter that does more or less than its table says fails. Tests with faulty adapters check that a suite names each fault: a task record by an outsider that is returned, a `pr.open` that cannot open a pull request on a new branch, and stage jobs in different concurrency groups, a refused hook or review that changed provider state, one dispatch handle for two started runs, and an apply that overwrote a resource that mw did not create.
+
+Three checks read the provider side apart from the answer of the call under test, because a call can lie about its own effect:
+
+- **Refusal has no side effect.** When a table says `manual` or `unsupported`, the suite also reads the task (or the pull request) before and after the refused call. It fails the capability if anything changed. The suite covers stage markers, handoffs, signals, hooks, and reviews. `branch.create`, `pr.open`, and `dispatch` have no read-back in the repository trait, so the suite cannot see their side effects, except `dispatch`, where the next point applies.
+- **Dispatch idempotence is counted, not inferred.** `agents` takes a witness, `|key| runs started`, that the adapter's test supplies from the provider side (a fake's own state, or a replayed vendor list). Two equal handles are not enough: the witness must show one run for the key. A refused `dispatch` must show zero.
+- **Foreign resources.** `reconcile_foreign` takes an adapter that already holds a resource that mw did not create at a desired address, and a reader for that resource that does not go through `observe`. It checks that `observe` reports the resource as foreign, that the diff plans no change for it, and that `apply` of an update and of a create refuses or reports `Unchanged` and leaves the content as it was.
+
+The fakes in `millwright_testkit` (`FakeCoordination`, `FakeRepository`, `FakeEvents`, `FakeAgents`) keep real state and pass every suite with every capability at every level.
+
 Each adapter's declared capability table drives the suite: a capability declared `native` must pass its tests; one declared `unsupported` must make mw refuse the feature with `MW0411` or warn with `MW0415`.
 
 ## Idempotency, drift, and ownership tests
