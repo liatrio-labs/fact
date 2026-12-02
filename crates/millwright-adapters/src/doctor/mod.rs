@@ -6,6 +6,7 @@
 //! always gives the same lines.
 
 pub mod codeowners;
+pub mod fnmatch;
 pub mod github;
 pub mod state;
 

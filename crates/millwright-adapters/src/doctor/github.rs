@@ -5,9 +5,10 @@
 //! Every function here is pure. It reads a [`RepoState`] that [`super::state`] collected and
 //! the facts of the factory, and it returns lines. Nothing here calls GitHub.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::codeowners::Codeowners;
+use super::fnmatch;
 use super::state::{
     ActionsSettings, BranchRules, CodeownersFile, Probe, PushRuleset, RepoState, RuleSource,
     StoreNames, TokenPermissions,
@@ -295,25 +296,43 @@ fn branch_rules(probe: &Probe<BranchRules>, repo: &RepositoryInfo) -> Check {
     }
 }
 
-/// Whether a path in a push ruleset blocks changes to `.github/workflows`.
-fn protects_workflows(path: &str) -> bool {
-    let path = path.trim_start_matches('/').trim_end_matches('/');
-    [
-        WORKFLOWS,
-        ".github/workflows/**",
-        ".github/workflows/*",
-        ".github",
-        ".github/**",
-        ".github/*",
-    ]
-    .contains(&path)
+/// File names that a workflow can have. A pattern must match all of them, because a push can
+/// add any of them.
+const SAMPLE_WORKFLOWS: [&str; 3] = [
+    ".github/workflows/ci.yml",
+    ".github/workflows/mw-planner.yml",
+    ".github/workflows/Z_9.yaml",
+];
+
+/// Whether a path pattern in a push ruleset blocks changes to every workflow file. A pattern
+/// that names the directory does not: it matches the directory and none of its files.
+fn protects_workflows(pattern: &str) -> bool {
+    SAMPLE_WORKFLOWS
+        .iter()
+        .all(|workflow| fnmatch::matches(pattern, workflow))
 }
 
-/// Why a ruleset does not count as the control, or `None` when it does.
-fn shortfall(ruleset: &PushRuleset) -> Option<String> {
+/// Whether an exception in a push ruleset may allow a push to a workflow file. The exception
+/// is judged by the part before its first `/`: only a plain name other than `.github` keeps it
+/// away from the workflow directory.
+fn may_allow_workflows(exception: &str) -> bool {
+    let first = exception.split('/').next().unwrap_or_default();
+    first == ".github" || first.is_empty() || first.contains(['*', '?', '[', '\\'])
+}
+
+/// How a push ruleset stands as the control for workflow files.
+enum Standing {
+    Confirmed,
+    /// It does not block workflow pushes. The text says why.
+    Short(String),
+    /// It would, but mw cannot tell whether an app can bypass it. The text says why.
+    Unknown(String),
+}
+
+fn standing(ruleset: &PushRuleset) -> Standing {
     let name = &ruleset.name;
     if ruleset.enforcement != "active" {
-        return Some(format!(
+        return Standing::Short(format!(
             "ruleset \"{name}\" is not active (it is {})",
             ruleset.enforcement
         ));
@@ -323,14 +342,26 @@ fn shortfall(ruleset: &PushRuleset) -> Option<String> {
         .iter()
         .any(|path| protects_workflows(path))
     {
-        return Some(format!(
-            "ruleset \"{name}\" does not restrict `{WORKFLOWS}/**`"
+        return Standing::Short(format!(
+            "ruleset \"{name}\" does not restrict every file in `{WORKFLOWS}` (use `{WORKFLOWS}/**`)"
         ));
     }
-    if ruleset.app_can_bypass {
-        return Some(format!("an app can bypass ruleset \"{name}\""));
+    if let Some(exception) = ruleset
+        .ignored_paths
+        .iter()
+        .find(|path| may_allow_workflows(path))
+    {
+        return Standing::Short(format!(
+            "ruleset \"{name}\" allows `{exception}`, which may include workflow files"
+        ));
     }
-    None
+    match ruleset.app_can_bypass {
+        Some(false) => Standing::Confirmed,
+        Some(true) => Standing::Short(format!("an app can bypass ruleset \"{name}\"")),
+        None => Standing::Unknown(format!(
+            "GitHub did not list the bypass actors of ruleset \"{name}\", so mw cannot tell whether an app can bypass it"
+        )),
+    }
 }
 
 fn pushing_agents(factory: &FactoryNeeds) -> Vec<&AgentNeeds> {
@@ -353,23 +384,29 @@ fn push_ruleset(
             "push ruleset: not needed, no agent pushes with its own GitHub identity",
         );
     }
-    let mut reasons = Vec::new();
+    let mut short = Vec::new();
+    let mut unknown = Vec::new();
     match probe {
         Probe::Found(rulesets) => {
-            if let Some(confirmed) = rulesets.iter().find(|ruleset| shortfall(ruleset).is_none()) {
-                return Check::ok(
-                    "github.push-ruleset",
-                    format!(
-                        "push ruleset \"{}\" blocks changes to {WORKFLOWS}/**",
-                        confirmed.name
-                    ),
-                );
+            for ruleset in rulesets {
+                match standing(ruleset) {
+                    Standing::Confirmed => {
+                        return Check::ok(
+                            "github.push-ruleset",
+                            format!(
+                                "push ruleset \"{}\" blocks changes to {WORKFLOWS}/**",
+                                ruleset.name
+                            ),
+                        );
+                    }
+                    Standing::Short(reason) => short.push(reason),
+                    Standing::Unknown(reason) => unknown.push(reason),
+                }
             }
-            reasons.extend(rulesets.iter().filter_map(shortfall));
         }
         Probe::Absent => {}
         Probe::Unavailable(reason) => {
-            reasons.push(format!("mw could not read the rulesets: {reason}"));
+            return cannot_read("github.push-ruleset", "the push rulesets", reason);
         }
     }
     let who = agents
@@ -377,6 +414,18 @@ fn push_ruleset(
         .map(|agent| format!("{} ({})", agent.id, agent.provider))
         .collect::<Vec<_>>()
         .join(", ");
+    if !unknown.is_empty() {
+        let mut check = Check::warn(
+            "github.push-ruleset",
+            format!("cannot confirm that a push ruleset blocks {WORKFLOWS}/** for agents that push with their own GitHub identity: {who}"),
+        )
+        .fix("run `mw doctor` with a credential that has the admin role on the repository");
+        for reason in unknown.into_iter().chain(short) {
+            check = check.note(reason);
+        }
+        return check;
+    }
+    let reasons = short;
     let mut check = Check::warn(
         "github.push-ruleset",
         format!("no push ruleset blocks {WORKFLOWS}/** for agents that push with their own GitHub identity: {who} (MW-S017)"),
@@ -416,19 +465,37 @@ fn codeowners(probe: &Probe<CodeownersFile>, factory: &FactoryNeeds) -> Check {
             return cannot_read("github.codeowners", "the CODEOWNERS file", reason);
         }
     };
-    let owners = Codeowners::parse(&file.text);
+    let rejected = match &file.rejected {
+        Probe::Found(lines) => lines.clone(),
+        Probe::Absent | Probe::Unavailable(_) => BTreeMap::new(),
+    };
+    let owners = Codeowners::parse_checked(&file.text, &rejected);
     let gaps: Vec<_> = wanted
         .iter()
         .filter(|(_, sample)| !owners.covers(sample))
         .cloned()
         .collect();
     if gaps.is_empty() {
-        return Check::ok(
-            "github.codeowners",
-            format!("{} covers {directory} and {WORKFLOWS}", file.path),
-        );
+        return match &file.rejected {
+            Probe::Unavailable(reason) => cannot_read(
+                "github.codeowners",
+                &format!("whether the owners in {} can review", file.path),
+                reason,
+            ),
+            Probe::Found(_) | Probe::Absent => Check::ok(
+                "github.codeowners",
+                format!("{} covers {directory} and {WORKFLOWS}", file.path),
+            ),
+        };
     }
-    uncovered(&gaps, &format!("{} does not cover", file.path))
+    let mut check = uncovered(&gaps, &format!("{} does not cover", file.path));
+    for line in rejected.keys() {
+        check = check.note(format!(
+            "GitHub rejects an owner on line {line} of {}, so it requests no review from it",
+            file.path
+        ));
+    }
+    check
 }
 
 fn uncovered(gaps: &[(String, String)], lead: &str) -> Check {
@@ -490,8 +557,20 @@ mod tests {
             name: "workflows".to_owned(),
             enforcement: enforcement.to_owned(),
             restricted_paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-            app_can_bypass,
+            ignored_paths: Vec::new(),
+            app_can_bypass: Some(app_can_bypass),
         }
+    }
+
+    fn codeowners_file(
+        text: &str,
+        rejected: Probe<BTreeMap<usize, usize>>,
+    ) -> Probe<CodeownersFile> {
+        Probe::Found(CodeownersFile {
+            path: ".github/CODEOWNERS".to_owned(),
+            text: text.to_owned(),
+            rejected,
+        })
     }
 
     fn identity(scopes: &[&str]) -> AuthIdentity {
@@ -552,10 +631,10 @@ mod tests {
 
     #[test]
     fn codeowners_that_miss_the_workflows_name_only_the_gap() {
-        let file = Probe::Found(CodeownersFile {
-            path: ".github/CODEOWNERS".to_owned(),
-            text: "/.millwright/ @acme/platform\n".to_owned(),
-        });
+        let file = codeowners_file(
+            "/.millwright/ @acme/platform\n",
+            Probe::Found(BTreeMap::new()),
+        );
         let check = codeowners(&file, &factory(Vec::new()));
         assert_eq!(check.rule, Some("MW-S010"));
         assert_eq!(
@@ -566,10 +645,10 @@ mod tests {
 
     #[test]
     fn codeowners_that_cover_both_paths_pass() {
-        let file = Probe::Found(CodeownersFile {
-            path: ".github/CODEOWNERS".to_owned(),
-            text: "/.millwright/ @acme/platform\n/.github/workflows/ @acme/security\n".to_owned(),
-        });
+        let file = codeowners_file(
+            "/.millwright/ @acme/platform\n/.github/workflows/ @acme/security\n",
+            Probe::Found(BTreeMap::new()),
+        );
         let check = codeowners(&file, &factory(Vec::new()));
         assert_eq!(check.rule, None);
         assert_eq!(
@@ -607,11 +686,124 @@ mod tests {
             &factory,
         );
         assert_eq!(
-            unread.rule,
-            Some("MW-S017"),
-            "an unconfirmed ruleset is not confirmed"
+            unread.rule, None,
+            "rulesets that mw could not read are not a finding"
         );
-        assert!(unread.notes[0].starts_with("mw could not read the rulesets"));
+        assert_eq!(unread.status, super::super::Status::Warn);
+        assert!(unread.summary.starts_with("cannot read the push rulesets"));
+    }
+
+    #[test]
+    fn a_path_that_names_the_directory_does_not_block_its_files() {
+        let repo = repository(Some(RepoRole::Admin));
+        let factory = factory(vec![agent("builder", "cursor", true)]);
+        for path in [
+            ".github/workflows",
+            ".github/workflows/",
+            "/.github/workflows/",
+            ".github/workflows/*.yml",
+            ".github/*",
+        ] {
+            let check = push_ruleset(
+                &Probe::Found(vec![ruleset("active", &[path], false)]),
+                &repo,
+                &factory,
+            );
+            assert_eq!(check.rule, Some("MW-S017"), "{path}");
+            assert!(
+                check.notes[0].contains("does not restrict every file"),
+                "{path}"
+            );
+        }
+        for path in [".github/workflows/**", ".github/**", ".github/**/*", "**"] {
+            let check = push_ruleset(
+                &Probe::Found(vec![ruleset("active", &[path], false)]),
+                &repo,
+                &factory,
+            );
+            assert_eq!(check.rule, None, "{path}");
+        }
+    }
+
+    #[test]
+    fn an_exception_that_may_reach_a_workflow_voids_the_ruleset() {
+        let repo = repository(Some(RepoRole::Admin));
+        let factory = factory(vec![agent("builder", "cursor", true)]);
+        for exception in [
+            ".github/workflows/release.yml",
+            ".github/**",
+            "**/*.yml",
+            "*.yml",
+            "/.github/workflows/x.yml",
+        ] {
+            let mut candidate = ruleset("active", &[".github/workflows/**"], false);
+            candidate.ignored_paths = vec!["docs/**".to_owned(), exception.to_owned()];
+            let check = push_ruleset(&Probe::Found(vec![candidate]), &repo, &factory);
+            assert_eq!(check.rule, Some("MW-S017"), "{exception}");
+            assert!(check.notes[0].contains(exception), "{:?}", check.notes);
+        }
+        let mut harmless = ruleset("active", &[".github/workflows/**"], false);
+        harmless.ignored_paths = vec!["docs/**".to_owned(), "README.md".to_owned()];
+        assert_eq!(
+            push_ruleset(&Probe::Found(vec![harmless]), &repo, &factory).rule,
+            None
+        );
+    }
+
+    #[test]
+    fn omitted_bypass_actors_mean_mw_cannot_tell() {
+        let repo = repository(Some(RepoRole::Admin));
+        let factory = factory(vec![agent("builder", "cursor", true)]);
+        let mut hidden = ruleset("active", &[".github/workflows/**"], false);
+        hidden.app_can_bypass = None;
+        let check = push_ruleset(&Probe::Found(vec![hidden]), &repo, &factory);
+        assert_eq!(check.status, super::super::Status::Warn);
+        assert_eq!(check.rule, None, "an unknown is not a finding");
+        assert!(check.summary.starts_with("cannot confirm"));
+        assert!(check.notes[0].contains("did not list the bypass actors"));
+
+        let mut other = ruleset("active", &[".github/workflows/**"], false);
+        other.name = "second".to_owned();
+        let mut hidden = ruleset("active", &[".github/workflows/**"], false);
+        hidden.app_can_bypass = None;
+        let confirmed = push_ruleset(&Probe::Found(vec![hidden, other]), &repo, &factory);
+        assert_eq!(
+            confirmed.status,
+            super::super::Status::Ok,
+            "another ruleset still confirms the control"
+        );
+    }
+
+    #[test]
+    fn an_owner_that_github_rejects_does_not_cover_a_path() {
+        let text = "/.millwright/ @acme/platform\n/.github/workflows/ @acme/ghost-team\n";
+        let rejected = Probe::Found(BTreeMap::from([(2, 1)]));
+        let check = codeowners(&codeowners_file(text, rejected), &factory(Vec::new()));
+        assert_eq!(check.rule, Some("MW-S010"));
+        assert_eq!(
+            check.summary,
+            ".github/CODEOWNERS does not cover .github/workflows (MW-S010)"
+        );
+        assert!(check.notes[0].contains("line 2"));
+
+        let one_good = "/.millwright/ @acme/platform\n/.github/workflows/ @acme/ghost @alice\n";
+        let rejected = Probe::Found(BTreeMap::from([(2, 1)]));
+        let check = codeowners(&codeowners_file(one_good, rejected), &factory(Vec::new()));
+        assert_eq!(check.rule, None, "a second, valid owner still covers it");
+    }
+
+    #[test]
+    fn unreadable_owner_errors_stop_a_pass_but_are_not_a_finding() {
+        let text = "/.millwright/ @acme/platform\n/.github/workflows/ @acme/security\n";
+        let unread = Probe::Unavailable("GitHub answered 403: no".to_owned());
+        let check = codeowners(&codeowners_file(text, unread), &factory(Vec::new()));
+        assert_eq!(check.status, super::super::Status::Warn);
+        assert_eq!(check.rule, None);
+        assert!(
+            check
+                .summary
+                .contains("whether the owners in .github/CODEOWNERS can review")
+        );
     }
 
     #[test]

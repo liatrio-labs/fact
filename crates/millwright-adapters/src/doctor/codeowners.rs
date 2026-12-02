@@ -4,6 +4,8 @@
 //! table, never with backtracking. The last rule that matches a path decides the owners, as on
 //! GitHub, and a rule with no owner removes ownership from the paths that it matches.
 
+use std::collections::BTreeMap;
+
 /// Where GitHub looks for the file, in order. The first file that exists is the only one used.
 pub const LOCATIONS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 
@@ -38,10 +40,26 @@ pub struct Codeowners {
 }
 
 impl Codeowners {
-    /// Reads the text of a CODEOWNERS file. Comments and blank lines are skipped.
+    /// Reads the text of a CODEOWNERS file. Comments and blank lines are skipped. Every owner
+    /// counts, as if GitHub accepted all of them.
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        let rules = text.lines().filter_map(parse_line).collect();
+        Self::parse_checked(text, &BTreeMap::new())
+    }
+
+    /// Reads the text of a CODEOWNERS file, and drops the owners that GitHub rejects.
+    /// `rejected` maps a 1-based line number to the number of owners on it that GitHub
+    /// rejects. A line with no owner left removes ownership, as a line with no owner does.
+    #[must_use]
+    pub fn parse_checked(text: &str, rejected: &BTreeMap<usize, usize>) -> Self {
+        let rules = text
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| {
+                let bad = rejected.get(&(index + 1)).copied().unwrap_or(0);
+                parse_line(line, bad)
+            })
+            .collect();
         Self { rules }
     }
 
@@ -57,11 +75,11 @@ impl Codeowners {
     }
 }
 
-fn parse_line(line: &str) -> Option<Rule> {
+fn parse_line(line: &str, rejected_owners: usize) -> Option<Rule> {
     let content = line.split('#').next().unwrap_or_default();
     let mut words = content.split_whitespace();
     let pattern = words.next()?;
-    let has_owner = words.next().is_some();
+    let has_owner = words.count() > rejected_owners;
     if pattern.len() > MAX_PATTERN {
         return None;
     }

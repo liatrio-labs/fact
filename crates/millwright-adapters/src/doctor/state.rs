@@ -5,7 +5,7 @@
 //! is [`Probe::Unavailable`] with a reason. The checks never treat "could not read" as "not
 //! set", so a missing permission cannot raise a false finding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use serde::Deserialize;
@@ -76,8 +76,11 @@ pub struct PushRuleset {
     pub enforcement: String,
     /// The paths that it blocks, as written.
     pub restricted_paths: Vec<String>,
-    /// Whether an app can bypass it.
-    pub app_can_bypass: bool,
+    /// The paths that it allows despite a restriction, as written.
+    pub ignored_paths: Vec<String>,
+    /// Whether an app can bypass it. `None` when GitHub did not list the bypass actors, which
+    /// it does for a credential that cannot edit the ruleset.
+    pub app_can_bypass: Option<bool>,
 }
 
 /// The text of the CODEOWNERS file that GitHub uses.
@@ -87,6 +90,10 @@ pub struct CodeownersFile {
     pub path: String,
     /// The text.
     pub text: String,
+    /// For each line that GitHub rejects, how many of its owners GitHub rejects. A line whose
+    /// pattern GitHub rejects counts as `usize::MAX`. `Unavailable` when the errors could not
+    /// be read.
+    pub rejected: Probe<BTreeMap<usize, usize>>,
 }
 
 /// The names in the Actions secret and variable stores that the repository can use.
@@ -300,7 +307,7 @@ struct RawRuleset {
     #[serde(default)]
     enforcement: String,
     #[serde(default)]
-    bypass_actors: Vec<RawBypass>,
+    bypass_actors: Option<Vec<RawBypass>>,
     #[serde(default)]
     rules: Vec<RawRulesetRule>,
 }
@@ -323,6 +330,8 @@ struct RawRulesetRule {
 struct RawRuleParameters {
     #[serde(default)]
     restricted_file_paths: Vec<String>,
+    #[serde(default)]
+    ignored_file_paths: Vec<String>,
 }
 
 async fn push_rulesets(client: &GitHubClient, owner: &str, name: &str) -> Probe<Vec<PushRuleset>> {
@@ -358,21 +367,28 @@ async fn push_rulesets(client: &GitHubClient, owner: &str, name: &str) -> Probe<
 }
 
 fn push_ruleset(raw: RawRuleset) -> PushRuleset {
-    let restricted_paths = raw
+    let parameters: Vec<RawRuleParameters> = raw
         .rules
         .into_iter()
         .filter(|rule| rule.kind == "file_path_restriction")
         .filter_map(|rule| rule.parameters)
-        .flat_map(|parameters| parameters.restricted_file_paths)
         .collect();
+    let (restricted_paths, ignored_paths) = parameters.into_iter().fold(
+        (Vec::new(), Vec::new()),
+        |(mut restricted, mut ignored), parameters| {
+            restricted.extend(parameters.restricted_file_paths);
+            ignored.extend(parameters.ignored_file_paths);
+            (restricted, ignored)
+        },
+    );
     PushRuleset {
         name: raw.name,
         enforcement: raw.enforcement,
         restricted_paths,
+        ignored_paths,
         app_can_bypass: raw
             .bypass_actors
-            .iter()
-            .any(|actor| actor.actor_type == "Integration"),
+            .map(|actors| actors.iter().any(|actor| actor.actor_type == "Integration")),
     }
 }
 
@@ -399,6 +415,7 @@ async fn codeowners(
                     Some(text) => Probe::Found(CodeownersFile {
                         path: location.to_owned(),
                         text,
+                        rejected: rejected_owners(client, owner, name, &reference).await,
                     }),
                     None => Probe::Unavailable(format!("mw could not read {location} as text")),
                 };
@@ -408,6 +425,48 @@ async fn codeowners(
         }
     }
     Probe::Absent
+}
+
+#[derive(Deserialize)]
+struct RawCodeownersErrors {
+    #[serde(default)]
+    errors: Vec<RawCodeownersError>,
+}
+
+#[derive(Deserialize)]
+struct RawCodeownersError {
+    #[serde(default)]
+    line: usize,
+    #[serde(default)]
+    kind: String,
+}
+
+/// The lines that GitHub rejects in the CODEOWNERS file of `reference`. GitHub does not
+/// request a review from an owner that it rejects: one that does not exist, or a team without
+/// write access.
+async fn rejected_owners(
+    client: &GitHubClient,
+    owner: &str,
+    name: &str,
+    reference: &str,
+) -> Probe<BTreeMap<usize, usize>> {
+    let path = format!("/repos/{owner}/{name}/codeowners/errors?ref={reference}");
+    match fetch::<RawCodeownersErrors>(client, &path).await {
+        Fetched::Body(raw) => {
+            let mut lines = BTreeMap::new();
+            for error in raw.errors {
+                let count = lines.entry(error.line).or_insert(0_usize);
+                *count = if error.kind.to_ascii_lowercase().contains("owner") {
+                    count.saturating_add(1)
+                } else {
+                    usize::MAX
+                };
+            }
+            Probe::Found(lines)
+        }
+        Fetched::Missing(message) => Probe::Unavailable(format!("GitHub answered 404: {message}")),
+        Fetched::Failed(reason) => Probe::Unavailable(reason),
+    }
 }
 
 fn decode(raw: &RawContent) -> Option<String> {

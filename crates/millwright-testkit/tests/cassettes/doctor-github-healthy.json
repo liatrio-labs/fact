@@ -97,6 +97,16 @@
     {
       "request": {
         "method": "GET",
+        "path": "/repos/acme/web/codeowners/errors?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"errors\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
       },
       "response": {
