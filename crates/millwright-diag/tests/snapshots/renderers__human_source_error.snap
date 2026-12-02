@@ -1,0 +1,12 @@
+---
+source: crates/millwright-diag/tests/renderers.rs
+expression: "human(&unknown_agent(), Style::Plain)"
+---
+error[MW0402]: unknown agent `planer` in trigger
+ --> .millwright/agents/coder.md:9:5
+  |
+9 |   - planer.done
+  |     ^^^^^^^^^^^ no agent file `planer.md`
+  |
+  = help: did you mean `planner.done`? (.millwright/agents/planner.md)
+  = help: for the long form, run `mw explain MW0402`

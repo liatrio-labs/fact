@@ -1,0 +1,5 @@
+---
+source: crates/millwright-diag/tests/renderers.rs
+expression: github(&hostile())
+---
+::error file=dir%2Cone%3Atwo.md,line=1,col=1,endLine=1,endColumn=5,title=MW0410::unknown key `a`:%0Asecond line, with 100%25%0Ahelp: did you mean `name`?
