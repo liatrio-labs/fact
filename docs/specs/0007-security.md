@@ -150,8 +150,8 @@ mw-generated workflows follow GitHub's [security hardening guide](https://docs.g
 
 ## Supply chain of mw itself
 
-- Releases are built by `cargo-dist` in GitHub Actions from tags, with SHA-256 checksums.
-- From v0.1, every release artifact is signed with Sigstore through [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds): keyless signing with the release workflow's OIDC identity, recorded in the public Sigstore transparency log. No long-lived signing key exists.
+- Releases are built in GitHub Actions from tags (`vX.Y.Z`) via `.github/workflows/release.yml` (a SHA-pinned matrix for Linux `musl`, macOS, and Windows with `permissions: {}` at workflow scope), with SHA-256 checksums and `git-cliff` changelogs.
+- From v0.1, every release artifact is signed with Sigstore through [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds): keyless signing with the release workflow's OIDC identity, recorded in the public Sigstore transparency log (or GitHub's private Sigstore instance while the repository is private). No long-lived signing key exists.
 - The setup action verifies each download before `mw` runs: the SHA-256 from `millwright.lock`, then `gh attestation verify <file> --repo liatrio-labs/millwright` with the release workflow as the required signer. Either failure stops the job. On a runner without `gh`, the action fails rather than skipping the check.
 - `mw self update` and the shell installer verify the checksum and, when `gh` is installed, the attestation, and print the `gh attestation verify` command otherwise.
 - `cargo deny` (licenses, advisories, duplicate versions) and `cargo audit` run in CI before the first release.

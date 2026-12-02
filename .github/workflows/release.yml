@@ -1,0 +1,217 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-tag:
+    name: verify release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - id: meta
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "error: tag '$REF_NAME' must match vX.Y.Z" >&2
+            exit 1
+          fi
+          tag_version="${BASH_REMATCH[1]}"
+          pkg_version="$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.name == "millwright-cli") | .version')"
+          if [[ "$tag_version" != "$pkg_version" ]]; then
+            echo "error: tag version '$tag_version' does not match millwright-cli Cargo.toml version '$pkg_version'" >&2
+            exit 1
+          fi
+          echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$pkg_version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: verify-tag
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: tar.gz
+            zigbuild: "true"
+            run_smoke: "true"
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: tar.gz
+            zigbuild: "true"
+            run_smoke: "false"
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            zigbuild: "false"
+            run_smoke: "false"
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            archive: tar.gz
+            zigbuild: "false"
+            run_smoke: "true"
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            zigbuild: "false"
+            run_smoke: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - if: matrix.zigbuild == 'true'
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: "0.14.1"
+          use-cache: false
+      - if: matrix.zigbuild == 'true'
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-zigbuild
+      - name: Build release binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          USE_ZIGBUILD: ${{ matrix.zigbuild }}
+        run: |
+          set -euo pipefail
+          if [ "$USE_ZIGBUILD" = "true" ]; then
+            cargo zigbuild --release --locked --package millwright-cli --target "$TARGET"
+          else
+            cargo build --release --locked --package millwright-cli --target "$TARGET"
+          fi
+      - name: Package and verify archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+          RUN_SMOKE: ${{ matrix.run_smoke }}
+        run: |
+          set -euo pipefail
+          exe=""
+          if [[ "$TARGET" == *windows* ]]; then
+            exe=".exe"
+          fi
+          bin_path="target/${TARGET}/release/mw${exe}"
+          if [ ! -f "$bin_path" ]; then
+            echo "error: expected binary missing at $bin_path" >&2
+            exit 1
+          fi
+          if [ "$RUN_SMOKE" = "true" ]; then
+            "$bin_path" --version
+          fi
+
+          pkg_dir="millwright-cli-v${VERSION}-${TARGET}"
+          archive_name="${pkg_dir}.${ARCHIVE}"
+          rm -rf dist "$pkg_dir"
+          mkdir -p dist "$pkg_dir"
+          cp "$bin_path" "$pkg_dir/"
+          cp LICENSE README.md "$pkg_dir/"
+
+          if [ "$ARCHIVE" = "zip" ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path '$pkg_dir' -DestinationPath 'dist/$archive_name'"
+          else
+            tar -czf "dist/$archive_name" "$pkg_dir"
+          fi
+
+          (
+            cd dist
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$archive_name" > "${archive_name}.sha256"
+            else
+              shasum -a 256 "$archive_name" > "${archive_name}.sha256"
+            fi
+          )
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    needs: [verify-tag, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Generate combined sha256.sum
+        run: |
+          set -euo pipefail
+          cd dist
+          cat ./*.sha256 | LC_ALL=C sort -k2 > sha256.sum
+          sha256sum -c sha256.sum
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: git-cliff
+      - name: Generate release notes
+        env:
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git-cliff --config cliff.toml --current --strip header > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${TAG}" > release-notes.md
+          fi
+      - name: Attest release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          prerelease_flag=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease_flag+=(--prerelease)
+          fi
+          gh release create "$TAG" \
+            --title "millwright $TAG" \
+            --notes-file release-notes.md \
+            "${prerelease_flag[@]}" \
+            dist/*.tar.gz dist/*.zip dist/*.sha256 dist/sha256.sum
