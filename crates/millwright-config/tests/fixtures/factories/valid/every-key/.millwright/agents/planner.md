@@ -30,4 +30,4 @@ adapter:
   action-ref: v1
 x-team: web
 ---
-Write the spec.
+Write the spec for {{ item.title }} in {{ repo.full_name }}.

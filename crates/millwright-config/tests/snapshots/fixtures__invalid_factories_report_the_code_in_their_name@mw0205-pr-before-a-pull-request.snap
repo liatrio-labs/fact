@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `pr` is not defined in the prompt of `planner`
+ --> .millwright/agents/planner.md:6:12
+  |
+6 | Look at {{ pr.url }}.
+  |            ^^
+  |
+  = help: `pr` is defined only for stages on or after a pull request
+  = help: for the long form, run `mw explain MW0205`

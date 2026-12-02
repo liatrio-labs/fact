@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `hooks.after[0].comment` does not compile
+ --> .millwright/agents/planner.md:7:16
+  |
+7 |     - comment: "{{ stage.id "
+  |                ^^^^^^^^^^^^^^
+  |
+  = note: syntax error: unexpected end of input, expected end of variable block
+  = help: fix the template syntax; it is MiniJinja
+  = help: for the long form, run `mw explain MW0205`

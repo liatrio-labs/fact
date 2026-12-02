@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `summarize` is not a function in the prompt of `planner`
+ --> .millwright/agents/planner.md:6:10
+  |
+6 | Write {{ summarize(item.title) }}.
+  |          ^^^^^^^^^
+  |
+  = help: mw adds no functions; the MiniJinja built-ins are: debug, dict, namespace, range
+  = help: for the long form, run `mw explain MW0205`

@@ -1,0 +1,7 @@
+---
+version: 1
+name: demo
+defaults:
+  limits: { timeout: 20m, max-turns: 40, budget: 5usd }
+---
+Shared settings.

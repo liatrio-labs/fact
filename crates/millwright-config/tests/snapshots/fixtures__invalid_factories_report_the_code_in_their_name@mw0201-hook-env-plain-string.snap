@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret reference
+ --> .millwright/agents/planner.md:9:20
+  |
+9 |         API_TOKEN: not-a-reference
+  |                    ^^^^^^^^^^^^^^^
+  |
+  = note: mw cannot tell a secret name from a secret value, so it refuses both
+  = help: write `{ secret: NAME }`, or `{ variable: NAME }` for a value that is not secret, and store the value with `mw secrets set NAME`
+  = help: for the long form, run `mw explain MW0201`

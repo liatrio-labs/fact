@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `mw_anthropic_key` is not a valid name for a `secret` reference
+ --> .millwright/agents/planner.md:6:32
+  |
+6 |   anthropic-api-key: { secret: mw_anthropic_key }
+  |                                ^^^^^^^^^^^^^^^^
+  |
+  = help: a name has upper-case letters, digits, and `_`, and does not start with a digit
+  = help: for the long form, run `mw explain MW0203`

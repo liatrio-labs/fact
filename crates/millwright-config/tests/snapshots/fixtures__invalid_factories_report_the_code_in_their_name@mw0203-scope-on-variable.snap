@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `auth.anthropic-api-key` has a `scope`, which only goes with `secret`
+ --> .millwright/agents/planner.md:6:49
+  |
+6 |   anthropic-api-key: { variable: MW_KEY, scope: org }
+  |                                                 ^^^
+  |
+  = help: remove `scope`, or use `secret`
+  = help: for the long form, run `mw explain MW0203`

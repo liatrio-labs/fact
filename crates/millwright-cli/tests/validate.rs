@@ -32,7 +32,7 @@ fn a_valid_factory_exits_zero_and_summarizes_on_stdout() {
         .assert()
         .success()
         .stdout(predicate::str::starts_with(
-            "validate: 0 errors, 0 warnings in 1 file (",
+            "validate: 0 errors, 0 warnings in 2 files (",
         ))
         .stderr("");
 }

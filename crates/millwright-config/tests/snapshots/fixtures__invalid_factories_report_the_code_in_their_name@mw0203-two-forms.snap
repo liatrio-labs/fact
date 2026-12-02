@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `auth.anthropic-api-key` must have exactly one of `secret`, `variable`, or `env`
+ --> .millwright/agents/planner.md:6:22
+  |
+6 |   anthropic-api-key: { secret: MW_KEY, variable: MW_KEY }
+  |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: found 2 of them
+  = help: write `{ secret: NAME }`
+  = help: for the long form, run `mw explain MW0203`

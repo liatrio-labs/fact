@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claud` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claud
+  |          ^^^^^
+  |
+  = help: did you mean `claude`?
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claud` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claud
+  |          ^^^^^
+  |
+  = help: did you mean `claude`?
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claud` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claud
+  |          ^^^^^
+  |
+  = help: did you mean `claude`?
+  = help: for the long form, run `mw explain MW0204`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0204]: profile `claud` is not defined
+ --> .millwright/agents/planner.md:5:10
+  |
+5 | profile: claud
+  |          ^^^^^
+  |
+  = help: did you mean `claude`?
+  = help: for the long form, run `mw explain MW0204`
