@@ -1,6 +1,7 @@
-# millwright
+<p align="center"><img src="assets/millwright.svg" alt="millwright logo" width="160"></p>
 
-Define your software factory as code. Plan and apply it with `mw`.
+# millwright
+Define your software factory as code.
 
 > **Status: pre-alpha.** This repository holds the design. There is no working binary yet. See [docs/roadmap.md](docs/roadmap.md).
 
