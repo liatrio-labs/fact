@@ -2,9 +2,9 @@
 
 use millwright_adapters::{
     Actor, Capability, CapabilitySet, Comment, CoordinationProvider, Event, EventProvider,
-    GeneratedFile, Handoff, HandoffRef, HookAction, JobEnv, NewPullRequest, Permission, PrRef,
-    Provider, ProviderError, ProviderKind, PullRequest, RawEvent, RenderInput, RepositoryProvider,
-    Review, RunCx, StageMarker, Task, TaskId, TaskRecord, TaskSummary, Trust,
+    GeneratedFile, Handoff, HandoffRef, HookAction, JobEnv, JobRole, NewPullRequest, Permission,
+    PrRef, Provider, ProviderError, ProviderKind, PullRequest, RawEvent, RenderInput,
+    RepositoryProvider, Review, RunCx, StageMarker, Task, TaskId, TaskRecord, TaskSummary, Trust,
 };
 use millwright_testkit::conformance::{self, Outcome, Report};
 use millwright_testkit::{FakeCoordination, FakeEvents, FakeRepository};
@@ -199,4 +199,107 @@ fn stage_jobs_in_different_groups_do_not_serialize_a_task() {
     let adapter = GroupPerStage(FakeEvents::new());
     let report = conformance::events(&adapter, &FakeEvents::fixtures());
     assert_eq!(failed(&report), [Capability::SerializePerTask]);
+}
+
+/// Events whose agent jobs get no secrets.
+struct StarvedAgents(FakeEvents);
+
+impl Provider for StarvedAgents {
+    fn id(&self) -> &'static str {
+        "starved-agents"
+    }
+    fn kind(&self) -> ProviderKind {
+        self.0.kind()
+    }
+    fn capabilities(&self) -> &CapabilitySet {
+        self.0.capabilities()
+    }
+}
+
+impl EventProvider for StarvedAgents {
+    fn render(&self, input: &RenderInput) -> Result<Vec<GeneratedFile>, ProviderError> {
+        let mut files = self.0.render(input)?;
+        for job in files.iter_mut().flat_map(|file| &mut file.jobs) {
+            if job.role == JobRole::Agent {
+                job.secrets.clear();
+            }
+        }
+        Ok(files)
+    }
+    fn current_event(&self, env: &JobEnv) -> Result<RawEvent, ProviderError> {
+        self.0.current_event(env)
+    }
+}
+
+#[test]
+fn an_agent_job_must_receive_the_secrets_its_stage_names() {
+    let adapter = StarvedAgents(FakeEvents::new());
+    let report = conformance::events(&adapter, &FakeEvents::fixtures());
+    assert_eq!(failed(&report), [Capability::ScopePerStage]);
+}
+
+/// Repository that declares `pr.read` manual, and refuses it for the wrong capability.
+struct WrongRefusal {
+    inner: FakeRepository,
+    caps: CapabilitySet,
+}
+
+impl Provider for WrongRefusal {
+    fn id(&self) -> &'static str {
+        "wrong-refusal"
+    }
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+    fn capabilities(&self) -> &CapabilitySet {
+        &self.caps
+    }
+}
+
+impl RepositoryProvider for WrongRefusal {
+    async fn create_branch(&self, cx: &RunCx, name: &str, from: &str) -> Result<(), ProviderError> {
+        self.inner.create_branch(cx, name, from).await
+    }
+    async fn open_pr(&self, cx: &RunCx, pr: &NewPullRequest) -> Result<PrRef, ProviderError> {
+        self.inner.open_pr(cx, pr).await
+    }
+    async fn pr(&self, cx: &RunCx, pr: &PrRef) -> Result<PullRequest, ProviderError> {
+        self.inner.pr(cx, pr).await?;
+        Err(ProviderError::Manual {
+            provider: "wrong-refusal".to_owned(),
+            capability: Capability::ChecksRead,
+        })
+    }
+    async fn review(&self, cx: &RunCx, pr: &PrRef, review: &Review) -> Result<(), ProviderError> {
+        self.inner.review(cx, pr, review).await
+    }
+    async fn checks(
+        &self,
+        cx: &RunCx,
+        pr: &PrRef,
+    ) -> Result<Vec<millwright_adapters::Check>, ProviderError> {
+        self.inner.checks(cx, pr).await
+    }
+    fn interpret(&self, raw: &RawEvent) -> Result<Option<Event>, ProviderError> {
+        self.inner.interpret(raw)
+    }
+}
+
+#[test]
+fn a_refusal_for_another_available_capability_does_not_satisfy_the_table() {
+    let caps = CapabilitySet::uniform(
+        ProviderKind::Repository,
+        millwright_adapters::CapabilityLevel::Native,
+    )
+    .with(
+        Capability::PrRead,
+        millwright_adapters::CapabilityLevel::Manual,
+    )
+    .expect("applies");
+    let adapter = WrongRefusal {
+        inner: FakeRepository::new(),
+        caps,
+    };
+    let report = conformance::repository(&adapter, &FakeRepository::fixtures());
+    assert_eq!(failed(&report), [Capability::PrRead]);
 }
