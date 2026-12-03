@@ -247,6 +247,8 @@ limits: { timeout: 20m, max-turns: 40, budget: 5usd, cooldown: 5m }
 | `budget` | `5usd` | Most spend for one run, as `<amount>usd`. |
 | `cooldown` | `1m` | Least time between the end of one run of this agent and the start of the next run of it on the same task. A trigger that arrives during cooldown leaves the task `queued`; the next event or reconcile run starts it. |
 
+The checks are pure functions in `millwright_run::limits` (a limit is breached by a run that has used the whole `timeout`, or gone past `max-turns` or `budget`; usage that the adapter does not report cannot breach a limit; the factory `limits` decide intake, `queued`, and a stop with the reason `max-runs-per-item`, `max-runs-per-day`, or `budget-per-day`).
+
 Each limit can be `none`, which lint flags (`MW-S015`). An adapter enforces a limit `native`ly (the vendor stops the run), `emulated` (mw stops it, or checks reported usage after the run and blocks further runs), or not at all. A limit the agent's adapter cannot enforce is a warning (`MW0415`), not an error, so built-in defaults do not break providers that lack them. `mw init` writes safe defaults into `_factory.md` under `defaults.limits`, so they are visible and reviewed.
 
 Why limits matter for chained triggers: each stage is started by another stage's outcome, so the factory is a chain of automatic runs with no person in between unless a gate says so. A bad prompt, a flaky test, or a steered agent can turn that chain into a loop: the reviewer requests changes, the coder "fixes" them, the reviewer requests changes again. Four layers stop it:

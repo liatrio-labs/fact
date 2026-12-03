@@ -1744,7 +1744,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "millwright-adapters"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-cli"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-config"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "insta",
  "jsonschema",
@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-diag"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -1816,14 +1816,15 @@ dependencies = [
 
 [[package]]
 name = "millwright-run"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
+ "millwright-config",
  "proptest",
 ]
 
 [[package]]
 name = "millwright-testkit"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "aws-lc-rs",
  "base64",

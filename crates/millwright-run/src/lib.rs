@@ -6,8 +6,13 @@
 //! tracker: the stage runner (slice 24) reads the current state, asks these functions what is
 //! legal, and writes the result.
 
+pub mod limits;
 pub mod phase;
 pub mod status;
 
+pub use limits::{
+    Breach, FactoryLimits, FactoryUsage, Intake, LimitError, LimitTexts, RunLimits, Seconds, Stop,
+    Usage, admit_run, breach, cooldown_over, cooldown_remaining, deadline, intake, timed_out,
+};
 pub use phase::{Outcome, Phase, PhaseEvent, PhaseStep, UnexpectedPhaseEvent, step};
 pub use status::{IllegalTransition, Status, TaskEvent, next_status};

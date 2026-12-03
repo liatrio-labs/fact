@@ -67,7 +67,7 @@ error[MW0203]: `auth.anthropic-api-key` has a `scope`, which only goes with `sec
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.21",
+  "mw_version": "0.0.22",
   "directory": ".millwright/agents",
   "stages": [
     {
