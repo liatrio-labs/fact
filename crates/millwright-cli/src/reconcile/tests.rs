@@ -9,12 +9,15 @@ use std::time::{Duration, SystemTime};
 use anstream::{AutoStream, ColorChoice};
 use clap::Parser;
 use millwright_adapters::http::{Clock, HttpTransport};
+use millwright_adapters::{RunRef, RunStatus};
 use millwright_run::phase::Phase;
+use millwright_run::reconcile::{PollTarget, Polled};
 use millwright_run::time::format_utc;
 use millwright_run::{Status, TaskRecord};
 use millwright_testkit::github::FakeGitHub;
 use serde_json::Value;
 
+use super::poll::AgentPoll;
 use super::*;
 use crate::cli::{Cli, Command};
 use crate::testing::tasks::{at, plain_replies_on, record_on, repository, seed_task};
@@ -89,7 +92,27 @@ impl HttpTransport for Racing {
 }
 
 fn reconcile_with(fake: &FakeGitHub, global: &[&str], extra: &[&str], ticking: bool) -> Outcome {
-    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    reconcile_polling(fake, &NoPoll, global, extra, ticking)
+}
+
+fn reconcile_polling<P: Poll>(
+    fake: &FakeGitHub,
+    poll: &P,
+    global: &[&str],
+    extra: &[&str],
+    ticking: bool,
+) -> Outcome {
+    reconcile_over(Arc::new(fake.clone()), poll, global, extra, ticking)
+}
+
+fn reconcile_over<P: Poll>(
+    transport: Arc<dyn HttpTransport>,
+    poll: &P,
+    global: &[&str],
+    extra: &[&str],
+    ticking: bool,
+) -> Outcome {
+    let mut deps = testing::deps(true, Some(transport));
     deps.env = Arc::new(Env(BTreeMap::from([(
         "GH_TOKEN".to_owned(),
         testing::fake_token(),
@@ -108,7 +131,7 @@ fn reconcile_with(fake: &FakeGitHub, global: &[&str], extra: &[&str], ticking: b
     };
     let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
     let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
-    let code = run_with_deps(command, &cli.global, &deps, &mut output);
+    let code = run_with_poll(command, &cli.global, &deps, poll, &mut output);
     let (out, err) = output.into_parts();
     Outcome {
         code,
@@ -463,4 +486,550 @@ fn a_stage_label_that_a_person_moved_is_left_for_a_signal() {
     );
     assert_eq!(labels(&fake, 41), ["mw:running", "mw:stage:planner"]);
     assert_eq!(plain_replies_on(&fake, 41).len(), 0);
+}
+
+/// Answers for the runs it knows by id, and remembers what it was asked.
+#[derive(Default)]
+struct Scripted {
+    answers: BTreeMap<String, Result<Option<Polled>, String>>,
+    cancel_fails: Option<String>,
+    asked: std::sync::Mutex<Vec<String>>,
+    cancelled: std::sync::Mutex<Vec<String>>,
+}
+
+impl Scripted {
+    fn says(run: &str, state: Polled) -> Self {
+        Scripted {
+            answers: BTreeMap::from([(run.to_owned(), Ok(Some(state)))]),
+            ..Scripted::default()
+        }
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().expect("lock").clone()
+    }
+
+    fn cancelled(&self) -> Vec<String> {
+        self.cancelled.lock().expect("lock").clone()
+    }
+}
+
+impl Poll for Scripted {
+    fn status(
+        &self,
+        _cx: &RunCx,
+        target: &PollTarget<'_>,
+    ) -> impl Future<Output = Result<Option<Polled>, ProviderError>> {
+        self.asked.lock().expect("lock").push(target.run.to_owned());
+        std::future::ready(match self.answers.get(target.run) {
+            Some(Ok(state)) => Ok(state.clone()),
+            Some(Err(reason)) => Err(ProviderError::Failed {
+                reason: reason.clone(),
+            }),
+            None => Ok(None),
+        })
+    }
+
+    fn cancel(
+        &self,
+        _cx: &RunCx,
+        target: &PollTarget<'_>,
+    ) -> impl Future<Output = Result<(), ProviderError>> {
+        self.cancelled
+            .lock()
+            .expect("lock")
+            .push(target.run.to_owned());
+        std::future::ready(match &self.cancel_fails {
+            Some(reason) => Err(ProviderError::Failed {
+                reason: reason.clone(),
+            }),
+            None => Ok(()),
+        })
+    }
+}
+
+/// A task in the agent phase whose stage record names a provider and a run.
+fn running_run(fake: &FakeGitHub, number: u64, run: &str, deadline: Option<u64>) {
+    let mut record = task(fake, number, "coder", Status::Running);
+    let stage = record.current_mut();
+    stage.started_at = Some(ago(600));
+    stage.deadline = Some(deadline.map_or_else(|| format_utc(NOW + 1800), ago));
+    stage.provider = Some("cursor".to_owned());
+    stage.run = Some(run.to_owned());
+    seed(fake, number, &record);
+}
+
+#[test]
+fn a_run_that_failed_at_the_provider_fails_the_task_with_the_reason() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", None);
+    let poll = Scripted::says(
+        "bc-1",
+        Polled::Failed("the automation ran out of budget".into()),
+    );
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        done.out,
+        "  #41: run-failed, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let record = record_on(&fake, 41).expect("a record");
+    assert_eq!(record.status, Status::Failed);
+    assert_eq!(
+        record.events.last().map(|e| e.1.as_str()),
+        Some("run_failed")
+    );
+    assert_eq!(labels(&fake, 41), ["mw:failed", "mw:stage:coder"]);
+    let replies = plain_replies_on(&fake, 41);
+    assert_eq!(replies.len(), 1);
+    assert!(
+        replies[0].contains("the automation ran out of budget"),
+        "{replies:?}"
+    );
+    assert_eq!(poll.cancelled(), Vec::<String>::new());
+
+    let again = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(again.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(
+        poll.asked(),
+        ["bc-1"],
+        "a failed task is not asked about again"
+    );
+}
+
+#[test]
+fn a_run_that_was_stopped_at_the_provider_fails_the_task_as_cancelled() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", None);
+    let poll = Scripted::says("bc-1", Polled::Cancelled);
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(
+        done.out,
+        "  #41: run-cancelled, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let record = record_on(&fake, 41).expect("a record");
+    assert_eq!(
+        record.events.last().map(|e| e.1.as_str()),
+        Some("cancelled")
+    );
+}
+
+#[test]
+fn a_run_that_is_working_inside_its_deadline_is_left_alone() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", None);
+    let poll = Scripted::says("bc-1", Polled::Active);
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert!(writes(&fake).is_empty(), "{:?}", writes(&fake));
+    assert_eq!(poll.asked(), ["bc-1"]);
+}
+
+#[test]
+fn a_task_with_no_recorded_run_is_not_asked_about() {
+    let fake = repository();
+    running(&fake, 38);
+    let poll = Scripted::default();
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(poll.asked(), Vec::<String>::new());
+}
+
+#[test]
+fn a_run_still_working_past_the_deadline_is_stopped_and_the_task_fails() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", Some(60));
+    let poll = Scripted::says("bc-1", Polled::Active);
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    assert_eq!(poll.cancelled(), ["bc-1"]);
+    let replies = plain_replies_on(&fake, 41);
+    assert!(
+        replies[0].contains("asked the provider to stop"),
+        "{replies:?}"
+    );
+}
+
+#[test]
+fn a_dry_run_asks_but_stops_nothing() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", Some(60));
+    let poll = Scripted::says("bc-1", Polled::Active);
+    let before = writes(&fake).len();
+    let done = reconcile_polling(&fake, &poll, &[], &["--dry-run"], false);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, would change 1.\n"
+    );
+    assert_eq!(poll.asked(), ["bc-1"]);
+    assert_eq!(poll.cancelled(), Vec::<String>::new());
+    assert_eq!(writes(&fake).len(), before);
+}
+
+#[test]
+fn a_refused_stop_still_fails_the_task_and_is_reported() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", Some(60));
+    let poll = Scripted {
+        cancel_fails: Some("the provider is down".to_owned()),
+        ..Scripted::says("bc-1", Polled::Active)
+    };
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(record_on(&fake, 41).map(|r| r.status), Some(Status::Failed));
+    assert!(
+        done.err
+            .contains("#41: the provider did not stop the run (the provider is down)"),
+        "{}",
+        done.err
+    );
+    let json = reconcile_polling(&fake, &Scripted::default(), &["--json"], &[], false);
+    assert!(!json.out.contains("not_stopped"), "{}", json.out);
+}
+
+#[test]
+fn a_provider_that_does_not_answer_leaves_the_task_for_the_next_run() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", Some(60));
+    running_run(&fake, 42, "bc-2", Some(60));
+    let mut poll = Scripted::says("bc-2", Polled::Failed("out of turns".into()));
+    poll.answers
+        .insert("bc-1".to_owned(), Err("503 from the provider".to_owned()));
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(
+        done.out,
+        "  #42: run-failed, now failed at coder\n  Checked 2 tasks, changed 1.\n"
+    );
+    assert!(
+        done.err
+            .contains("#41: skipped (the provider did not answer: 503 from the provider)"),
+        "{}",
+        done.err
+    );
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Running)
+    );
+    assert_eq!(poll.cancelled(), Vec::<String>::new());
+}
+
+#[test]
+fn a_finished_run_whose_result_never_arrived_fails_the_task_after_its_deadline() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", None);
+    running_run(&fake, 42, "bc-2", Some(60));
+    let poll = Scripted {
+        answers: BTreeMap::from([
+            ("bc-1".to_owned(), Ok(Some(Polled::Finished))),
+            ("bc-2".to_owned(), Ok(Some(Polled::Finished))),
+        ]),
+        ..Scripted::default()
+    };
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(
+        done.out,
+        "  #42: interrupted, now failed at coder\n  Checked 2 tasks, changed 1.\n"
+    );
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Running)
+    );
+}
+
+#[test]
+fn the_json_report_names_a_stop_that_the_provider_refused() {
+    let fake = repository();
+    running_run(&fake, 41, "bc-1", Some(60));
+    let poll = Scripted {
+        cancel_fails: Some("no".to_owned()),
+        ..Scripted::says("bc-1", Polled::Active)
+    };
+    let done = reconcile_polling(&fake, &poll, &["--json"], &[], false);
+    let document: Value = serde_json::from_str(&done.out).expect("json");
+    assert_eq!(document["not_stopped"][0]["item"], "41");
+    assert_eq!(document["not_stopped"][0]["why"], "no");
+    assert_eq!(document["changed"][0]["action"], "timed-out");
+}
+
+#[test]
+fn an_agent_provider_answers_for_its_own_name_only() {
+    let fake = repository();
+    running_run(&fake, 41, "run-1", Some(60));
+    let agents = millwright_testkit::fake::FakeAgents::new();
+    let other = AgentPoll {
+        provider: "claude-code-action",
+        agent: &agents,
+    };
+    let done = reconcile_polling(&fake, &other, &[], &[], false);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let replies = plain_replies_on(&fake, 41);
+    assert!(replies[0].contains("cannot tell whether"), "{replies:?}");
+    let still = agents
+        .finish_with_usage(&RunRef::new("run-1"), Duration::ZERO, None, None)
+        .expect("the run exists");
+    assert_eq!(still, RunStatus::Finished, "the run was never stopped");
+}
+
+#[test]
+fn an_agent_provider_stops_a_run_that_is_past_its_deadline() {
+    let fake = repository();
+    running_run(&fake, 41, "run-1", Some(60));
+    let agents = millwright_testkit::fake::FakeAgents::new();
+    let poll = AgentPoll {
+        provider: "cursor",
+        agent: &agents,
+    };
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let status = agents
+        .finish_with_usage(&RunRef::new("run-1"), Duration::ZERO, None, None)
+        .expect("the run exists");
+    assert_eq!(status, RunStatus::Cancelled);
+}
+
+#[test]
+fn an_agent_provider_that_does_not_know_the_run_gives_no_answer() {
+    let fake = repository();
+    running_run(&fake, 41, "run-unknown", None);
+    let agents = millwright_testkit::fake::FakeAgents::new();
+    let poll = AgentPoll {
+        provider: "cursor",
+        agent: &agents,
+    };
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert!(!done.err.contains("skipped"), "{}", done.err);
+}
+
+/// Does what a person does after `mw apply`: nothing is asked.
+struct Quiet;
+
+impl crate::apply::Prompter for Quiet {
+    fn interactive(&self) -> bool {
+        false
+    }
+
+    fn confirm(&mut self, _question: &str) -> bool {
+        false
+    }
+}
+
+/// A repository whose factory was applied, so that its labels are in the inventory.
+fn applied() -> FakeGitHub {
+    let fake = repository();
+    fake.set_up_app();
+    fake.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+    apply_factory(&fake);
+    fake
+}
+
+fn apply_factory(fake: &FakeGitHub) {
+    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    let directory = factory_path("reconcile");
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &directory,
+        "--repo",
+        "acme/web",
+        "apply",
+        "--yes",
+        "--skip-local",
+    ])
+    .expect("the command line parses");
+    let Command::Apply(command) = &cli.command else {
+        panic!("not an apply command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    let code = crate::apply::run_with_deps(command, &cli.global, &deps, &mut Quiet, &mut output);
+    let (out, err) = output.into_parts();
+    assert_eq!(
+        code,
+        0,
+        "{}\n{}",
+        String::from_utf8_lossy(&out.into_inner()),
+        String::from_utf8_lossy(&err.into_inner())
+    );
+}
+
+fn drift_tasks(fake: &FakeGitHub) -> Vec<u64> {
+    fake.issues_titled(millwright_adapters::issues::DRIFT_TITLE)
+}
+
+#[test]
+fn a_factory_that_matches_its_files_has_no_drift_task() {
+    let fake = applied();
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(done.out, "  Checked 0 tasks, changed 0.\n");
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
+}
+
+#[test]
+fn drift_opens_one_task_with_the_plan_and_a_second_run_writes_nothing() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let first = reconcile(&fake);
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    let tasks = drift_tasks(&fake);
+    assert_eq!(tasks.len(), 1, "{}", first.out);
+    let number = tasks[0];
+    assert_eq!(
+        first.out,
+        format!(
+            "  Drift: 1 change to restore; the drift task #{number} opened.\n  Checked 0 tasks, changed 0.\n"
+        ),
+    );
+    let body = fake.issue_body(number).expect("a body");
+    assert!(body.starts_with("<!-- mw:drift -->"), "{body}");
+    assert!(body.contains("mw:stage:coder"), "{body}");
+    assert_eq!(labels(&fake, number), Vec::<String>::new());
+    let before = writes(&fake).len();
+    let second = reconcile(&fake);
+    assert!(second.out.contains("already shows them"), "{}", second.out);
+    assert_eq!(drift_tasks(&fake), [number]);
+    assert_eq!(writes(&fake).len(), before, "a second run writes nothing");
+}
+
+#[test]
+fn a_changed_plan_updates_the_description_of_the_same_task() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let number = drift_tasks(&fake)[0];
+    fake.remove_label("mw:stage:reviewer");
+    let done = reconcile(&fake);
+    assert!(
+        done.out.contains(&format!(
+            "2 changes to restore; the drift task #{number} updated."
+        )),
+        "{}",
+        done.out
+    );
+    let body = fake.issue_body(number).expect("a body");
+    assert!(body.contains("mw:stage:reviewer"), "{body}");
+    assert_eq!(drift_tasks(&fake), [number]);
+}
+
+#[test]
+fn the_task_is_closed_with_a_note_when_the_drift_is_gone() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let number = drift_tasks(&fake)[0];
+    apply_factory(&fake);
+    let done = reconcile(&fake);
+    assert_eq!(
+        done.out,
+        format!(
+            "  Drift: the drift task #{number} closed; the factory is clean.\n  Checked 0 tasks, changed 0.\n"
+        ),
+    );
+    assert!(!fake.issue_is_open(number));
+    assert_eq!(fake.issue_comments(number).len(), 1);
+    let again = reconcile(&fake);
+    assert_eq!(again.out, "  Checked 0 tasks, changed 0.\n");
+    assert_eq!(fake.issue_comments(number).len(), 1);
+}
+
+#[test]
+fn a_dry_run_says_what_it_would_do_with_the_drift_task_and_writes_nothing() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let before = writes(&fake);
+    let done = reconcile_with(&fake, &[], &["--dry-run"], false);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(
+        done.out
+            .contains("Drift: 1 change to restore; the drift task would be opened."),
+        "{}",
+        done.out
+    );
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
+    assert_eq!(writes(&fake), before);
+}
+
+#[test]
+fn json_names_the_drift_action_and_the_task() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let done = reconcile_with(&fake, &["--json"], &[], false);
+    let document: Value = serde_json::from_str(&done.out).expect("JSON");
+    let number = drift_tasks(&fake)[0].to_string();
+    assert_eq!(document["drift"]["action"], "opened", "{}", done.out);
+    assert_eq!(document["drift"]["issue"], number.as_str());
+    assert_eq!(document["drift"]["changes"], 1);
+}
+
+#[test]
+fn an_issue_of_a_person_with_the_same_title_is_not_the_drift_task() {
+    let fake = applied();
+    fake.put_issue(900, millwright_adapters::issues::DRIFT_TITLE);
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let tasks = drift_tasks(&fake);
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert_eq!(fake.issue_body(900).as_deref(), Some(""));
+    apply_factory(&fake);
+    reconcile(&fake);
+    assert!(
+        fake.issue_is_open(900),
+        "the issue of the person stays open"
+    );
+    assert_eq!(fake.issue_body(900).as_deref(), Some(""));
+}
+
+/// A repository that answers every read of labels with an error.
+#[derive(Debug)]
+struct NoLabels(FakeGitHub);
+
+impl HttpTransport for NoLabels {
+    fn send(
+        &self,
+        request: millwright_adapters::http::HttpRequest,
+    ) -> millwright_adapters::http::BoxFuture<
+        '_,
+        Result<millwright_adapters::http::HttpResponse, millwright_adapters::http::TransportError>,
+    > {
+        if request.url.contains("/labels") && !request.url.contains("/issues/") {
+            return Box::pin(std::future::ready(Ok(
+                millwright_adapters::http::HttpResponse {
+                    status: 403,
+                    headers: BTreeMap::new(),
+                    body: "{\"message\":\"Resource not accessible\"}".to_owned(),
+                },
+            )));
+        }
+        self.0.send(request)
+    }
+}
+
+#[test]
+fn a_repository_that_cannot_be_read_skips_the_drift_check_and_the_rest_goes_on() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let mut record = task(&fake, 41, "coder", Status::Running);
+    record.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &record);
+    let done = reconcile_over(Arc::new(NoLabels(fake.clone())), &NoPoll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("#41: timed-out"), "{}", done.out);
+    assert!(!done.out.contains("Drift"), "{}", done.out);
+    assert!(done.err.contains("Drift check skipped"), "{}", done.err);
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
 }

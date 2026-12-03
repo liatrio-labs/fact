@@ -164,9 +164,31 @@ jobs:
       contents: read
     uses: ./.github/workflows/reproducible.yml # zizmor: ignore[self-repository] the same commit as the tag is the point
 
+  evals:
+    name: full eval corpus meets the baseline
+    needs: verify-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Run the full eval suite against the baseline
+        run: cargo run -p millwright-evals --locked -- --corpus evals --suite full --baseline evals/baseline.json --out eval-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eval-release-report
+          path: eval-report.json
+          if-no-files-found: warn
+
   publish:
     name: publish release
-    needs: [verify-tag, build, reproducible]
+    needs: [verify-tag, build, reproducible, evals]
     runs-on: ubuntu-latest
     permissions:
       contents: write

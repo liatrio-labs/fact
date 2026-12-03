@@ -36,12 +36,21 @@ pub(crate) struct FakeApp {
     installation: Option<BTreeMap<String, String>>,
 }
 
+/// What an installation token that the fake minted may do.
+#[derive(Debug, Clone)]
+pub(crate) struct TokenGrant {
+    pub(crate) permissions: BTreeMap<String, String>,
+    pub(crate) repositories: Vec<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct AppStore {
     app: Option<FakeApp>,
     codes: BTreeMap<String, FakeConversion>,
     used: BTreeSet<String>,
     pub(crate) variables: BTreeMap<String, String>,
+    tokens: BTreeMap<String, TokenGrant>,
+    minted: Vec<BTreeMap<String, String>>,
 }
 
 /// A private key in PEM, in the PKCS#1 form that GitHub hands out. The label is assembled from
@@ -159,15 +168,105 @@ impl AppStore {
             .is_ok()
     }
 
-    /// The routes of the app: the conversion, the app, and its installation on `repository`.
-    /// `None` for a path that is not one of them.
+    /// What the token in the `Authorization` header may do, when the fake minted it.
+    pub(crate) fn grant_of(&self, authorization: &str) -> Option<TokenGrant> {
+        self.tokens
+            .get(authorization.strip_prefix("Bearer ")?)
+            .cloned()
+    }
+
+    /// The permissions of each token that the fake minted, oldest first.
+    pub(crate) fn minted(&self) -> Vec<BTreeMap<String, String>> {
+        self.minted.clone()
+    }
+
+    fn mint(
+        &mut self,
+        id: &str,
+        authorization: &str,
+        repository: &str,
+        body: &Value,
+    ) -> HttpResponse {
+        if !self.jwt_ok(authorization) {
+            return unauthorized();
+        }
+        let Some(held) = self
+            .app
+            .as_ref()
+            .and_then(|app| app.installation.clone())
+            .filter(|_| id == "1")
+        else {
+            return not_found();
+        };
+        let name = repository.rsplit('/').next().unwrap_or_default();
+        let asked_repositories: Vec<&str> = body
+            .get("repositories")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if asked_repositories.iter().any(|asked| *asked != name) {
+            return reply(
+                422,
+                &json!({ "message": "The repositories requested are not accessible to this installation." }),
+            );
+        }
+        let wanted: BTreeMap<String, String> = match body.get("permissions") {
+            Some(Value::Object(map)) => map
+                .iter()
+                .filter_map(|(scope, level)| Some((scope.clone(), level.as_str()?.to_owned())))
+                .collect(),
+            _ => held.clone(),
+        };
+        let beyond = wanted.iter().any(|(scope, level)| {
+            !held
+                .get(scope)
+                .is_some_and(|have| millwright_adapters::app::covers(have, level))
+        });
+        if beyond {
+            return reply(
+                422,
+                &json!({ "message": "The permissions requested are not granted to this installation." }),
+            );
+        }
+        let token = format!("ghs_FAKE{:032}", self.tokens.len() + 1);
+        self.tokens.insert(
+            token.clone(),
+            TokenGrant {
+                permissions: wanted.clone(),
+                repositories: vec![name.to_owned()],
+            },
+        );
+        self.minted.push(wanted.clone());
+        reply(
+            201,
+            &json!({
+                "token": token,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "permissions": wanted,
+                "repository_selection": "selected",
+            }),
+        )
+    }
+
+    /// The routes of the app: the conversion, the app, its installation on `repository`, and the
+    /// tokens of the installation. `None` for a path that is not one of them.
     pub(crate) fn route(
         &mut self,
         method: Method,
         path: &str,
         authorization: &str,
         repository: &str,
+        body: &Value,
     ) -> Option<HttpResponse> {
+        if method == Method::Post
+            && let Some(id) = path
+                .strip_prefix("/app/installations/")
+                .and_then(|rest| rest.strip_suffix("/access_tokens"))
+        {
+            return Some(self.mint(id, authorization, repository, body));
+        }
         if method == Method::Post
             && let Some(code) = path
                 .strip_prefix("/app-manifests/")

@@ -7,11 +7,13 @@
 //! is recorded as rejected. Nothing the agent wrote reaches an adapter except through a
 //! [`Write`] that `millwright_run::outputs::check` produced.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use millwright_run::WriteRecord;
 use millwright_run::outputs::{Checked, Verdict as Wrote, Write};
 
+use crate::app::{MintError, MintedToken, covers, mint_installation_token};
+use crate::github::GitHubClient;
 use crate::model::{
     Actor, HookAction, NewPullRequest, PrRef, ProviderError, Review, RunCx, TaskId, Verdict,
 };
@@ -44,6 +46,94 @@ impl Grant {
             .copied()
             .find(|permission| !self.0.contains(*permission))
     }
+}
+
+impl Grant {
+    /// The permissions that a minted token holds, as GitHub reports them. A token that can write a
+    /// scope can read it too.
+    #[must_use]
+    pub fn of(token: &MintedToken) -> Self {
+        let mut held = BTreeSet::new();
+        for (scope, level) in &token.permissions {
+            held.insert(format!("{scope}:{level}"));
+            if level == "write" {
+                held.insert(format!("{scope}:read"));
+            }
+        }
+        Grant(held)
+    }
+
+    /// True when the grant holds `permission`, such as `issues:write`.
+    #[must_use]
+    pub fn holds(&self, permission: &str) -> bool {
+        self.0.contains(permission)
+    }
+}
+
+/// The scopes that an output kind can need. Nothing else belongs on the token of the outputs step.
+const OUTPUT_SCOPES: [&str; 3] = ["issues", "contents", "pull_requests"];
+
+/// The permissions of the token of the outputs step: `metadata: read`, and the permissions that
+/// the declared output kinds need (`AgentShape::permissions`), such as `issues:write`. Nothing
+/// that the agent file does not declare is on the token, and no permission outside the scopes of
+/// the output kinds can be.
+///
+/// # Errors
+///
+/// [`MintError::NotAnOutputPermission`] for a scope that no output kind needs.
+pub fn outputs_permissions<'a>(
+    needs: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeMap<String, String>, MintError> {
+    let mut wanted = BTreeMap::from([("metadata".to_owned(), "read".to_owned())]);
+    for need in needs {
+        let (scope, level) = need.split_once(':').unwrap_or((need, "read"));
+        if !OUTPUT_SCOPES.contains(&scope) {
+            return Err(MintError::NotAnOutputPermission(scope.to_owned()));
+        }
+        let level = if level == "write" { "write" } else { "read" };
+        let held = wanted
+            .entry(scope.to_owned())
+            .or_insert_with(|| level.to_owned());
+        if !covers(held, level) {
+            level.clone_into(held);
+        }
+    }
+    Ok(wanted)
+}
+
+/// Mints the token of the outputs step for `owner/repo`: limited to this repository and to
+/// [`outputs_permissions`] of `needs`. The agent never holds it, and the agent's secrets are not
+/// in the job that does.
+///
+/// The token is checked against the request: a token that holds more than was asked for is not
+/// returned.
+///
+/// # Errors
+///
+/// [`MintError::NotAnOutputPermission`] before any request, a [`MintError`] of
+/// [`mint_installation_token`], and [`MintError::TooBroad`] for a token that holds more than the
+/// request.
+pub async fn mint_outputs_token<'a>(
+    client: &GitHubClient,
+    repository: (&str, &str),
+    app_id: u64,
+    pem: &str,
+    now: u64,
+    needs: impl IntoIterator<Item = &'a str>,
+) -> Result<MintedToken, MintError> {
+    let wanted = outputs_permissions(needs)?;
+    let minted = mint_installation_token(client, repository, app_id, pem, now, &wanted).await?;
+    for (scope, granted) in &minted.permissions {
+        let asked = wanted.get(scope).map_or("none", String::as_str);
+        if !covers(asked, granted) {
+            return Err(MintError::TooBroad {
+                scope: scope.clone(),
+                requested: asked.to_owned(),
+                granted: granted.clone(),
+            });
+        }
+    }
+    Ok(minted)
 }
 
 /// Where the writes land.
@@ -222,6 +312,82 @@ fn marked(body: &str, task: &TaskId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn permissions(needs: &[&str]) -> Vec<(String, String)> {
+        outputs_permissions(needs.iter().copied())
+            .expect("output scopes")
+            .into_iter()
+            .collect()
+    }
+
+    fn pair(scope: &str, level: &str) -> (String, String) {
+        (scope.to_owned(), level.to_owned())
+    }
+
+    #[test]
+    fn a_file_with_no_writes_gets_a_token_that_can_only_read_metadata() {
+        assert_eq!(permissions(&[]), [pair("metadata", "read")]);
+    }
+
+    #[test]
+    fn the_token_holds_what_the_declared_output_kinds_need_and_no_more() {
+        assert_eq!(
+            permissions(&["issues:write"]),
+            [pair("issues", "write"), pair("metadata", "read")]
+        );
+        assert_eq!(
+            permissions(&["contents:write", "pull_requests:write"]),
+            [
+                pair("contents", "write"),
+                pair("metadata", "read"),
+                pair("pull_requests", "write")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_scope_that_two_kinds_need_gets_the_higher_level_once() {
+        assert_eq!(
+            permissions(&["issues:read", "issues:write", "issues:read"]),
+            [pair("issues", "write"), pair("metadata", "read")]
+        );
+    }
+
+    #[test]
+    fn a_scope_that_no_output_kind_needs_is_refused() {
+        for scope in [
+            "administration",
+            "workflows",
+            "secrets",
+            "actions",
+            "checks",
+        ] {
+            let refused =
+                outputs_permissions([format!("{scope}:write").as_str()]).expect_err("refused");
+            assert!(
+                matches!(&refused, MintError::NotAnOutputPermission(name) if name == scope),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_token_that_can_write_a_scope_can_read_it() {
+        let token = MintedToken {
+            token: crate::SecretString::new("ghs_FAKE00000000000000000000000000000000"),
+            expires_at: String::new(),
+            permissions: BTreeMap::from([
+                ("issues".to_owned(), "write".to_owned()),
+                ("metadata".to_owned(), "read".to_owned()),
+            ]),
+            installation_id: 1,
+        };
+        let grant = Grant::of(&token);
+        assert!(grant.holds("issues:write"));
+        assert!(grant.holds("issues:read"));
+        assert!(grant.holds("metadata:read"));
+        assert!(!grant.holds("pull_requests:write"));
+    }
 
     #[test]
     fn the_marker_is_added_once_to_any_body() {

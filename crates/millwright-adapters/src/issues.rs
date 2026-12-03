@@ -6,6 +6,7 @@
 //! Every call goes through the shared [`GitHubClient`], so retries and rate limits behave as they
 //! do everywhere else.
 
+mod drift;
 mod names;
 
 use std::collections::BTreeSet;
@@ -22,6 +23,8 @@ use crate::model::{
 };
 use crate::provider::{CoordinationProvider, Provider};
 use names::{Names, encode};
+
+pub use drift::{DRIFT_TITLE, DriftWrite};
 
 /// The adapter id.
 pub const ADAPTER: &str = "github-issues";

@@ -24,6 +24,8 @@ pub struct FakeComment {
 #[derive(Debug, Default)]
 struct Issue {
     title: String,
+    body: String,
+    author: String,
     labels: BTreeSet<String>,
     assignees: BTreeSet<String>,
     comments: Vec<FakeComment>,
@@ -53,6 +55,16 @@ impl Default for IssueStore {
 }
 
 impl IssueStore {
+    /// The login of the factory identity.
+    pub(crate) fn factory(&self) -> &str {
+        &self.factory
+    }
+
+    /// True when issue `number` exists.
+    pub(crate) fn has(&self, number: u64) -> bool {
+        self.issues.contains_key(&number)
+    }
+
     pub(crate) fn put_issue(&mut self, number: u64, title: &str, pull: bool) {
         self.issues.insert(
             number,
@@ -63,6 +75,61 @@ impl IssueStore {
                 ..Issue::default()
             },
         );
+    }
+
+    /// `POST /issues`: a new open issue by the factory.
+    pub(crate) fn create(&mut self, body: &Value) -> HttpResponse {
+        let number = self.issues.keys().next_back().map_or(1, |last| last + 1);
+        let text = |key: &str| {
+            body.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        self.issues.insert(
+            number,
+            Issue {
+                title: text("title"),
+                body: text("body"),
+                author: self.factory.clone(),
+                open: true,
+                ..Issue::default()
+            },
+        );
+        reply(201, &self.issue_json(number))
+    }
+
+    fn edit(&mut self, number: u64, body: &Value) -> HttpResponse {
+        if let Some(issue) = self.issues.get_mut(&number) {
+            if let Some(title) = body.get("title").and_then(Value::as_str) {
+                title.clone_into(&mut issue.title);
+            }
+            if let Some(text) = body.get("body").and_then(Value::as_str) {
+                text.clone_into(&mut issue.body);
+            }
+            match body.get("state").and_then(Value::as_str) {
+                Some("closed") => issue.open = false,
+                Some("open") => issue.open = true,
+                _ => {}
+            }
+        }
+        reply(200, &self.issue_json(number))
+    }
+
+    pub(crate) fn body_of(&self, number: u64) -> Option<String> {
+        self.issues.get(&number).map(|issue| issue.body.clone())
+    }
+
+    pub(crate) fn is_open(&self, number: u64) -> bool {
+        self.issues.get(&number).is_some_and(|issue| issue.open)
+    }
+
+    pub(crate) fn numbered(&self, title: &str) -> Vec<u64> {
+        self.issues
+            .iter()
+            .filter(|(_, issue)| issue.title == title)
+            .map(|(number, _)| *number)
+            .collect()
     }
 
     pub(crate) fn close(&mut self, number: u64) {
@@ -176,6 +243,7 @@ impl IssueStore {
         }
         Some(match (method, what) {
             (Method::Get, "") => reply(200, &self.issue_json(number)),
+            (Method::Patch, "") => self.edit(number, body),
             (Method::Get, "comments") => self.comments_page(number, query),
             (Method::Post, "comments") => self.add_comment(number, body),
             (Method::Post, "labels") => self.add_labels(number, body),
@@ -205,6 +273,8 @@ impl IssueStore {
         let mut value = json!({
             "number": number,
             "title": issue.title,
+            "body": issue.body,
+            "user": { "login": issue.author },
             "state": if issue.open { "open" } else { "closed" },
             "labels": issue.labels.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>(),
             "assignees": issue.assignees.iter().map(|login| json!({ "login": login })).collect::<Vec<_>>(),
@@ -313,11 +383,18 @@ impl IssueStore {
             .map(|(names, _)| names.split(',').map(str::to_owned).collect())
             .unwrap_or_default();
         let open_only = q.split_whitespace().any(|word| word == "is:open");
+        let title = q
+            .split_once("in:title \"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(text, _)| text.to_owned());
         let items: Vec<Value> = self
             .issues
             .iter()
             .filter(|(_, issue)| !issue.pull && (issue.open || !open_only))
-            .filter(|(_, issue)| issue.labels.iter().any(|label| wanted.contains(label)))
+            .filter(|(_, issue)| match &title {
+                Some(text) => issue.title.contains(text.as_str()),
+                None => issue.labels.iter().any(|label| wanted.contains(label)),
+            })
             .map(|(number, _)| self.issue_json(*number))
             .collect();
         reply(

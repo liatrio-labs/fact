@@ -12,13 +12,17 @@ use millwright_adapters::issues::RecordState;
 use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, StageStatus};
 use millwright_config::grammar::parse_duration;
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, RunLimits, intake};
-use millwright_run::reconcile::{Action, Seen, decide};
+use millwright_run::reconcile::{Action, Seen, decide, pollable};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, ReconcileArgs};
 use crate::output::Output;
 use crate::task::{self, Facts};
+
+mod poll;
+
+use poll::{NoPoll, Poll};
 
 /// How long one run may take when `--time-budget` does not say.
 pub(crate) const DEFAULT_BUDGET: Duration = Duration::from_secs(5 * 60);
@@ -37,6 +41,17 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     deps: &AuthDeps,
     output: &mut Output<O, E>,
 ) -> u8 {
+    run_with_poll(args, global, deps, &NoPoll, output)
+}
+
+/// `mw reconcile` with a poller that asks the providers where the agent runs stand.
+pub(crate) fn run_with_poll<P: Poll, O: Write, E: Write>(
+    args: &ReconcileArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    poll: &P,
+    output: &mut Output<O, E>,
+) -> u8 {
     let budget = args.time_budget.unwrap_or(DEFAULT_BUDGET);
     task::with_tasks(
         "mw reconcile",
@@ -46,8 +61,14 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         output,
         |facts, output| {
             let clock = || task::now(deps);
-            match task::run_async(reconcile(facts, budget, &clock), output) {
-                Ok(Ok(report)) => print(&report, args.dry_run, global.json, output),
+            match task::run_async(reconcile(facts, budget, &clock, poll), output) {
+                Ok(Ok(mut report)) => {
+                    match drift::check(facts) {
+                        Ok(drift) => report.drift = Some(drift),
+                        Err(why) => output.hint(&format!("  Drift check skipped ({why}).")),
+                    }
+                    print(&report, args.dry_run, global.json, output)
+                }
                 Ok(Err(error)) => task::failed(&error, output),
                 Err(code) => code,
             }
@@ -78,12 +99,19 @@ struct Report {
     skipped: Vec<Skipped>,
     /// The time budget ran out before every task was read.
     stopped: bool,
+    /// Tasks that failed past their deadline while the provider refused to stop their run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_stopped: Vec<Skipped>,
+    /// What the drift check did; absent when it could not read the repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drift: Option<drift::Drift>,
 }
 
-async fn reconcile(
+async fn reconcile<P: Poll>(
     facts: &Facts<'_>,
     budget: Duration,
     clock: &dyn Fn() -> u64,
+    poll: &P,
 ) -> Result<Report, ProviderError> {
     let cx = RunCx::factory();
     let started = clock();
@@ -117,11 +145,25 @@ async fn reconcile(
                 continue;
             }
         };
+        let polled = match pollable(&record) {
+            None => None,
+            Some(target) => match poll.status(&cx, &target).await {
+                Ok(state) => state,
+                Err(error) => {
+                    report.skipped.push(Skipped {
+                        item: task.id.as_str().to_owned(),
+                        why: format!("the provider did not answer: {error}"),
+                    });
+                    continue;
+                }
+            },
+        };
         let limits = limits_of(facts, &record.stage);
         let seen = Seen {
             record: &record,
             limits: &limits,
             room: room(facts, running),
+            polled: polled.as_ref(),
             now: clock(),
         };
         let done = decide(&seen);
@@ -133,6 +175,15 @@ async fn reconcile(
                     why: why.to_owned(),
                 });
                 continue;
+            }
+            if done.cancel_run
+                && let Some(target) = pollable(&record)
+                && let Err(error) = poll.cancel(&cx, &target).await
+            {
+                report.not_stopped.push(Skipped {
+                    item: task.id.as_str().to_owned(),
+                    why: error.to_string(),
+                });
             }
             task::apply(
                 facts,
@@ -251,8 +302,17 @@ fn print<O: Write, E: Write>(
     for skipped in &report.skipped {
         output.hint(&format!("  #{}: skipped ({})", skipped.item, skipped.why));
     }
+    for skipped in &report.not_stopped {
+        output.hint(&format!(
+            "  #{}: the provider did not stop the run ({})",
+            skipped.item, skipped.why
+        ));
+    }
     if report.stopped {
         output.hint("  The time budget ran out; the next run goes on with the rest.");
+    }
+    if let Some(drift) = report.drift.as_ref().filter(|drift| drift.action != "none") {
+        output.result(&drift.line(dry_run));
     }
     let would = if dry_run { "would change" } else { "changed" };
     output.result(&format!(
@@ -262,6 +322,8 @@ fn print<O: Write, E: Write>(
     ));
     0
 }
+
+mod drift;
 
 #[cfg(test)]
 mod tests;
