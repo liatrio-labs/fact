@@ -362,6 +362,69 @@ fn offline_status_says_it_needs_the_network() {
     assert!(done.err.contains("MW0707"), "{}", done.err);
 }
 
+fn budget_stopped_factory() -> FakeGitHub {
+    let fake = repository();
+
+    let mut per_run = record(30, "coder", Status::Failed, Some(Phase::Agent));
+    per_run.stages.insert(
+        "planner".to_owned(),
+        StageRecord {
+            outcome: Some("done".to_owned()),
+            attempts: 1,
+            cost_usd: Some(0.41),
+            started_at: Some(ago(18_000)),
+            last_run_ended_at: Some(ago(17_760)),
+            writes: vec![WriteRecord {
+                kind: "comment".to_owned(),
+                id: Some("2210".to_owned()),
+                applied: true,
+                staged: false,
+                rejected: None,
+            }],
+            ..StageRecord::default()
+        },
+    );
+    let stage = per_run.current_mut();
+    stage.run = Some("13800199".to_owned());
+    stage.cost_usd = Some(8.42);
+    stage.approval_before = Some(Approval {
+        by: "bob".to_owned(),
+        at: ago(15_000),
+    });
+    stage.summary = Some("limit budget (8usd)".to_owned());
+    per_run.log(&ago(14_400), "failed", "");
+    task(&fake, 30, "Upgrade to Node 24", &per_run);
+
+    let mut per_day = record(31, "reviewer", Status::Failed, Some(Phase::HooksBefore));
+    per_day.current_mut().summary = Some("limit budget-per-day (50usd)".to_owned());
+    per_day.cost_usd_today = 50.15;
+    per_day.log(&ago(900), "failed", "");
+    task(&fake, 31, "Add billing export", &per_day);
+
+    fake
+}
+
+#[test]
+fn a_budget_stop_shows_limit_cost_and_retry() {
+    let fake = budget_stopped_factory();
+    let item = status(&fake, &["30"]);
+    assert_eq!(item.code, 0, "{}\n{}", item.out, item.err);
+    insta::assert_snapshot!("budget_stop", versionless(&item.out));
+
+    let list = status(&fake, &[]);
+    assert_eq!(list.code, 0, "{}\n{}", list.out, list.err);
+    insta::assert_snapshot!("budget_stop_list", versionless(&list.out));
+
+    let json = status_with(&fake, &["--json"], &["30"], 1);
+    assert_eq!(json.code, 0, "{}", json.err);
+    let document: Value = serde_json::from_str(&json.out).expect("one JSON document");
+    assert_eq!(
+        document["items"][0]["detail"],
+        "coder: limit budget (8usd) · $8.42"
+    );
+    assert_eq!(document["items"][0]["stages"][1]["cost_usd"], 8.42);
+}
+
 mod view {
     use super::super::view::span;
 
