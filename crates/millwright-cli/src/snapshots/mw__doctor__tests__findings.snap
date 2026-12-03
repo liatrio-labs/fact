@@ -28,5 +28,7 @@ expression: out
         see: mw explain MW-S010
   ok    app millwright-factory (id 912345) is set and its key is stored
         note: GitHub was not asked: MW_APP_PRIVATE_KEY is not in the environment
+  skip  builder: the Cursor key `MW_CURSOR_API_KEY` is not in this environment, so it was not tried
+        fix: run `MW_CURSOR_API_KEY=<key> mw doctor` to check the key and the model
 
 5 warnings, 1 failure.
