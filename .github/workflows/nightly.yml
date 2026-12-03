@@ -118,6 +118,11 @@ jobs:
         env:
           MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
         run: cargo test -p millwright-testkit --test sandbox_apply --locked -- --ignored --nocapture
+      - name: Plan the starter factory against the sandbox
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+        run: cargo test -p millwright-cli --test starter_live --locked -- --ignored --nocapture
       - name: Delete the throwaway repository
         if: always() && steps.credentials.outputs.present == 'true'
         env:
