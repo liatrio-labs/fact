@@ -497,7 +497,7 @@ The API calls send `anthropic-version: 2026-10-21` and `anthropic-beta: managed-
 
 Tools: a stage without an `open-pr` output is read-only. It gets `read`, `glob`, and `grep`, and its `tools` may only narrow that list. A stage with `open-pr` may also get `bash`, `write`, `edit`, and `multiedit`. The web tools are never enabled. `validate` rejects a `tools` entry outside these sets.
 
-A change that mw cannot read (no Anthropic credential on the laptop) is `blocked` in the plan, with the reason. A drifted agent is updated in place with its current `version`. A stage that leaves `claude-managed` has its agent archived.
+A change that mw cannot read (no Anthropic credential on the laptop) is `blocked` in the plan, with the reason. A drifted agent is updated in place with its current `version`. A stage that leaves `claude-managed` has its agent archived while another stage still uses it.
 
 ### Authentication
 
