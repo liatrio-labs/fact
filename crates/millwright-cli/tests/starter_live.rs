@@ -71,12 +71,13 @@ fn the_starter_factory_plans_against_a_real_repository() {
         .args(["plan", "--format", "json"])
         .output()
         .expect("mw plan runs");
-    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
-        panic!(
-            "mw plan printed no JSON document (exit {:?}):\n{}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr)
-        )
-    });
+    assert!(
+        output.status.success(),
+        "mw plan exited {:?}:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let document: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("mw plan printed one JSON document");
     assert_eq!(document["schema"], "mw.plan/v1", "{document}");
 }
