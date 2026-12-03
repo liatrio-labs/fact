@@ -109,7 +109,6 @@ struct State {
     app: AppStore,
     issues: IssueStore,
     run_paths: BTreeMap<String, String>,
-    dispatches: Vec<(String, Value)>,
     can_create_pull_requests: bool,
 }
 
@@ -565,12 +564,6 @@ impl FakeGitHub {
         self.lock().run_paths.insert(id.to_owned(), path.to_owned());
     }
 
-    /// The `workflow_dispatch` calls so far: the workflow file and the request body.
-    #[must_use]
-    pub fn dispatches(&self) -> Vec<(String, Value)> {
-        self.lock().dispatches.clone()
-    }
-
     /// Sets "Allow GitHub Actions to create and approve pull requests" (off by default).
     pub fn set_pull_request_creation(&self, allowed: bool) {
         self.lock().can_create_pull_requests = allowed;
@@ -924,14 +917,6 @@ fn route(
                 "can_approve_pull_request_reviews": state.can_create_pull_requests
             }),
         ),
-        (Method::Post, other)
-            if other.starts_with("/actions/workflows/") && other.ends_with("/dispatches") =>
-        {
-            let file =
-                other["/actions/workflows/".len()..other.len() - "/dispatches".len()].to_owned();
-            state.dispatches.push((file, body.clone()));
-            reply(204, &Value::Null)
-        }
         (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
             workflow_run(state, method, &other["/actions/runs/".len()..])
         }
