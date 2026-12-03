@@ -62,7 +62,13 @@ pub(crate) fn run_with_poll<P: Poll, O: Write, E: Write>(
         |facts, output| {
             let clock = || task::now(deps);
             match task::run_async(reconcile(facts, budget, &clock, poll), output) {
-                Ok(Ok(report)) => print(&report, args.dry_run, global.json, output),
+                Ok(Ok(mut report)) => {
+                    match drift::check(facts) {
+                        Ok(drift) => report.drift = Some(drift),
+                        Err(why) => output.hint(&format!("  Drift check skipped ({why}).")),
+                    }
+                    print(&report, args.dry_run, global.json, output)
+                }
                 Ok(Err(error)) => task::failed(&error, output),
                 Err(code) => code,
             }
@@ -96,6 +102,9 @@ struct Report {
     /// Tasks that failed past their deadline while the provider refused to stop their run.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     not_stopped: Vec<Skipped>,
+    /// What the drift check did; absent when it could not read the repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    drift: Option<drift::Drift>,
 }
 
 async fn reconcile<P: Poll>(
@@ -302,6 +311,9 @@ fn print<O: Write, E: Write>(
     if report.stopped {
         output.hint("  The time budget ran out; the next run goes on with the rest.");
     }
+    if let Some(drift) = report.drift.as_ref().filter(|drift| drift.action != "none") {
+        output.result(&drift.line(dry_run));
+    }
     let would = if dry_run { "would change" } else { "changed" };
     output.result(&format!(
         "  Checked {} tasks, {would} {}.",
@@ -310,6 +322,8 @@ fn print<O: Write, E: Write>(
     ));
     0
 }
+
+mod drift;
 
 #[cfg(test)]
 mod tests;

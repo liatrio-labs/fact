@@ -102,7 +102,17 @@ fn reconcile_polling<P: Poll>(
     extra: &[&str],
     ticking: bool,
 ) -> Outcome {
-    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    reconcile_over(Arc::new(fake.clone()), poll, global, extra, ticking)
+}
+
+fn reconcile_over<P: Poll>(
+    transport: Arc<dyn HttpTransport>,
+    poll: &P,
+    global: &[&str],
+    extra: &[&str],
+    ticking: bool,
+) -> Outcome {
+    let mut deps = testing::deps(true, Some(transport));
     deps.env = Arc::new(Env(BTreeMap::from([(
         "GH_TOKEN".to_owned(),
         testing::fake_token(),
@@ -799,4 +809,227 @@ fn an_agent_provider_that_does_not_know_the_run_gives_no_answer() {
     let done = reconcile_polling(&fake, &poll, &[], &[], false);
     assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
     assert!(!done.err.contains("skipped"), "{}", done.err);
+}
+
+/// Does what a person does after `mw apply`: nothing is asked.
+struct Quiet;
+
+impl crate::apply::Prompter for Quiet {
+    fn interactive(&self) -> bool {
+        false
+    }
+
+    fn confirm(&mut self, _question: &str) -> bool {
+        false
+    }
+}
+
+/// A repository whose factory was applied, so that its labels are in the inventory.
+fn applied() -> FakeGitHub {
+    let fake = repository();
+    fake.set_up_app();
+    fake.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+    apply_factory(&fake);
+    fake
+}
+
+fn apply_factory(fake: &FakeGitHub) {
+    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    let directory = factory_path("reconcile");
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &directory,
+        "--repo",
+        "acme/web",
+        "apply",
+        "--yes",
+        "--skip-local",
+    ])
+    .expect("the command line parses");
+    let Command::Apply(command) = &cli.command else {
+        panic!("not an apply command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    let code = crate::apply::run_with_deps(command, &cli.global, &deps, &mut Quiet, &mut output);
+    let (out, err) = output.into_parts();
+    assert_eq!(
+        code,
+        0,
+        "{}\n{}",
+        String::from_utf8_lossy(&out.into_inner()),
+        String::from_utf8_lossy(&err.into_inner())
+    );
+}
+
+fn drift_tasks(fake: &FakeGitHub) -> Vec<u64> {
+    fake.issues_titled(millwright_adapters::issues::DRIFT_TITLE)
+}
+
+#[test]
+fn a_factory_that_matches_its_files_has_no_drift_task() {
+    let fake = applied();
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(done.out, "  Checked 0 tasks, changed 0.\n");
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
+}
+
+#[test]
+fn drift_opens_one_task_with_the_plan_and_a_second_run_writes_nothing() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let first = reconcile(&fake);
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    let tasks = drift_tasks(&fake);
+    assert_eq!(tasks.len(), 1, "{}", first.out);
+    let number = tasks[0];
+    assert_eq!(
+        first.out,
+        format!(
+            "  Drift: 1 change to restore; the drift task #{number} opened.\n  Checked 0 tasks, changed 0.\n"
+        ),
+    );
+    let body = fake.issue_body(number).expect("a body");
+    assert!(body.starts_with("<!-- mw:drift -->"), "{body}");
+    assert!(body.contains("mw:stage:coder"), "{body}");
+    assert_eq!(labels(&fake, number), Vec::<String>::new());
+    let before = writes(&fake).len();
+    let second = reconcile(&fake);
+    assert!(second.out.contains("already shows them"), "{}", second.out);
+    assert_eq!(drift_tasks(&fake), [number]);
+    assert_eq!(writes(&fake).len(), before, "a second run writes nothing");
+}
+
+#[test]
+fn a_changed_plan_updates_the_description_of_the_same_task() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let number = drift_tasks(&fake)[0];
+    fake.remove_label("mw:stage:reviewer");
+    let done = reconcile(&fake);
+    assert!(
+        done.out.contains(&format!(
+            "2 changes to restore; the drift task #{number} updated."
+        )),
+        "{}",
+        done.out
+    );
+    let body = fake.issue_body(number).expect("a body");
+    assert!(body.contains("mw:stage:reviewer"), "{body}");
+    assert_eq!(drift_tasks(&fake), [number]);
+}
+
+#[test]
+fn the_task_is_closed_with_a_note_when_the_drift_is_gone() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let number = drift_tasks(&fake)[0];
+    apply_factory(&fake);
+    let done = reconcile(&fake);
+    assert_eq!(
+        done.out,
+        format!(
+            "  Drift: the drift task #{number} closed; the factory is clean.\n  Checked 0 tasks, changed 0.\n"
+        ),
+    );
+    assert!(!fake.issue_is_open(number));
+    assert_eq!(fake.issue_comments(number).len(), 1);
+    let again = reconcile(&fake);
+    assert_eq!(again.out, "  Checked 0 tasks, changed 0.\n");
+    assert_eq!(fake.issue_comments(number).len(), 1);
+}
+
+#[test]
+fn a_dry_run_says_what_it_would_do_with_the_drift_task_and_writes_nothing() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let before = writes(&fake);
+    let done = reconcile_with(&fake, &[], &["--dry-run"], false);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(
+        done.out
+            .contains("Drift: 1 change to restore; the drift task would be opened."),
+        "{}",
+        done.out
+    );
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
+    assert_eq!(writes(&fake), before);
+}
+
+#[test]
+fn json_names_the_drift_action_and_the_task() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let done = reconcile_with(&fake, &["--json"], &[], false);
+    let document: Value = serde_json::from_str(&done.out).expect("JSON");
+    let number = drift_tasks(&fake)[0].to_string();
+    assert_eq!(document["drift"]["action"], "opened", "{}", done.out);
+    assert_eq!(document["drift"]["issue"], number.as_str());
+    assert_eq!(document["drift"]["changes"], 1);
+}
+
+#[test]
+fn an_issue_of_a_person_with_the_same_title_is_not_the_drift_task() {
+    let fake = applied();
+    fake.put_issue(900, millwright_adapters::issues::DRIFT_TITLE);
+    fake.remove_label("mw:stage:coder");
+    reconcile(&fake);
+    let tasks = drift_tasks(&fake);
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert_eq!(fake.issue_body(900).as_deref(), Some(""));
+    apply_factory(&fake);
+    reconcile(&fake);
+    assert!(
+        fake.issue_is_open(900),
+        "the issue of the person stays open"
+    );
+    assert_eq!(fake.issue_body(900).as_deref(), Some(""));
+}
+
+/// A repository that answers every read of labels with an error.
+#[derive(Debug)]
+struct NoLabels(FakeGitHub);
+
+impl HttpTransport for NoLabels {
+    fn send(
+        &self,
+        request: millwright_adapters::http::HttpRequest,
+    ) -> millwright_adapters::http::BoxFuture<
+        '_,
+        Result<millwright_adapters::http::HttpResponse, millwright_adapters::http::TransportError>,
+    > {
+        if request.url.contains("/labels") && !request.url.contains("/issues/") {
+            return Box::pin(std::future::ready(Ok(
+                millwright_adapters::http::HttpResponse {
+                    status: 403,
+                    headers: BTreeMap::new(),
+                    body: "{\"message\":\"Resource not accessible\"}".to_owned(),
+                },
+            )));
+        }
+        self.0.send(request)
+    }
+}
+
+#[test]
+fn a_repository_that_cannot_be_read_skips_the_drift_check_and_the_rest_goes_on() {
+    let fake = applied();
+    fake.remove_label("mw:stage:coder");
+    let mut record = task(&fake, 41, "coder", Status::Running);
+    record.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &record);
+    let done = reconcile_over(Arc::new(NoLabels(fake.clone())), &NoPoll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("#41: timed-out"), "{}", done.out);
+    assert!(!done.out.contains("Drift"), "{}", done.out);
+    assert!(done.err.contains("Drift check skipped"), "{}", done.err);
+    assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
 }
