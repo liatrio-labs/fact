@@ -956,7 +956,13 @@ async fn pr_review<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFix
         return held();
     }
     let found = provider.pr(&cx, &reference).await?;
-    ensure(found.reviews.last() == Some(&review), || {
+    // The code host says who reviewed: it is the identity of the credential, not the name that the
+    // caller passes. The verdict and the text are the caller's.
+    let carried = found
+        .reviews
+        .last()
+        .is_some_and(|last| last.verdict == review.verdict && last.body == review.body);
+    ensure(carried, || {
         format!("reviews on the pull request: {:?}", found.reviews)
     })
 }
