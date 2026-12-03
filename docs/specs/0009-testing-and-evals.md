@@ -246,7 +246,15 @@ The check proves that the paths of the build machine do not reach the binary. It
 
 These checks found and fixed three blockers: a path dependency with no version (`millwright-adapters` on `millwright-diag`, and the CLI on `millwright-adapters`), the app page that `millwright-adapters` read from `site/`, outside the crate, and the missing `LICENSE` in each crate.
 
-Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation) and the eval-corpus gate (slice 36).
+### Release eval gate (slice 37, in part)
+
+The `evals` job of `.github/workflows/release.yml` runs `mw-evals --corpus evals --suite full --baseline evals/baseline.json` on the release commit, and `publish` needs it. The job fails, and no release is published, when a deterministic check fails, when a stage's mean judge score is below its threshold, or when the run regresses against the committed baseline. It uploads the `mw.eval/v1` report as the `eval-release-report` artifact. The job has `contents: read` and no secret.
+
+It runs the recorded results of the synthetic corpus (slice 36), so it makes no live agent or judge call and costs nothing. It checks the harness, the prompts, and the baseline on the release commit. It does not measure a live provider. `crates/millwright-evals/tests/release_gate.rs` runs the command that the workflow holds, and checks that a stage missing from the run and a judge score below the baseline each exit with code 1 and that `publish` needs the job.
+
+OPEN (Q-EVAL-LIVE-GATE): the cadence table asks for the full corpus against each first-release agent provider, compared with the last release. That needs live agent and judge runners and credentials, which come with the agent adapter slices, and a decision on who pays for the run. Until then the gate checks the recorded results only.
+
+Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation) and the live provider runs of the eval gate (`Q-EVAL-LIVE-GATE`).
 
 ## Open questions
 
