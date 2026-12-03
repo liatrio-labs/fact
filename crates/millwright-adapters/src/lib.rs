@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod github;
 pub mod http;
 pub mod issues;
+pub mod managed;
 pub mod model;
 pub mod outputs;
 pub mod plan;

@@ -73,6 +73,14 @@ fn every_template_and_provider_choice_validates_with_no_findings() {
         ("standard", &[]),
         ("standard", &["--agent", "claude"]),
         ("standard", &["--agent", "claude", "--agent", "cursor"]),
+        (
+            "standard",
+            &["--agent", "claude-managed", "--agent", "cursor"],
+        ),
+        (
+            "standard",
+            &["--agent", "claude-managed", "--agent", "claude"],
+        ),
         ("code-review", &[]),
         ("code-review", &["--agent", "cursor", "--agent", "claude"]),
         ("minimal", &[]),
@@ -114,10 +122,20 @@ fn the_factory_is_named_after_the_repository_and_holds_only_secret_references() 
     assert!(factory.contains("name: web\n"), "{factory}");
     assert!(factory.contains("repo: acme/web\n"), "{factory}");
     assert!(factory.contains("label: factory\n"), "{factory}");
+    assert!(factory.contains("provider: claude-managed\n"), "{factory}");
+    assert!(!factory.contains("secret:"), "{factory}");
+    assert!(read(&dir, "README.md").contains("identities:\n  anthropic:\n"));
+
+    let dir = project("factory-file-action");
+    init(&dir, &["--template", "standard", "--agent", "claude"])
+        .assert()
+        .success();
+    let factory = read(&dir, "_factory.md");
     assert!(
         factory.contains("{ secret: MW_ANTHROPIC_API_KEY }"),
         "{factory}"
     );
+    assert!(!factory.contains("claude-managed"), "{factory}");
     assert!(!factory.contains("MW_CURSOR_API_KEY"), "{factory}");
 }
 

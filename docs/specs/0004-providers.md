@@ -10,7 +10,7 @@ An adapter connects millwright's neutral model (tasks, stages, handoffs, agents)
 | `coordination` | Where do tasks live, and how is the stage shown? | GitHub Issues (+ Projects v2) | Linear, Jira, Vercel boards |
 | `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
 | `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; a scheduled-poll mode |
-| `agents` | Who does the work in an agent stage? | Cursor cloud agents, Claude (claude-code-action) | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
+| `agents` | Who does the work in an agent stage? | Claude Managed Agents (the default), Cursor cloud agents, Claude (claude-code-action) | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
 
 The first part of this spec is neutral: the capability contract, the traits, and the rules every adapter follows. The second part describes each first-release adapter. GitHub-specific behaviour appears only in sections whose heading names GitHub.
 
@@ -78,6 +78,7 @@ Adapters declare what they need from each other. `mw validate` checks the combin
 | --- | --- |
 | `github-issues` | `repository: github` on the same host (issues and pull requests share one GitHub identity and one event stream). |
 | `github-actions` | `repository: github`. Workflows live in the factory's home repository; in the factory repository layout, each target gets only a forwarding workflow. |
+| `claude-managed` | `events: github-actions` (the agent job signs in with the job's OIDC token), `repository: github` (the session clones a GitHub repository). |
 | `claude-code-action` | `events: github-actions`, `repository: github` (it is an Actions step). |
 | `cursor` | Any event adapter that can run `mw`; a repository Cursor can clone and push to. Completion by `event` needs the repository adapter's `events.push`; otherwise `poll`. |
 | `claude-cloud` | Any event adapter; completion needs the repository adapter's `events.push`. |
@@ -476,6 +477,79 @@ How a stage runs in this mode:
 | `identity` | manual | Cursor's GitHub integration; use "Run as: service account" so runs bill to the team pool. |
 
 The prompt body in this mode may use only static template values (`factory.*`, `stage.*`), because Cursor renders nothing per task; `MW0411` rejects others. The agent reads the task, handoffs, and pull request itself through its GitHub access. Use API mode when the stage needs mw to enforce `outputs` before the write.
+
+## Claude Managed Agents
+
+Adapter id `claude-managed`, and the provider `mw init` writes by default. Each stage runs as a [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) session on Anthropic's platform. The agent job starts the session, follows it, and writes the result artifact; it never gives the agent a token that can write to GitHub. The `finish` job makes every write with the factory's token, as for the other adapters.
+
+The API calls send `anthropic-version: 2026-10-21` and `anthropic-beta: managed-agents-2026-04-01`.
+
+### Resources that `mw apply` owns
+
+`mw plan` compares these with the files and `mw apply` makes them. The ids that Anthropic gives go in the inventory (`refs/mw/inventory`), never in the lock. Each resource carries `metadata.mw_factory`, so a resource that mw made but the inventory lost is reclaimed, not duplicated.
+
+| Address | What it is |
+| --- | --- |
+| `claude-managed.agent.<stage>` | One agent for each `claude-managed` stage, named `mw-<factory>-<stage>`. It holds the model (`sonnet` and `opus` map to the current Claude models), a system prompt built from the stage's `description` and `intent`, and the prebuilt toolset `agent_toolset_20260401` with every tool off except the ones the stage may use. The enabled tools run with `always_allow`, so a session never waits for a confirmation that no one will give. |
+| `claude-managed.environment.mw-<factory>` | One cloud environment for the factory's sessions, with limited networking that reaches the package registries and nothing else. No MCP servers. |
+| `github.environment.mw-agents` | The GitHub deployment environment that the agent jobs run in. The OIDC subject names it, so a federation rule can trust only these jobs. The name is `identities.anthropic.environment`. |
+| `github.variable.ANTHROPIC_FEDERATION_RULE_ID`, `github.variable.ANTHROPIC_ORGANIZATION_ID` | The Actions variables that the agent jobs read, set from `identities.anthropic` in `_factory.md` ([0006](0006-identity-and-secrets.md#claude-managed-agents)). `ANTHROPIC_WORKSPACE_ID` and `ANTHROPIC_SERVICE_ACCOUNT_ID` are added when the factory sets `workspace` or `service-account`. |
+
+Tools: a stage without an `open-pr` output is read-only. It gets `read`, `glob`, and `grep`, and its `tools` may only narrow that list. A stage with `open-pr` may also get `bash`, `write`, `edit`, and `multiedit`. The web tools are never enabled. `validate` rejects a `tools` entry outside these sets.
+
+A change that mw cannot read (no Anthropic credential on the laptop) is `blocked` in the plan, with the reason. A drifted agent is updated in place with its current `version`. A stage that leaves `claude-managed` has its agent archived while another stage still uses it.
+
+### Authentication
+
+In GitHub Actions the agent job authenticates with workload identity federation; there is no Anthropic API key in the repository or in CI. The job has `permissions: id-token: write` and `environment: mw-agents`. It asks GitHub for an OIDC token with the audience `https://api.anthropic.com`, writes it to `$RUNNER_TEMP/mw-anthropic-identity.jwt` with mode `0600`, and exchanges it at `POST /v1/oauth/token` (grant `urn:ietf:params:oauth:grant-type:jwt-bearer`) for a short-lived access token, using `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`. Neither token is printed or written to a step output.
+
+The federation issuer and rule are created by a person in the Claude Console, which makes `identity` a `manual` capability. `mw plan` (when the variables are missing) and `mw doctor` print them:
+
+```json
+{ "name": "github-actions", "issuer_url": "https://token.actions.githubusercontent.com", "jwks": { "type": "discovery" } }
+```
+
+```json
+{
+  "name": "mw-<owner>-<repo>",
+  "issuer_id": "fdis_...",
+  "match": {
+    "subject_prefix": "repo:<owner>/<repo>:environment:mw-agents",
+    "audience": "https://api.anthropic.com",
+    "claims": { "repository_owner": "<owner>" }
+  },
+  "target": { "type": "service_account", "service_account_id": "svac_..." },
+  "workspace_id": "wrkspc_...",
+  "oauth_scope": "workspace:developer",
+  "token_lifetime_seconds": 3600
+}
+```
+
+On a laptop, `mw plan`, `mw apply`, and `mw doctor` use the first of: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, a federation rule with `ANTHROPIC_IDENTITY_TOKEN_FILE` or `ANTHROPIC_IDENTITY_TOKEN`, or the `ant` CLI login (`ant auth login`, read from the active profile). A local key stays on the laptop.
+
+### Capabilities
+
+| Capability | Level | How |
+| --- | --- | --- |
+| `provision` | native | `mw apply` creates, updates, and archives the agents and the environment. |
+| `drift.read` | native | `mw plan` lists the factory's agents and environment and compares their fields. |
+| `dispatch` | native | `POST /v1/sessions` with the stage's agent, the factory's environment, a `github_repository` resource, and the rendered prompt as the first `user.message`, so the session runs as soon as it exists. |
+| `dispatch.idempotent` | unsupported | The API takes no idempotency key. The per-task concurrency group and the task record stop a second attempt; `metadata` carries the factory, stage, task, and attempt, so a stray session can be found in the Console. |
+| `status` | native | The session's events: idle with `end_turn` is finished, `budget_reached` stops for the budget, `requires_action` and termination fail. |
+| `stream` | native | mw lists the session's events every 5 seconds and prints each new one to the job log, with secrets removed. It lists instead of streaming because the stream delivers only events after it opens. |
+| `cancel` | native | `user.interrupt` stops the turn; the session is archived when the run ends. |
+| `followup` | emulated | A new session with the previous handoff and review comments in context. |
+| `branch.control` | native | The resource checks out the stage's `mw/` branch when it exists, else the default branch. |
+| `pr.open` | not used | The coder returns its changes as `files` in the result; mw's outputs step commits them and opens the pull request, so `draft` and the labels apply. |
+| `outputs.proposed` | emulated | The session clones with a read-only installation token and has no way to push. Every write is proposed in the fenced JSON result and applied by mw. |
+| `limits.timeout` | emulated | The job's `timeout-minutes`, and mw interrupts the session at the deadline. |
+| `limits.max-turns` | unsupported | The API has no turn limit. `MW0415` warns. |
+| `limits.budget` | native | The session's `budget.max_list_cost`, in US cents. A session that reaches it fails with reason `budget`. |
+| `structured_output` | emulated | The last agent message ends with a fenced JSON result; mw validates it against the result schema generated from `outputs`. |
+| `model.select` | native | The agent's `model`. |
+| `secrets.inject` | unsupported | The sessions get no secrets beyond the read-only clone token. |
+| `tools.restrict` | native | The toolset's per-tool `enabled`, from `tools`. |
+| `identity` | manual | The federation issuer and rule in the Claude Console; see above. |
 
 ## Claude Code Action
 

@@ -3,7 +3,7 @@ description: Implement the approved spec and open a draft pull request.
 intent: >
   Turn an approved spec into the smallest change that meets its acceptance
   criteria, with tests, so a maintainer reviews one focused pull request.
-profile: claude
+profile: claude-managed
 tools: [Read, Edit, Write, Grep, Glob, Bash]
 trigger:
   - planner.done

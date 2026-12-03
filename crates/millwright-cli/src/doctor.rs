@@ -32,6 +32,7 @@ use crate::validate;
 
 mod app;
 mod local;
+mod managed;
 mod vendor;
 
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
@@ -225,6 +226,9 @@ fn github_checks<O: Write, E: Write>(
         && let Some(shape) = shape
     {
         outcome.0.extend(app::checks(&client, repo, shape, deps));
+        outcome
+            .0
+            .extend(managed::checks(&client, repo, shape, deps));
     }
     if let Ok(guard) = traces.lock() {
         for line in guard.iter() {

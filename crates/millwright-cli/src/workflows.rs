@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use millwright_adapters::actions::{
     self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow,
 };
+use millwright_adapters::managed;
 use millwright_config::graph::Graph;
 use millwright_config::identity::IdentityKind;
 use millwright_config::lock::{self, PolicyLock};
-use millwright_config::plan::{AgentShape, FactoryShape};
+use millwright_config::plan::{AgentShape, FactoryShape, MANAGED_PROVIDER};
 use millwright_config::policy::RepoName;
 use millwright_diag::{Diagnostic, codes};
 
@@ -128,10 +129,10 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
         id: agent.id.clone(),
         source,
         source_digest: digest,
-        provider: if agent.provider == CLAUDE_CODE_ACTION {
-            Provider::ClaudeCodeAction
-        } else {
-            Provider::Other(agent.provider.clone())
+        provider: match agent.provider.as_str() {
+            CLAUDE_CODE_ACTION => Provider::ClaudeCodeAction,
+            MANAGED_PROVIDER => Provider::ClaudeManaged,
+            other => Provider::Other(other.to_owned()),
         },
         timeout_minutes: agent.timeout_minutes,
         secrets: agent.secrets.clone(),
@@ -146,6 +147,18 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
         finish: agent.finish.iter().map(|p| (*p).to_owned()).collect(),
         agent: agent.agent.iter().map(|p| (*p).to_owned()).collect(),
     }
+}
+
+/// The optional federation variables that `identities.anthropic` asks for.
+fn anthropic_variables(shape: &FactoryShape) -> Vec<String> {
+    let mut names = Vec::new();
+    if shape.anthropic.workspace.is_some() {
+        names.push(managed::WORKSPACE_VARIABLE.to_owned());
+    }
+    if shape.anthropic.service_account.is_some() {
+        names.push(managed::SERVICE_ACCOUNT_VARIABLE.to_owned());
+    }
+    names
 }
 
 /// Generates the workflows and compares them with the working tree, before attaching `millwright.lock`.
@@ -191,6 +204,8 @@ pub(crate) fn prepare(
         digest: actions::factory_digest(&parts),
         directory: directory.clone(),
         job_token: shape.identity.kind == IdentityKind::ActionsToken,
+        agent_environment: shape.anthropic.environment.clone(),
+        anthropic_variables: anthropic_variables(shape),
     };
     let stages: Vec<Stage> = shape
         .agents

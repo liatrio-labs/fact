@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use crate::factory::FactoryFile;
 use crate::grammar::{Amount, parse_amount, parse_duration};
 use crate::graph::{Edge, Graph, State};
-use crate::identity::{IdentityShape, Needs, identity};
+use crate::identity::{AnthropicShape, IdentityShape, Needs, anthropic, identity};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
 use crate::references::{RefKind, RefScope, references};
@@ -274,6 +274,8 @@ pub struct FactoryShape {
     /// Whether each target gets a forwarding workflow: a factory repository with
     /// `events.forward` not set to `false`.
     pub forwards: bool,
+    /// `identities.anthropic`, with its defaults: how `claude-managed` stages authenticate.
+    pub anthropic: AnthropicShape,
 }
 
 /// A secret that agent files refer to as `{ secret: NAME }`.
@@ -293,7 +295,18 @@ impl FactoryShape {
     pub fn agent(&self, id: &str) -> Option<&AgentShape> {
         self.agents.iter().find(|agent| agent.id == id)
     }
+
+    /// Whether any stage runs on Claude Managed Agents.
+    #[must_use]
+    pub fn uses_managed_agents(&self) -> bool {
+        self.agents
+            .iter()
+            .any(|agent| agent.provider == MANAGED_PROVIDER)
+    }
 }
+
+/// The provider name of Claude Managed Agents.
+pub const MANAGED_PROVIDER: &str = "claude-managed";
 
 /// The words of the command triggers of the stage `id`: `triage` for `command /mw triage`.
 fn command_words(graph: &Graph, id: &str) -> Vec<String> {
@@ -410,6 +423,7 @@ pub fn shape(
         app_permissions: app_permissions(&ordered, stage_marker, forwards),
         repos,
         forwards,
+        anthropic: anthropic(entries),
     }
 }
 

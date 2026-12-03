@@ -130,6 +130,7 @@
           "default": null,
           "description": "The agent adapter.",
           "enum": [
+            "claude-managed",
             "claude-code-action",
             "cursor",
             null
@@ -283,6 +284,7 @@
           "default": null,
           "description": "The agent adapter.",
           "enum": [
+            "claude-managed",
             "claude-code-action",
             "cursor",
             null

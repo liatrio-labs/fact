@@ -150,7 +150,7 @@ When all phases pass, the stage's outcome is `done`. mw then emits `<id>.<outcom
 | `model` | string | from profile | Vendor model id, passed through. `inherit` means "use the profile or default". `mw doctor` checks it when the vendor lists models. |
 | `tools` | list or comma-separated string | adapter default | Tool allowlist for the agent, for adapters with `tools.restrict`. |
 | `profile` | string | `defaults.profile` | A profile from `_factory.md`. Its keys apply before this file's keys. |
-| `provider` | enum | from profile | Agent adapter: `cursor`, `claude-code-action`. Later: `claude-cloud` (experimental, after v0.1). Reserved: `devin`, `copilot`, `codex`. |
+| `provider` | enum | from profile | Agent adapter: `claude-managed`, `cursor`, `claude-code-action`. Later: `claude-cloud` (experimental, after v0.1). Reserved: `devin`, `copilot`, `codex`. |
 | `auth` | map of secret refs | from profile | Adapter-specific credential references. Never values. |
 | `trigger` | trigger or list | required | What starts this stage. See [Triggers](#triggers). |
 | `context` | list | `[handoffs]` | What the prompt may read beyond the task facts: `handoffs`, `task`, `pr-diff`, `ci-logs`, `files: [glob]`. |
@@ -426,7 +426,7 @@ Maps merge key by key. Lists and scalars replace. An explicit `null` removes an 
 | `coordination` | `github-issues` | `linear`, `jira`, `vercel` |
 | `repository` | `github` | `gitlab` |
 | `events` | `github-actions` | `gitlab-ci`, `schedule` |
-| agent `provider` | `cursor`, `claude-code-action` | `claude-cloud` (experimental, after v0.1), `devin`, `copilot`, `codex` |
+| agent `provider` | `claude-managed`, `cursor`, `claude-code-action` | `claude-cloud` (experimental, after v0.1), `devin`, `copilot`, `codex` |
 
 Every coordination adapter provides the same core concepts, so agent files do not change when the tracker changes:
 
@@ -619,6 +619,18 @@ Labels mw creates with the default prefix:
 
 Generated files, in the home repository: `.github/workflows/mw-signal.yml`, `.github/workflows/mw-stage-<id>.yml` (one per agent file), `.github/workflows/mw-reconcile.yml`. In each target of a factory repository, with `forward: true`: `.github/workflows/mw-forward.yml`. See [0004](0004-providers.md#github-actions-event-adapter).
 
+#### Identity: Anthropic workload identity
+
+`identities.anthropic` says how `claude-managed` agent jobs sign in to the Claude API. Every key is optional, and none is a secret; `mw apply` stores them as Actions variables. See [0006](0006-identity-and-secrets.md#claude-managed-agents).
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `environment` | string | `mw-agents` | The GitHub environment the agent jobs run in. The OIDC subject names it, and `mw apply` creates it. |
+| `federation-rule` | string | — | The federation rule id (`fdrl_...`). Sets `ANTHROPIC_FEDERATION_RULE_ID`. |
+| `organization` | string | — | The organization UUID. Sets `ANTHROPIC_ORGANIZATION_ID`. |
+| `workspace` | string | — | `wrkspc_...`, only for a rule that spans several workspaces. Sets `ANTHROPIC_WORKSPACE_ID`. |
+| `service-account` | string | — | `svac_...`, only for a rule that targets several service accounts. Sets `ANTHROPIC_SERVICE_ACCOUNT_ID`. |
+
 #### Identity: `kind: github-app` or `kind: actions-token`
 
 `identities.github.kind` is `github-app` (default) or `actions-token`.
@@ -644,6 +656,7 @@ Under `auth` (credentials) and `adapter` (everything else) in an agent file or p
 | Adapter | `auth` | `adapter` | Notes |
 | --- | --- | --- | --- |
 | `cursor` | `api-key` | `mode` (`api`, default, or `automation`), `environment` (named Cursor cloud environment), `model-params`, `completion` (`event` or `poll`); with `mode: automation`, `experimental: true` | `tools`, `max-turns`, and `budget` are not enforced. In `automation` mode a Cursor Automation owns the trigger and mw cannot enforce `outputs` before the write. See [0004](0004-providers.md#cursor-cloud-agents) and [automation mode](0004-providers.md#cursor-automation-mode). |
+| `claude-managed` | none | none | Signs in with workload identity federation ([`identities.anthropic`](#identity-anthropic-workload-identity)). `tools` narrows the stage's toolset; `budget` is native, `timeout` emulated, `max-turns` not enforced. Needs `events: github-actions` and `repository: github`. See [0004](0004-providers.md#claude-managed-agents). |
 | `claude-code-action` | `anthropic-api-key` or `claude-code-oauth-token` | `action-ref` (resolved to a SHA in the lock) | Needs `events: github-actions` and `repository: github`. See [0004](0004-providers.md#claude-code-action). |
 | `claude-cloud` | `routine-token` | `routine-id` (variable ref), `experimental: true` | The routine is created in the Claude web UI (`manual`). See [0004](0004-providers.md#claude-cloud-scheduled-tasks-experimental). |
 

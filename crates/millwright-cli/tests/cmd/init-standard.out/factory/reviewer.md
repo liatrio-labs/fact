@@ -3,7 +3,7 @@ description: Review the pull request and approve it or ask for changes.
 intent: >
   Check the pull request against what was asked and approve it or request
   specific changes. A person still merges.
-profile: claude
+profile: claude-managed
 tools: [Read, Grep, Glob]
 trigger: coder.done
 context: [handoffs, pr-diff]

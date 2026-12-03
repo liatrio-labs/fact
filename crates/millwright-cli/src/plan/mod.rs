@@ -6,6 +6,7 @@
 //! `GET` requests, and prints the difference. `--staged` and `--explain` read nothing remote.
 
 pub(crate) mod document;
+pub(crate) mod managed;
 pub(crate) mod render;
 
 use std::fs;
@@ -326,13 +327,14 @@ impl Session<'_> {
         for line in client.traces() {
             output.hint(&line);
         }
-        let remote = match remote {
+        let mut remote = match remote {
             Ok(remote) => remote,
             Err((diagnostic, exit)) => {
                 output.diagnostic(&diagnostic);
                 return exit;
             }
         };
+        remote.managed = managed::read(self.shape, self.repo, &client.client, self.deps);
         output.hint(&read_line(self.repo, read_started, &client.client));
         if remote.secrets.is_none() && !self.args.refresh_only && !self.shape.secrets.is_empty() {
             output.hint(UNCHECKED_SECRETS);
@@ -386,7 +388,16 @@ impl Session<'_> {
                 Ok(text) => output.result(&text),
                 Err(error) => return json_failure(&error, output),
             },
-            PlanFormat::Human => print_lines(&render::human(&model), true, output),
+            PlanFormat::Human => {
+                print_lines(&render::human(&model), true, output);
+                if remote.managed.is_some()
+                    && (managed::needs_identity(plan) || self.global.verbose > 0)
+                {
+                    for line in managed::identity_lines(self.shape, self.repo) {
+                        output.hint(&line);
+                    }
+                }
+            }
             PlanFormat::Markdown => print_lines(&render::markdown(&model), false, output),
         }
         if !self.args.refresh_only && !self.args.ignore_policy && policy_outcome.has_errors() {
@@ -652,6 +663,8 @@ pub(crate) struct Remote {
     pub(crate) repository: String,
     /// What was read from each target repository, in the order of `repository.repos`.
     pub(crate) targets: Vec<actions::target::Target>,
+    /// The claude-managed resources, when a stage uses that provider.
+    pub(crate) managed: Option<managed::Read>,
 }
 
 /// What to read about the app: the key to ask GitHub with, when the person provided one, and
@@ -729,6 +742,7 @@ pub(crate) fn read_remote(
             pull_request_setting,
             repository: repo.to_string(),
             targets,
+            managed: None,
         })
     });
     match outcome {
@@ -849,6 +863,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),
+        anthropic: shape.anthropic.clone(),
         app_permissions: std::collections::BTreeMap::new(),
         secrets: Vec::new(),
         repos: Vec::new(),
@@ -912,6 +927,13 @@ fn plan_of(
         actions::compare_pull_request_setting(remote.pull_request_setting, &remote.repository);
     plan.changes.extend(changes);
     plan.unchanged.extend(unchanged);
+    if let Some(read) = &remote.managed {
+        let part = managed::compare(shape, read, &entries);
+        plan.changes.extend(part.changes);
+        plan.unchanged.extend(part.unchanged);
+        plan.not_managed.extend(part.not_managed);
+        plan.observed.extend(part.observed);
+    }
     plan.retain_targets(targets);
     if refresh_only {
         plan.retain_drift();

@@ -1151,3 +1151,159 @@ fn apply_prints_the_settings_of_a_cursor_automation_and_nothing_for_other_factor
     let other = yes(&[], "factory", &fake());
     assert!(!other.out.contains("Cursor automation"), "{}", other.out);
 }
+
+const ANTHROPIC_KEY: &str = "anthropic-test-key";
+
+fn managed_deps(
+    github: &FakeGitHub,
+    managed: &millwright_testkit::managed::FakeManagedAgents,
+    key: bool,
+) -> AuthDeps {
+    let mut deps = testing::deps(
+        true,
+        Some(Arc::new(testing::WithManaged {
+            github: github.clone(),
+            managed: managed.clone(),
+        }) as Arc<dyn HttpTransport>),
+    );
+    let mut env =
+        std::collections::BTreeMap::from([("GH_TOKEN".to_owned(), testing::fake_token())]);
+    if key {
+        env.insert("ANTHROPIC_API_KEY".to_owned(), ANTHROPIC_KEY.to_owned());
+    }
+    deps.env = Arc::new(testing::Env(env));
+    deps
+}
+
+#[test]
+fn apply_makes_the_managed_agents_the_environment_and_the_workload_identity_settings() {
+    let github = bare();
+    let managed = millwright_testkit::managed::FakeManagedAgents::new(ANTHROPIC_KEY);
+    let deps = managed_deps(&github, &managed, true);
+    let directory = factory_path("managed");
+    let run = apply_over(
+        &directory,
+        &["--yes", "--skip-local"],
+        &deps,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+
+    let agents = managed.agents();
+    let names: Vec<&str> = agents
+        .values()
+        .filter_map(|agent| agent["name"].as_str())
+        .collect();
+    assert_eq!(names, ["mw-acme-web-planner", "mw-acme-web-coder"]);
+    let planner = agents
+        .values()
+        .find(|agent| agent["name"] == "mw-acme-web-planner")
+        .expect("planner");
+    let enabled: Vec<&str> = planner["tools"][0]["configs"]
+        .as_array()
+        .expect("configs")
+        .iter()
+        .filter(|config| config["enabled"] == true)
+        .filter_map(|config| config["name"].as_str())
+        .collect();
+    assert_eq!(
+        enabled,
+        ["glob", "grep", "read"],
+        "the planner is read-only"
+    );
+    assert_eq!(planner["model"], "claude-sonnet-5-5");
+    assert_eq!(planner["metadata"]["mw_stage"], "planner");
+
+    let environments = managed.environments();
+    let environment = environments.values().next().expect("an environment");
+    assert_eq!(environment["name"], "mw-acme-web");
+    assert_eq!(environment["config"]["networking"]["type"], "limited");
+
+    assert!(github.environment("mw-agents"));
+    assert_eq!(
+        github.variable("ANTHROPIC_FEDERATION_RULE_ID").as_deref(),
+        Some("fdrl_01example")
+    );
+    assert_eq!(
+        github.variable("ANTHROPIC_ORGANIZATION_ID").as_deref(),
+        Some("00000000-0000-0000-0000-000000000000")
+    );
+    let inventory = github.inventory_text().expect("inventory");
+    for address in [
+        "claude-managed.agent.planner",
+        "claude-managed.agent.coder",
+        "claude-managed.environment.mw-acme-web",
+        "github.environment.mw-agents",
+    ] {
+        assert!(inventory.contains(address), "{address} in {inventory}");
+    }
+    let planner_id = agents
+        .iter()
+        .find(|(_, agent)| agent["name"] == "mw-acme-web-planner")
+        .map(|(id, _)| id.clone())
+        .expect("planner id");
+    assert!(inventory.contains(&planner_id));
+    assert!(!run.out.contains(ANTHROPIC_KEY) && !run.err.contains(ANTHROPIC_KEY));
+
+    let again = apply_over(
+        &directory,
+        &["--yes", "--skip-local"],
+        &deps,
+        &mut Script::none(),
+    );
+    assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+    assert_eq!(managed.agents().len(), 2, "a second apply creates nothing");
+    assert!(
+        !again.out.contains("claude-managed.agent"),
+        "nothing left to change: {}",
+        again.out
+    );
+}
+
+#[test]
+fn apply_updates_a_managed_agent_that_drifted_and_blocks_without_a_credential() {
+    let github = bare();
+    let managed = millwright_testkit::managed::FakeManagedAgents::new(ANTHROPIC_KEY);
+    let directory = factory_path("managed");
+    let first = apply_over(
+        &directory,
+        &["--yes", "--skip-local"],
+        &managed_deps(&github, &managed, true),
+        &mut Script::none(),
+    );
+    assert_eq!(first.code, 0, "{}", first.err);
+
+    let id = managed
+        .agents()
+        .into_iter()
+        .find(|(_, agent)| agent["name"] == "mw-acme-web-coder")
+        .map(|(id, _)| id)
+        .expect("coder");
+    managed.edit_agent(&id, "model", serde_json::json!("claude-opus-5-5"));
+    let fixed = apply_over(
+        &directory,
+        &["--yes", "--skip-local"],
+        &managed_deps(&github, &managed, true),
+        &mut Script::none(),
+    );
+    assert_eq!(fixed.code, 0, "{}\n{}", fixed.out, fixed.err);
+    assert!(fixed.out.contains("agent coder"), "{}", fixed.out);
+    let coder = &managed.agents()[&id];
+    assert_eq!(coder["model"], "claude-sonnet-5-5", "the drift was undone");
+    assert_eq!(coder["version"], 3);
+    assert_eq!(managed.agents().len(), 2, "updated in place");
+
+    let blocked = apply_over(
+        &directory,
+        &["--yes", "--skip-local"],
+        &managed_deps(&github, &managed, false),
+        &mut Script::none(),
+    );
+    assert!(
+        blocked.out.contains("Claude Managed Agents cannot be read")
+            || blocked.err.contains("Claude Managed Agents cannot be read"),
+        "{}\n{}",
+        blocked.out,
+        blocked.err
+    );
+}

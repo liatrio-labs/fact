@@ -72,6 +72,10 @@ pub fn identity(entries: &[Entry], factory_name: Option<&str>) -> IdentityShape 
 }
 
 fn block(entries: &[Entry]) -> &[Entry] {
+    named_block(entries, "github")
+}
+
+fn named_block<'a>(entries: &'a [Entry], name: &str) -> &'a [Entry] {
     let Some(identities) = entries.iter().find(|entry| entry.key.value == "identities") else {
         return &[];
     };
@@ -80,11 +84,64 @@ fn block(entries: &[Entry]) -> &[Entry] {
     };
     match inner
         .iter()
-        .find(|entry| entry.key.value == "github")
+        .find(|entry| entry.key.value == name)
         .map(|entry| &entry.value.value)
     {
-        Some(Node::Map(github)) => github,
+        Some(Node::Map(block)) => block,
         _ => &[],
+    }
+}
+
+/// The GitHub environment that `claude-managed` agent jobs run in by default.
+pub const DEFAULT_AGENT_ENVIRONMENT: &str = "mw-agents";
+
+/// The `identities.anthropic` block: how `claude-managed` agent jobs reach the Claude API with
+/// workload identity federation. None of these ids is a secret; `mw apply` stores them as
+/// Actions variables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnthropicShape {
+    /// `environment`: the GitHub environment of the agent jobs, which the OIDC subject names.
+    pub environment: String,
+    /// `federation-rule`: `fdrl_...`.
+    pub federation_rule: Option<String>,
+    /// `organization`: the organization UUID.
+    pub organization: Option<String>,
+    /// `workspace`: `wrkspc_...`, for a rule that spans several workspaces.
+    pub workspace: Option<String>,
+    /// `service-account`: `svac_...`, for a rule that targets several service accounts.
+    pub service_account: Option<String>,
+}
+
+impl Default for AnthropicShape {
+    fn default() -> Self {
+        Self {
+            environment: DEFAULT_AGENT_ENVIRONMENT.to_owned(),
+            federation_rule: None,
+            organization: None,
+            workspace: None,
+            service_account: None,
+        }
+    }
+}
+
+/// The `identities.anthropic` block, with defaults for what it does not say.
+#[must_use]
+pub fn anthropic(entries: &[Entry]) -> AnthropicShape {
+    let block = named_block(entries, "anthropic");
+    let text = |key: &str| {
+        block.iter().find_map(|entry| match &entry.value.value {
+            Node::Text(text) if entry.key.value == key && !text.trim().is_empty() => {
+                Some(text.trim().to_owned())
+            }
+            _ => None,
+        })
+    };
+    AnthropicShape {
+        environment: text("environment").unwrap_or_else(|| DEFAULT_AGENT_ENVIRONMENT.to_owned()),
+        federation_rule: text("federation-rule"),
+        organization: text("organization"),
+        workspace: text("workspace"),
+        service_account: text("service-account"),
     }
 }
 

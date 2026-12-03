@@ -869,3 +869,47 @@ mod targets {
         );
     }
 }
+
+#[test]
+fn plan_prints_the_workload_identity_issuer_and_rule_for_claude_managed_stages() {
+    let github = FakeGitHub::new("acme", "web");
+    github.set_up_app();
+    let managed = millwright_testkit::managed::FakeManagedAgents::new("anthropic-test-key");
+    let mut deps = crate::testing::deps(
+        true,
+        Some(Arc::new(crate::testing::WithManaged {
+            github: github.clone(),
+            managed,
+        }) as Arc<dyn HttpTransport>),
+    );
+    deps.env = Arc::new(crate::testing::Env(std::collections::BTreeMap::from([
+        ("GH_TOKEN".to_owned(), fake_token()),
+        (
+            "ANTHROPIC_API_KEY".to_owned(),
+            "anthropic-test-key".to_owned(),
+        ),
+    ])));
+    let (code, out, err) = plan(&["-v"], "managed", &deps);
+    assert_eq!(code, 0, "{out}\n{err}");
+    for line in [
+        "agent planner",
+        "agent coder",
+        "environment mw-acme-web",
+        "environment mw-agents",
+        "variable ANTHROPIC_FEDERATION_RULE_ID",
+    ] {
+        assert!(out.contains(line), "{line} in {out}");
+    }
+    assert!(
+        err.contains("\"issuer_url\": \"https://token.actions.githubusercontent.com\""),
+        "{err}"
+    );
+    assert!(
+        err.contains("\"subject_prefix\": \"repo:acme/web:environment:mw-agents\""),
+        "{err}"
+    );
+    assert!(
+        err.contains("\"oauth_scope\": \"workspace:developer\""),
+        "{err}"
+    );
+}

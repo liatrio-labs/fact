@@ -68,7 +68,7 @@ impl Problem {
     pub(super) fn help(&self) -> &'static str {
         match self {
             Self::CursorCannotPlanOrReview => {
-                "add `--agent claude` so Claude plans and reviews and Cursor codes, or use `--template minimal`"
+                "add `--agent claude-managed` so Claude plans and reviews and Cursor codes, or use `--template minimal`"
             }
             Self::ProjectFieldNeedsAProject => {
                 "use `--stage-marker label`, or set `coordination.project` in `_factory.md` yourself after init"
@@ -84,8 +84,10 @@ impl Problem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Choices {
     pub(super) template: Template,
-    /// The provider of the coder. Claude plans and reviews.
+    /// The provider of the coder.
     pub(super) coder: AgentProvider,
+    /// The Claude provider that plans and reviews.
+    pub(super) claude: AgentProvider,
     pub(super) label: String,
     pub(super) repo: Option<RepoName>,
     pub(super) name: String,
@@ -102,7 +104,7 @@ impl Choices {
         if matches!(marker, Some(StageMarker::ProjectField)) {
             return Err(Problem::ProjectFieldNeedsAProject);
         }
-        let coder = coder_for(template, agents)?;
+        let (coder, claude) = providers_for(template, agents)?;
         let label = label.map_or_else(|| Ok(DEFAULT_LABEL.to_owned()), valid_label)?;
         let name = repo
             .as_ref()
@@ -110,6 +112,7 @@ impl Choices {
         Ok(Self {
             template,
             coder,
+            claude,
             label,
             repo,
             name,
@@ -118,20 +121,38 @@ impl Choices {
 
     pub(super) fn uses(&self, provider: AgentProvider) -> bool {
         let plans_or_reviews = roles(self.template).iter().any(|role| *role != Role::Coder);
-        self.coder == provider || (plans_or_reviews && provider == AgentProvider::Claude)
+        self.coder == provider || (plans_or_reviews && provider == self.claude)
     }
 }
 
-/// `--agent` names the providers in use. Cursor, when named, codes. Claude does the rest.
-fn coder_for(template: Template, agents: &[AgentProvider]) -> Result<AgentProvider, Problem> {
-    let cursor = agents.contains(&AgentProvider::Cursor);
-    let claude = agents.contains(&AgentProvider::Claude);
+/// `--agent` names the providers in use, as `(coder, planner and reviewer)`. Claude Managed
+/// Agents is the default. Cursor, when named, codes. With both Claude providers named, Managed
+/// Agents plans and reviews and claude-code-action codes.
+fn providers_for(
+    template: Template,
+    agents: &[AgentProvider],
+) -> Result<(AgentProvider, AgentProvider), Problem> {
+    let named = |provider| agents.contains(&provider);
+    let cursor = named(AgentProvider::Cursor);
+    let action = named(AgentProvider::Claude);
+    let managed = named(AgentProvider::ClaudeManaged);
     let needs_claude = roles(template).iter().any(|role| *role != Role::Coder);
-    match (cursor, claude, needs_claude) {
-        (true, false, true) => Err(Problem::CursorCannotPlanOrReview),
-        (true, _, _) => Ok(AgentProvider::Cursor),
-        _ => Ok(AgentProvider::Claude),
+    if cursor && needs_claude && !action && !managed {
+        return Err(Problem::CursorCannotPlanOrReview);
     }
+    let claude = if action && !managed {
+        AgentProvider::Claude
+    } else {
+        AgentProvider::ClaudeManaged
+    };
+    let coder = if cursor {
+        AgentProvider::Cursor
+    } else if action {
+        AgentProvider::Claude
+    } else {
+        claude
+    };
+    Ok((coder, claude))
 }
 
 pub(super) fn valid_label(label: &str) -> Result<String, Problem> {
@@ -185,9 +206,11 @@ mod tests {
     }
 
     #[test]
-    fn claude_is_the_default_and_names_the_factory_after_the_repository() {
+    fn claude_managed_is_the_default_and_names_the_factory_after_the_repository() {
         let choices = choose(Template::Standard, &[]).expect("choices");
-        assert!(matches!(choices.coder, AgentProvider::Claude));
+        assert_eq!(choices.coder, AgentProvider::ClaudeManaged);
+        assert_eq!(choices.claude, AgentProvider::ClaudeManaged);
+        assert!(!choices.uses(AgentProvider::Claude));
         assert_eq!(choices.name, "web");
         assert_eq!(choices.label, "factory");
     }
@@ -199,6 +222,28 @@ mod tests {
         assert!(matches!(choices.coder, AgentProvider::Cursor));
         assert!(choices.uses(AgentProvider::Claude));
         assert!(choices.uses(AgentProvider::Cursor));
+    }
+
+    #[test]
+    fn claude_code_action_does_every_stage_when_it_is_the_claude_that_is_named() {
+        let choices = choose(Template::Standard, &[AgentProvider::Claude]).expect("choices");
+        assert_eq!(choices.coder, AgentProvider::Claude);
+        assert_eq!(choices.claude, AgentProvider::Claude);
+        assert!(!choices.uses(AgentProvider::ClaudeManaged));
+
+        let both = [AgentProvider::ClaudeManaged, AgentProvider::Claude];
+        let choices = choose(Template::Standard, &both).expect("choices");
+        assert_eq!(choices.coder, AgentProvider::Claude);
+        assert_eq!(choices.claude, AgentProvider::ClaudeManaged);
+    }
+
+    #[test]
+    fn cursor_codes_when_claude_managed_plans_and_reviews() {
+        let both = [AgentProvider::ClaudeManaged, AgentProvider::Cursor];
+        let choices = choose(Template::CodeReview, &both).expect("choices");
+        assert_eq!(choices.coder, AgentProvider::Cursor);
+        assert!(choices.uses(AgentProvider::ClaudeManaged));
+        assert!(!choices.uses(AgentProvider::Claude));
     }
 
     #[test]
@@ -215,6 +260,7 @@ mod tests {
         let minimal = choose(Template::Minimal, &cursor).expect("choices");
         assert!(minimal.uses(AgentProvider::Cursor));
         assert!(!minimal.uses(AgentProvider::Claude));
+        assert!(!minimal.uses(AgentProvider::ClaudeManaged));
     }
 
     #[test]

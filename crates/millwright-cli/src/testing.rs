@@ -61,6 +61,29 @@ impl BrowserOpener for NoBrowser {
     }
 }
 
+/// GitHub and Claude Managed Agents behind one transport.
+#[derive(Debug)]
+pub(crate) struct WithManaged {
+    pub(crate) github: millwright_testkit::github::FakeGitHub,
+    pub(crate) managed: millwright_testkit::managed::FakeManagedAgents,
+}
+
+impl HttpTransport for WithManaged {
+    fn send(
+        &self,
+        request: millwright_adapters::http::HttpRequest,
+    ) -> millwright_adapters::http::BoxFuture<
+        '_,
+        Result<millwright_adapters::http::HttpResponse, millwright_adapters::http::TransportError>,
+    > {
+        if millwright_testkit::managed::FakeManagedAgents::serves(&request.url) {
+            self.managed.send(request)
+        } else {
+            self.github.send(request)
+        }
+    }
+}
+
 pub(crate) fn fake_token() -> String {
     format!("{}{}", "ghp_", "FAKE0000000000000000000000000000000")
 }

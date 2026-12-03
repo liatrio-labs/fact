@@ -13,6 +13,7 @@ pub mod github;
 pub mod http;
 pub mod ids;
 mod issues;
+pub mod managed;
 mod secrets;
 
 pub use clock::{Clock, FixedClock, SyncClock};

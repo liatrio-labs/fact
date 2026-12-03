@@ -29,8 +29,10 @@ Options:
           Agent provider to use. Repeatable
 
           Possible values:
-          - cursor: Cursor
-          - claude: Claude
+          - claude-managed: Claude Managed Agents, the default: sessions on Anthropic's platform,
+            signed in with GitHub OIDC
+          - claude:         Claude through claude-code-action, on the Actions runner with an API key
+          - cursor:         Cursor cloud agents. Cursor only codes
 
       --intake-label <NAME>
           The label that starts the factory

@@ -20,7 +20,9 @@ millwright talks to each system through an adapter. The core model and the agent
 | Tracker (`coordination`) | GitHub Issues and Projects | Linear, Jira, Vercel boards |
 | Code host (`repository`) | GitHub | GitLab |
 | Event source (`events`) | GitHub Actions | Other CI systems; scheduled polling |
-| Agents (`provider`) | Cursor cloud agents; Claude via claude-code-action | Claude cloud scheduled tasks (experimental), Devin, Copilot coding agent, Codex |
+| Agents (`provider`) | Claude Managed Agents (the default); Cursor cloud agents; Claude via claude-code-action | Claude cloud scheduled tasks (experimental), Devin, Copilot coding agent, Codex |
+
+`mw init` uses Claude Managed Agents (`provider: claude-managed`) by default. Each stage runs as a session on Anthropic's platform. `mw apply` creates one agent per stage and the environment the sessions run in. The agent jobs sign in with GitHub OIDC through workload identity federation, so no Anthropic API key is stored in the repository or CI. `mw plan` prints the issuer and rule to add in the Claude Console ([0004](docs/specs/0004-providers.md#claude-managed-agents), [0006](docs/specs/0006-identity-and-secrets.md#claude-managed-agents)).
 
 ## A factory is a directory of agent files
 

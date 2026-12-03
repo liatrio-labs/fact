@@ -71,11 +71,11 @@ pub(super) fn ask(heading: &str, detected: &str, known: Known) -> io::Result<Ans
 }
 
 /// The providers that a coder choice puts to work. Claude plans and reviews, so Cursor as the
-/// coder brings Claude along when the template has those stages.
+/// coder brings Claude Managed Agents along when the template has those stages.
 fn providers_in_use(template: Template, coder: AgentProvider) -> Vec<AgentProvider> {
     let others = roles(template).iter().any(|role| *role != Role::Coder);
     if coder == AgentProvider::Cursor && others {
-        vec![AgentProvider::Claude, coder]
+        vec![AgentProvider::ClaudeManaged, coder]
     } else {
         vec![coder]
     }
@@ -96,6 +96,11 @@ fn coder_provider(template: Template) -> io::Result<AgentProvider> {
         "Which agent should do the work?"
     };
     select(question)
+        .item(
+            AgentProvider::ClaudeManaged,
+            "Claude (Managed Agents)",
+            "recommended, no API key",
+        )
         .item(AgentProvider::Claude, "Claude (claude-code-action)", "")
         .item(AgentProvider::Cursor, "Cursor (cloud agents)", cursor_hint)
         .interact()

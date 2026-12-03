@@ -141,7 +141,7 @@ jobs:
           mw="${PWD}/target/debug/mw"
           for fixture in \
             crates/millwright-config/tests/fixtures/factories/valid/* \
-            crates/millwright-cli/tests/fixtures/plan/{factory,changed,rich,quiet}; do
+            crates/millwright-cli/tests/fixtures/plan/{factory,changed,rich,quiet,managed}; do
             work="${RUNNER_TEMP}/generated/$(basename "${fixture}")"
             mkdir -p "${work}"
             cp -r "${fixture}/." "${work}/"

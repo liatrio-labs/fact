@@ -9,6 +9,8 @@ fn spec() -> FactorySpec {
         digest: "sha256:aa".to_owned(),
         directory: ".millwright/agents".to_owned(),
         job_token: false,
+        agent_environment: "mw-agents".to_owned(),
+        anthropic_variables: Vec::new(),
     }
 }
 
@@ -589,4 +591,71 @@ fn the_agent_token_is_minted_read_only_and_reads_ci_only_when_asked() {
     assert!(!token_step("coder").contains("permission-actions"));
     assert!(token_step("reviewer").contains("permission-actions: read"));
     assert!(token_step("reviewer").contains("permission-checks: read"));
+}
+
+fn managed_stage(id: &str) -> Stage {
+    Stage {
+        provider: Provider::ClaudeManaged,
+        secrets: Vec::new(),
+        credentials: Vec::new(),
+        ..stage(id)
+    }
+}
+
+#[test]
+fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_key() {
+    for job_token in [false, true] {
+        let spec = FactorySpec {
+            job_token,
+            anthropic_variables: vec!["ANTHROPIC_WORKSPACE_ID".to_owned()],
+            ..spec()
+        };
+        let stages = [managed_stage("coder")];
+        let workflows = generate(&spec, &stages).expect("generates");
+        let coder = workflows
+            .iter()
+            .find(|workflow| workflow.name == "mw-stage-coder")
+            .expect("the stage workflow");
+        let text = &coder.text;
+        let agent = &text[text.find("\n  agent:").expect("an agent job")
+            ..text.find("\n  finish:").expect("a finish job")];
+        assert!(agent.contains("    environment: mw-agents "), "{agent}");
+        assert!(agent.contains("id-token: write"), "{agent}");
+        assert!(
+            agent
+                .contains("ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}")
+        );
+        assert!(agent.contains("ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}"));
+        assert!(agent.contains("ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}"));
+        assert!(agent.contains(
+            "ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/mw-anthropic-identity.jwt"
+        ));
+        assert!(!agent.contains("ANTHROPIC_API_KEY"), "{agent}");
+        assert!(!agent.contains("agent-token"), "{agent}");
+        assert!(!agent.contains("claude-code-action"), "{agent}");
+        assert!(!text.contains("GITHUB_OUTPUT"));
+        let prepare = &text[..text.find("\n  agent:").expect("an agent job")];
+        assert!(
+            !prepare.contains("id-token"),
+            "only the agent job asks for OIDC"
+        );
+        assert_eq!(excess(&workflows, &stages, job_token), []);
+        let job = coder
+            .jobs
+            .iter()
+            .find(|job| job.kind == JobKind::Agent)
+            .expect("agent job");
+        assert_eq!(job.token.get("id-token").map(String::as_str), Some("write"));
+    }
+    let plain = generate(&spec(), &[stage("coder")]).expect("generates");
+    assert!(
+        plain
+            .iter()
+            .all(|workflow| !workflow.text.contains("id-token"))
+    );
+    assert!(
+        plain
+            .iter()
+            .all(|workflow| !workflow.text.contains("environment:"))
+    );
 }
