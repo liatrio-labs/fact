@@ -5,6 +5,7 @@ mod admit;
 mod automation;
 mod cursor;
 mod hooks;
+mod policy;
 mod prompt;
 mod summary;
 #[cfg(test)]
@@ -206,6 +207,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
                 graph,
                 agent_shape,
                 effective,
+                facts: resolved.facts.as_ref(),
                 repo: &repo,
                 item,
             },
@@ -237,6 +239,7 @@ struct PhaseRunArgs<'a> {
     graph: &'a Graph,
     agent_shape: &'a AgentShape,
     effective: &'a EffectiveAgent,
+    facts: Option<&'a millwright_config::policy::Facts>,
     repo: &'a RepoName,
     item: u64,
 }
@@ -894,17 +897,21 @@ async fn prepare_before_hooks(
     let steps = hooks::parse(ctx.effective, "before");
     let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let branch = branch_for_task(ctx.item, &item_meta.title, &intent);
-    let hook_out =
-        match admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
-        {
-            Err(summary) => hooks::HookRunOutcome {
-                passed: false,
-                failure_summary: Some(summary),
-                executed: 0,
-                masks: Vec::new(),
-            },
-            Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
-        };
+    let admitted = match policy::recheck(ctx, env) {
+        Ok(()) => {
+            admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
+        }
+        Err(summary) => Err(summary),
+    };
+    let hook_out = match admitted {
+        Err(summary) => hooks::HookRunOutcome {
+            passed: false,
+            failure_summary: Some(summary),
+            executed: 0,
+            masks: Vec::new(),
+        },
+        Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
+    };
     let (after_hooks, next) = complete_before_hooks(
         &intent,
         hook_out.passed,

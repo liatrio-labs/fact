@@ -62,7 +62,7 @@ pub(crate) struct Cli {
 }
 
 /// Flags that every command accepts, before or after the command name.
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 #[command(next_help_heading = "Global options")]
 pub(crate) struct GlobalArgs {
     /// Run as if started in this directory.
