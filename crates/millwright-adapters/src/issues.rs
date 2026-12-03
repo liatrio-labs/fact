@@ -12,7 +12,7 @@ mod project;
 
 pub use project::{DEFAULT_STATUS_FIELD, ProjectTarget};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use millwright_run::comment::{self, Row, View};
 use serde_json::{Value, json};
@@ -743,10 +743,33 @@ impl CoordinationProvider for GitHubIssues {
         Ok(())
     }
 
+    /// Lists the issues by each marker label rather than through search, because GitHub's search
+    /// index can lag a label change by minutes and a task that was just queued would be missed.
     async fn in_flight(&self, _cx: &RunCx) -> Result<Vec<TaskSummary>, ProviderError> {
         self.require(Capability::StageMarker)?;
-        let labels = self.names.search_labels();
-        self.found("is:open", &labels).await
+        let mut found = BTreeMap::new();
+        for label in self.names.search_labels() {
+            let path = self.path(&format!("/issues?state=open&labels={}", encode(&label)));
+            for item in self.pages(&path, None).await? {
+                if item.get("pull_request").is_some() {
+                    continue;
+                }
+                let (Some(n), Some(marker)) = (
+                    item.get("number").and_then(Value::as_u64),
+                    self.names.marker(&label_names(&item)),
+                ) else {
+                    continue;
+                };
+                found.insert(n.to_string(), marker);
+            }
+        }
+        Ok(found
+            .into_iter()
+            .map(|(id, stage)| TaskSummary {
+                id: TaskId::new(id),
+                stage,
+            })
+            .collect())
     }
 
     async fn post_handoff(

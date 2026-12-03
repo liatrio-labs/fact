@@ -46,6 +46,8 @@ pub(crate) struct IssueStore {
     teams: BTreeSet<(String, String, String)>,
     factory: String,
     next_comment: u64,
+    /// The search index has not caught up: search finds no issue.
+    stale_search: bool,
 }
 
 impl Default for IssueStore {
@@ -56,11 +58,17 @@ impl Default for IssueStore {
             teams: BTreeSet::new(),
             factory: "millwright[bot]".to_owned(),
             next_comment: 1000,
+            stale_search: false,
         }
     }
 }
 
 impl IssueStore {
+    /// Makes search find nothing, as when GitHub's search index lags behind a label change.
+    pub(crate) fn stale_search(&mut self) {
+        self.stale_search = true;
+    }
+
     /// The login of the factory identity.
     pub(crate) fn factory(&self) -> &str {
         &self.factory
@@ -268,6 +276,9 @@ impl IssueStore {
         {
             return Some(self.permission(&decode(login)));
         }
+        if rest == "/issues" && method == Method::Get {
+            return Some(self.list(query));
+        }
         let tail = rest.strip_prefix("/issues/")?;
         if let Some(id) = tail.strip_prefix("comments/") {
             return Some(self.edit_comment(method, id, body));
@@ -422,7 +433,31 @@ impl IssueStore {
         reply(201, &self.issue_json(number))
     }
 
+    /// `GET /issues`: the issues and pull requests with every label in `labels`, read from the
+    /// issues themselves rather than the search index.
+    fn list(&self, query: &str) -> HttpResponse {
+        let wanted: Vec<String> = raw_value(query, "labels")
+            .map(|names| decode(&names).split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+        let state = raw_value(query, "state").unwrap_or_else(|| "open".to_owned());
+        let items: Vec<Value> = self
+            .issues
+            .iter()
+            .filter(|(_, issue)| match state.as_str() {
+                "all" => true,
+                "closed" => !issue.open,
+                _ => issue.open,
+            })
+            .filter(|(_, issue)| wanted.iter().all(|label| issue.labels.contains(label)))
+            .map(|(number, _)| self.issue_json(*number))
+            .collect();
+        reply(200, &Value::Array(page(&items, query)))
+    }
+
     pub(crate) fn search(&self, query: &str) -> HttpResponse {
+        if self.stale_search {
+            return reply(200, &json!({ "total_count": 0, "items": [] }));
+        }
         let q = raw_value(query, "q")
             .map(|text| decode(&text.replace('+', " ")))
             .unwrap_or_default();
