@@ -260,3 +260,74 @@ jobs:
     uses: ./.github/workflows/install-test.yml # zizmor: ignore[self-repository] the same commit as the tag is the point
     with:
       version: ${{ needs.verify-tag.outputs.tag }}
+
+  # The tap token lives in a secret, which a job-level `if` cannot read, so the check runs as a job of its own.
+  tap-token:
+    name: check for the Homebrew tap token
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      set: ${{ steps.check.outputs.set }}
+    steps:
+      - id: check
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$TAP_TOKEN" ]; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=false" >> "$GITHUB_OUTPUT"
+            echo "HOMEBREW_TAP_TOKEN is not set, so the Homebrew formula is not pushed to liatrio-labs/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. The formula's
+  # download URLs are the release's, so the tap is only useful for people who can read the repository (Q-TAP-VISIBILITY).
+  homebrew:
+    name: push the Homebrew formula
+    needs: [verify-tag, tap-token, install-test]
+    if: needs.tap-token.outputs.set == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.verify-tag.outputs.tag }}
+      VERSION: ${{ needs.verify-tag.outputs.version }}
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the formula for the release
+        run: |
+          set -euo pipefail
+          install/homebrew/formula.sh "$TAG" > "$RUNNER_TEMP/millwright.rb"
+          test -s "$RUNNER_TEMP/millwright.rb"
+      - name: Push the formula to the tap
+        run: |
+          set -euo pipefail
+          basic="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w 0)"
+          echo "::add-mask::$basic"
+          auth="AUTHORIZATION: basic $basic"
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git -c http.extraheader="$auth" clone https://github.com/liatrio-labs/homebrew-tap.git "$tap"
+          mkdir -p "$tap/Formula"
+          cp "$RUNNER_TEMP/millwright.rb" "$tap/Formula/millwright.rb"
+          cd "$tap"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/millwright.rb
+          if git diff --cached --quiet; then
+            echo "Formula/millwright.rb is already at $VERSION; nothing to push"
+            exit 0
+          fi
+          git commit -m "millwright $VERSION"
+          for attempt in 1 2 3 4 5; do
+            if git -c http.extraheader="$auth" push origin HEAD; then
+              exit 0
+            fi
+            echo "push rejected (attempt $attempt); rebasing onto the tap's main"
+            git -c http.extraheader="$auth" pull --rebase origin main
+            sleep 5
+          done
+          echo "::error::could not push the formula to liatrio-labs/homebrew-tap after 5 attempts" >&2
+          exit 1
