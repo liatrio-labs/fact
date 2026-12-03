@@ -144,6 +144,7 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
             .then(|| format!("{}stage:{}", shape.label_prefix, agent.id)),
         prepare: agent.prepare.iter().map(|p| (*p).to_owned()).collect(),
         finish: agent.finish.iter().map(|p| (*p).to_owned()).collect(),
+        agent: agent.agent.iter().map(|p| (*p).to_owned()).collect(),
     }
 }
 

@@ -214,6 +214,10 @@ pub struct AgentShape {
     pub automation: bool,
     /// The words of its `{ command: \"/mw <word>\" }` triggers, without the `/mw`.
     pub commands: Vec<String>,
+    /// What the agent's read-only token reads besides contents, issues, and pull requests, as
+    /// `scope:read`: `actions:read` and `checks:read` when the agent reads CI logs (`context`
+    /// lists `ci-logs`, or a hook runs `check: ci-green`).
+    pub agent: BTreeSet<&'static str>,
 }
 
 impl AgentShape {
@@ -730,6 +734,28 @@ pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         on_changes_requested: false,
         automation: text_at(agent, &["provider"]) == Some("cursor")
             && text_at(agent, &["adapter", "mode"]) == Some("automation"),
+        agent: agent_reads(agent),
+    }
+}
+
+fn agent_reads(agent: &EffectiveAgent) -> BTreeSet<&'static str> {
+    let is_text = |plain: &Plain, want: &str| matches!(plain, Plain::Text(text) if text == want);
+    let from_context = setting_at(agent, &["context"]).is_some_and(|context| {
+        matches!(&context.value, Value::Plain(Plain::List(items))
+            if items.iter().any(|item| is_text(item, "ci-logs")))
+    });
+    let from_hooks = ["before", "after"].into_iter().any(|phase| {
+        setting_at(agent, &["hooks", phase]).is_some_and(|steps| {
+            matches!(&steps.value, Value::Plain(Plain::List(items)) if items.iter().any(|item| {
+                matches!(item, Plain::Map(pairs)
+                    if pairs.iter().any(|(key, value)| key == "check" && is_text(value, "ci-green")))
+            }))
+        })
+    });
+    if from_context || from_hooks {
+        BTreeSet::from(["actions:read", "checks:read"])
+    } else {
+        BTreeSet::new()
     }
 }
 

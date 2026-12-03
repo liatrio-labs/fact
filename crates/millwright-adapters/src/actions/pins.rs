@@ -51,6 +51,14 @@ pub const CLAUDE_CODE_ACTION: Pin = Pin {
     tag: "v1",
 };
 
+/// `actions/create-github-app-token`, which mints the agent step's read-only token from the
+/// factory app, so no token passes through a step output.
+pub const CREATE_GITHUB_APP_TOKEN: Pin = Pin {
+    action: "actions/create-github-app-token",
+    sha: "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+    tag: "v3.4.0",
+};
+
 /// The setup action of this repository, which installs a verified `mw`.
 pub const SETUP: Pin = Pin {
     action: "liatrio-labs/millwright/setup",
@@ -59,10 +67,11 @@ pub const SETUP: Pin = Pin {
 };
 
 /// Every pin.
-pub const ALL: [Pin; 5] = [
+pub const ALL: [Pin; 6] = [
     CHECKOUT,
     UPLOAD_ARTIFACT,
     DOWNLOAD_ARTIFACT,
     CLAUDE_CODE_ACTION,
+    CREATE_GITHUB_APP_TOKEN,
     SETUP,
 ];

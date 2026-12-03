@@ -811,10 +811,16 @@ pub fn mask_lines<'a>(secrets: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 /// Formats one `$GITHUB_OUTPUT` entry, using a unique heredoc delimiter for multi-line values.
+///
+/// `None` when the value holds a token-shaped string: step outputs are not masked, can show in
+/// logs, and outlive the job, so a credential never goes into one.
 #[must_use]
-pub fn github_output_entry(key: &str, value: &str) -> String {
+pub fn github_output_entry(key: &str, value: &str) -> Option<String> {
+    if !millwright_diag::find_tokens(value).is_empty() {
+        return None;
+    }
     if !value.contains('\n') && !value.contains('\r') {
-        return format!("{key}={value}\n");
+        return Some(format!("{key}={value}\n"));
     }
     let mut n = 0_u64;
     let delimiter = loop {
@@ -824,7 +830,7 @@ pub fn github_output_entry(key: &str, value: &str) -> String {
         }
         n += 1;
     };
-    format!("{key}<<{delimiter}\n{value}\n{delimiter}\n")
+    Some(format!("{key}<<{delimiter}\n{value}\n{delimiter}\n"))
 }
 
 /// Reads the id variable, and, when `key` is given, asks GitHub with it.

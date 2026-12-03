@@ -627,7 +627,38 @@ fn claude_inputs(stage: &Stage) -> Vec<(&'static str, String)> {
     inputs
 }
 
+/// Mints the agent step's token from the factory app with the same read-only permissions as
+/// `mw run stage --phase agent`. The action masks the token and revokes it when the job ends.
+fn agent_token_step(text: &mut String, stage: &Stage) {
+    text.push_str("      - id: agent-token\n");
+    let _ = writeln!(
+        text,
+        "        uses: {}",
+        pins::CREATE_GITHUB_APP_TOKEN.uses()
+    );
+    text.push_str("        with:\n");
+    let _ = writeln!(text, "          app-id: ${{{{ vars.{APP_ID} }}}}");
+    let _ = writeln!(text, "          private-key: ${{{{ secrets.{APP_KEY} }}}}");
+    text.push_str("          permission-contents: read\n");
+    text.push_str("          permission-issues: read\n");
+    text.push_str("          permission-pull-requests: read\n");
+    for scope in stage
+        .agent
+        .iter()
+        .filter_map(|pair| pair.strip_suffix(":read"))
+    {
+        let _ = writeln!(
+            text,
+            "          permission-{}: read",
+            scope.replace('_', "-")
+        );
+    }
+}
+
 fn claude_step(text: &mut String, spec: &FactorySpec, stage: &Stage, timeout: u32) {
+    if !spec.job_token {
+        agent_token_step(text, stage);
+    }
     text.push_str("      - id: agent\n");
     let _ = writeln!(text, "        uses: {}", pins::CLAUDE_CODE_ACTION.uses());
     let _ = writeln!(
@@ -642,7 +673,7 @@ fn claude_step(text: &mut String, spec: &FactorySpec, stage: &Stage, timeout: u3
         );
     } else {
         text.push_str(
-            "          github_token: ${{ steps.mw.outputs.token }}   # read-only installation token\n",
+            "          github_token: ${{ steps.agent-token.outputs.token }}   # read-only installation token\n",
         );
     }
     text.push_str("          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}\n");
@@ -663,12 +694,13 @@ pub(super) fn factory_digest(parts: &[(&str, &str)]) -> String {
 
 /// A pin that a workflow uses, for tests.
 #[cfg(test)]
-pub(super) fn pins_used() -> [pins::Pin; 5] {
+pub(super) fn pins_used() -> [pins::Pin; 6] {
     [
         pins::CHECKOUT,
         pins::UPLOAD_ARTIFACT,
         pins::DOWNLOAD_ARTIFACT,
         pins::CLAUDE_CODE_ACTION,
+        pins::CREATE_GITHUB_APP_TOKEN,
         pins::SETUP,
     ]
 }
