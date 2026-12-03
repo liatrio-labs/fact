@@ -11,13 +11,15 @@ use std::time::Duration;
 use millwright_adapters::issues::RecordState;
 use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, StageStatus};
 use millwright_config::grammar::parse_duration;
+use millwright_run::Command;
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, RunLimits, intake};
-use millwright_run::reconcile::{Action, Seen, decide, pollable};
+use millwright_run::reconcile::{Action, Seen as Reading, decide, pollable};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, ReconcileArgs};
 use crate::output::Output;
+use crate::signal::{self, Seen};
 use crate::task::{self, Facts};
 
 mod poll;
@@ -165,6 +167,10 @@ async fn reconcile<P: Poll>(
                 continue;
             }
         };
+        if let Some(entry) = catch_up(facts, &task.id, &record).await? {
+            report.changed.push(entry);
+            continue;
+        }
         let polled = match pollable(&record) {
             None => None,
             Some(target) => match poll.status(&cx, &target).await {
@@ -179,7 +185,7 @@ async fn reconcile<P: Poll>(
             },
         };
         let limits = limits_of(facts, &record.stage);
-        let seen = Seen {
+        let seen = Reading {
             record: &record,
             limits: &limits,
             room: room(facts, running),
@@ -225,6 +231,105 @@ async fn reconcile<P: Poll>(
         });
     }
     Ok(report)
+}
+
+/// What people did to a task while no signal job was listening, handled the way a signal job
+/// handles it, by the same rules. Reconcile reads what happened after the last line of the log of
+/// the task, and the first thing that moves the task is applied; the line says `caught-up`. What
+/// moves nothing (a person who may not approve, a pull request still open) gets no reply, so the
+/// next run does not answer it again.
+///
+/// - A stage label that a person put on the task: the move that the signal job would have made.
+///   This repairs a marker that was moved while the event source was down.
+/// - At a gate that waits for a command: the first `/mw approve` or `/mw reject` comment.
+/// - At a gate that waits for a label: the first approve or reject label a person put on.
+/// - At a gate that waits for a merge: the merge of the pull request of the stage's branch.
+///
+/// A review (`pr-approval`) is not read, and a failure to read what a gate waits for leaves the
+/// task for the next run.
+async fn catch_up(
+    facts: &Facts<'_>,
+    id: &millwright_adapters::TaskId,
+    record: &millwright_adapters::TaskRecord,
+) -> Result<Option<Entry>, ProviderError> {
+    let Some(since) = record.events.last().map(|event| event.0.as_str()) else {
+        return Ok(None);
+    };
+    let labeled = facts.adapter.labeled_after(id, since).await?;
+    let mut found: Vec<Seen> = Vec::new();
+    if record.status == millwright_run::Status::Waiting
+        && let Some((gate, _)) = task::gate_of(facts.shape, Some(record))
+    {
+        match &gate.wait_for {
+            millwright_run::WaitFor::Command => {
+                for (author, body) in facts.adapter.comments_after(id, since).await? {
+                    if matches!(
+                        Command::parse(&body),
+                        Some(Command::Approve | Command::Reject)
+                    ) {
+                        found.push(Seen::comment(&author, &body));
+                    }
+                }
+            }
+            millwright_run::WaitFor::Signal { approve, reject } => {
+                for (actor, label) in &labeled {
+                    if label == approve || label == reject {
+                        found.push(Seen::labeled(actor, label));
+                    }
+                }
+            }
+            millwright_run::WaitFor::PrMerged => found.extend(merged_pull(facts, record).await),
+            millwright_run::WaitFor::PrApproval => {}
+        }
+    }
+    for (actor, label) in &labeled {
+        if facts.adapter.owns_label(label) {
+            found.push(Seen::labeled(actor, label));
+        }
+    }
+    for seen in found {
+        let done = signal::handle(facts, id, &seen, None, true).await?;
+        if !done.changed {
+            continue;
+        }
+        return Ok(Some(Entry {
+            item: id.as_str().to_owned(),
+            action: "caught-up",
+            stage: done.stage.unwrap_or_else(|| record.stage.clone()),
+            status: done.status.unwrap_or_else(|| record.status.to_string()),
+        }));
+    }
+    Ok(None)
+}
+
+/// The merge of the pull request that the stage's branch opened, as the event of a merge shows
+/// it. `None` when the stage has no branch, the pull request is not merged, or GitHub does not
+/// answer (the token of a job may not reach a target repository).
+async fn merged_pull(facts: &Facts<'_>, record: &millwright_adapters::TaskRecord) -> Option<Seen> {
+    let branch = record.stages.get(&record.stage)?.branch.as_deref()?;
+    let repository = record.target.as_deref().unwrap_or(&facts.repository);
+    let owner = repository.split_once('/')?.0;
+    let pulls: Vec<serde_json::Value> = facts
+        .client
+        .get_json(&format!(
+            "/repos/{repository}/pulls?state=closed&head={owner}:{branch}&per_page=30"
+        ))
+        .await
+        .ok()?;
+    let text = |pull: &serde_json::Value, key: &str| {
+        pull.pointer(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    pulls
+        .iter()
+        .find(|pull| {
+            text(pull, "/head/ref").as_deref() == Some(branch) && text(pull, "/merged_at").is_some()
+        })
+        .map(|pull| {
+            let body = text(pull, "/body").unwrap_or_default();
+            Seen::from_pull(branch, &body, signal::Kind::PullClosed { merged: true }, "")
+        })
 }
 
 /// Why the task must not be written now, or `None` when the record is still the one that was

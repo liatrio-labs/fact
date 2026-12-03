@@ -28,7 +28,8 @@ use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
 use crate::task::{self, Facts, at_capacity, gate_of, person};
-use event::{Forwarded, Kind, Seen};
+use event::Forwarded;
+pub(crate) use event::{Kind, Seen};
 
 const USAGE: u8 = 2;
 
@@ -72,7 +73,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         output,
         |facts, output| {
             let id = TaskId::new(item.to_string());
-            match task::run_async(handle(facts, &id, &seen, None), output) {
+            match task::run_async(handle(facts, &id, &seen, None, false), output) {
                 Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
                 Ok(Err(error)) => task::failed(&error, output),
                 Err(code) => code,
@@ -107,12 +108,12 @@ fn resolve<O: Write, E: Write>(
 }
 
 #[derive(Debug, Default, Serialize)]
-struct Outcome {
-    changed: bool,
+pub(crate) struct Outcome {
+    pub(crate) changed: bool,
     retriggered: bool,
     replies: usize,
-    status: Option<String>,
-    stage: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) stage: Option<String>,
     ignored: Option<String>,
     command: Option<String>,
 }
@@ -165,7 +166,10 @@ fn forwarded<O: Write, E: Write>(
                 return 0;
             }
             let id = TaskId::new(item.to_string());
-            match task::run_async(handle(facts, &id, &seen, Some(&pull.repository)), output) {
+            match task::run_async(
+                handle(facts, &id, &seen, Some(&pull.repository), false),
+                output,
+            ) {
                 Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
                 Ok(Err(error)) => task::failed(&error, output),
                 Err(code) => code,
@@ -216,11 +220,16 @@ async fn reread(
     )))
 }
 
-async fn handle(
+/// Reads one event for one task, decides, and writes the answer.
+///
+/// With `only_changes`, an event that would not change the record is dropped without a reply,
+/// so that a job that reads old events again does not answer them twice.
+pub(crate) async fn handle(
     facts: &Facts<'_>,
     id: &TaskId,
     seen: &Seen,
     from: Option<&str>,
+    only_changes: bool,
 ) -> Result<Outcome, ProviderError> {
     let cx = RunCx::factory();
     let own_change = seen.sender == facts.login && !matches!(seen.kind, Kind::PullChanged { .. });
@@ -281,6 +290,14 @@ async fn handle(
         starts: &starts,
     };
     let decision = decide(record.as_ref(), &incoming, &context);
+    if only_changes && decision.record.is_none() {
+        return Ok(Outcome {
+            ignored: decision
+                .ignored
+                .or_else(|| Some("nothing to change".to_owned())),
+            ..Outcome::default()
+        });
+    }
     let mut outcome = Outcome {
         changed: decision.record.is_some(),
         replies: decision.replies.len(),

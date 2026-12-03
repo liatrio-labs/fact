@@ -539,6 +539,28 @@ impl FakeGitHub {
             .put_comment(number, author, association, body)
     }
 
+    /// Someone comments on an issue at `created_at` (`2026-12-03T09:30:00Z`). Returns the id.
+    #[allow(clippy::must_use_candidate)]
+    pub fn put_comment_at(
+        &self,
+        number: u64,
+        author: &str,
+        association: &str,
+        body: &str,
+        created_at: &str,
+    ) -> u64 {
+        self.lock()
+            .issues
+            .put_comment_at(number, author, association, body, created_at)
+    }
+
+    /// Someone adds `label` to an issue at `created_at`, as the issue's events show.
+    pub fn put_label_event_at(&self, number: u64, actor: &str, label: &str, created_at: &str) {
+        self.lock()
+            .issues
+            .put_label_event_at(number, actor, label, created_at);
+    }
+
     /// Someone other than the factory adds `label` to an issue, as the issue's events show.
     pub fn put_label_event(&self, number: u64, actor: &str, label: &str) {
         self.lock().issues.put_label_event(number, actor, label);
@@ -1077,10 +1099,18 @@ fn open_pulls(state: &State, query: &str) -> HttpResponse {
         .find_map(|pair| pair.strip_prefix("head="))
         .map(decode)
         .and_then(|head| head.split_once(':').map(|(_, branch)| branch.to_owned()));
+    let wanted_state = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap_or("open");
     let listed: Vec<Value> = state
         .pulls
         .iter()
-        .filter(|pull| pull.state == FakePullState::Open)
+        .filter(|pull| match wanted_state {
+            "all" => true,
+            "closed" => pull.state != FakePullState::Open,
+            _ => pull.state == FakePullState::Open,
+        })
         .filter(|pull| wanted.as_deref().is_none_or(|branch| pull.head == branch))
         .map(pulls::pull_json)
         .collect();
