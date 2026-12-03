@@ -344,7 +344,7 @@ fn create<O: Write, E: Write>(
         Ok(state) => state,
         Err(exit) => return exit,
     };
-    if state.id.is_some() && state.key_exists == Some(true) && !args.shared {
+    if state.id.is_some() && state.key_exists == Some(true) {
         output.result(&format!(
             "The app {} is already set up for {}. `mw app show` lists what it can do.",
             identity.name, context.repo
@@ -805,10 +805,7 @@ fn show<O: Write, E: Write>(context: &Context<'_>, output: &mut Output<O, E>) ->
         Err(exit) => return exit,
     };
     if identity.kind == IdentityKind::ActionsToken {
-        output.result(
-            "This factory uses the job's own token (`kind: actions-token`). There is no app.",
-        );
-        return 0;
+        return show_no_app(context, output);
     }
     let (slug, installed, held) = match &state.live {
         Some(Live::Checked {
@@ -870,6 +867,37 @@ fn show<O: Write, E: Write>(context: &Context<'_>, output: &mut Output<O, E>) ->
         show_lines(context, &state, installed, &lines, output);
     }
     if ok { 0 } else { BLOCKED }
+}
+
+fn show_no_app<O: Write, E: Write>(context: &Context<'_>, output: &mut Output<O, E>) -> u8 {
+    if !context.global.json {
+        output.result(
+            "This factory uses the job's own token (`kind: actions-token`). There is no app.",
+        );
+        return 0;
+    }
+    let document = ShowDocument {
+        schema: "mw.app.show/v1",
+        mw_version: env!("CARGO_PKG_VERSION"),
+        repository: context.repo.to_string(),
+        name: context.shape.identity.name.clone(),
+        kind: "actions-token",
+        app: "none",
+        id: None,
+        key_stored: None,
+        verified: false,
+        slug: None,
+        installed: None,
+        permissions: Vec::new(),
+        ok: true,
+    };
+    match serde_json::to_string_pretty(&document) {
+        Ok(text) => {
+            output.result(&text);
+            0
+        }
+        Err(error) => runtime_failed(error, output),
+    }
 }
 
 fn show_lines<O: Write, E: Write>(

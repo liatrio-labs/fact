@@ -520,6 +520,44 @@ fn an_app_that_is_already_set_up_is_left_alone() {
 }
 
 #[test]
+fn a_shared_app_that_is_set_up_is_not_replaced_by_a_second_create() {
+    let github = fake();
+    github.set_org_owner(true);
+    github.set_up_app();
+    let deps = setup(&github, Person::new(&github), &[]);
+    let before = github.requests().len();
+    let run = app_run(
+        &["create", "--shared", "--org", "acme"],
+        &factory("identities:\n  github: { shared: true }\n"),
+        &deps,
+        &mut quiet(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.out.contains("already set up"), "{}", run.out);
+    assert!(
+        github.requests()[before..]
+            .iter()
+            .all(|request| request.starts_with("GET ")),
+        "nothing was written"
+    );
+}
+
+#[test]
+fn show_of_a_token_only_factory_is_json_with_json() {
+    let github = fake();
+    let deps = setup(&github, Person::new(&github), &[]);
+    let directory = factory("identities:\n  github: { kind: actions-token }\n");
+    let run = json_run(&["show"], &directory, &deps);
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    let document: serde_json::Value = serde_json::from_str(&run.out).expect("one JSON document");
+    assert_eq!(document["schema"], "mw.app.show/v1");
+    assert_eq!(document["kind"], "actions-token");
+    assert_eq!(document["app"], "none");
+    let human = app_run(&["show"], &directory, &deps, &mut quiet());
+    assert!(human.out.contains("There is no app."), "{}", human.out);
+}
+
+#[test]
 fn an_existing_app_and_a_token_only_factory_do_not_create_one() {
     for extra in [
         "identities:\n  github: { existing: true }\n",
