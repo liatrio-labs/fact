@@ -70,7 +70,7 @@ error[MW0416]: `coder` uses the `set-status` hook, which token-only mode cannot 
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.26",
+  "mw_version": "0.0.27",
   "directory": ".millwright/agents",
   "stages": [
     {
