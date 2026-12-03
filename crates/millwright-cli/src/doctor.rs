@@ -16,6 +16,7 @@ use millwright_adapters::doctor::{
 use millwright_adapters::github::{AuthIdentity, GitHubClient, GitHubError, RepositoryInfo};
 use millwright_adapters::http::block_on;
 use millwright_config::capability::{self, Support};
+use millwright_config::identity::IdentityKind;
 use millwright_config::inherit::{EffectiveAgent, Plain, Value};
 use millwright_config::policy::RepoName;
 use millwright_config::references::{RefKind, RefScope, references};
@@ -318,6 +319,10 @@ fn needs_of(resolved: &Resolved, label: &str) -> FactoryNeeds {
     FactoryNeeds {
         directory: label.to_owned(),
         agents,
+        token_only: resolved
+            .shape
+            .as_ref()
+            .is_some_and(|shape| shape.identity.kind == IdentityKind::ActionsToken),
     }
 }
 
@@ -584,6 +589,31 @@ mod tests {
         assert_eq!(err, "");
         assert_no_token(&out, &err);
         insta::assert_snapshot!("healthy", out);
+    }
+
+    #[test]
+    fn a_token_only_factory_is_marked_so_that_the_pull_request_setting_is_a_failure() {
+        use millwright_config::SourceFile;
+        let agent = "---\ndescription: Do one job.\nprovider: claude-code-action\ntrigger: intake\noutputs:\n  open-pr: { max: 1 }\napproval:\n  after: { wait-for: pr-merged }\n---\nGo.\n";
+        let needs = |factory: &str| {
+            let files = [
+                SourceFile {
+                    path: ".millwright/agents/_factory.md".to_owned(),
+                    text: factory.to_owned(),
+                },
+                SourceFile {
+                    path: ".millwright/agents/coder.md".to_owned(),
+                    text: agent.to_owned(),
+                },
+            ];
+            needs_of(&resolve(&files), ".millwright/agents")
+        };
+        let token = needs(
+            "---\nversion: 1\nname: acme\nidentities:\n  github: { kind: actions-token }\n---\nShared.\n",
+        );
+        assert!(token.token_only);
+        assert!(token.agents.iter().all(|agent| agent.opens_pull_request));
+        assert!(!needs("---\nversion: 1\nname: acme\n---\nShared.\n").token_only);
     }
 
     #[test]

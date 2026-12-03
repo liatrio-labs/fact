@@ -127,6 +127,9 @@ fn every_valid_fixture_generates_the_same_bytes() {
 #[test]
 fn no_generated_job_holds_more_than_read_access() {
     for (name, source) in fixtures().expect("the fixtures are listed") {
+        if name.starts_with("valid-token-only") {
+            continue;
+        }
         let directory = generate(&name, &source).expect("the workflows are generated");
         for (file, body) in workflow_files(&directory).expect("the workflows are read") {
             assert!(
@@ -233,4 +236,82 @@ fn workflows_go_to_the_repository_root_when_the_factory_directory_is_elsewhere()
         .expect("the stage workflow");
     assert!(stage.1.contains("source=agents/solo.md"), "{}", stage.1);
     fs::remove_dir_all(&repository).ok();
+}
+
+/// The `permissions:` of each job in a workflow file, as `(job, [(scope, level)])`.
+fn job_permissions(body: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let mut jobs = Vec::new();
+    let mut current = String::new();
+    for line in body.lines() {
+        if let Some(job) = line
+            .strip_prefix("  ")
+            .and_then(|rest| rest.strip_suffix(':'))
+            .filter(|rest| !rest.starts_with(' ') && !rest.is_empty())
+        {
+            job.clone_into(&mut current);
+        }
+        if let Some(block) = line
+            .trim()
+            .strip_prefix("permissions: { ")
+            .and_then(|rest| rest.strip_suffix(" }"))
+            && line.starts_with("    permissions")
+        {
+            let pairs = block
+                .split(", ")
+                .filter_map(|pair| pair.split_once(": "))
+                .map(|(scope, level)| (scope.to_owned(), level.to_owned()))
+                .collect();
+            jobs.push((current.clone(), pairs));
+        }
+    }
+    jobs
+}
+
+#[test]
+fn in_token_only_mode_each_job_holds_what_its_stage_needs_and_no_app_secret() {
+    let mut checked = 0;
+    for (name, source) in fixtures().expect("the fixtures are listed") {
+        if !name.starts_with("valid-token-only") {
+            continue;
+        }
+        let directory = generate(&name, &source).expect("the workflows are generated");
+        for (file, body) in workflow_files(&directory).expect("the workflows are read") {
+            assert!(!body.contains("MW_APP"), "{name}/{file}: an app secret");
+            assert!(
+                body.contains("GH_TOKEN: ${{ github.token }}"),
+                "{name}/{file}: the job token is not passed"
+            );
+            for (job, pairs) in job_permissions(&body) {
+                let holds =
+                    |scope: &str, level: &str| pairs.iter().any(|(s, l)| s == scope && l == level);
+                let writes: Vec<&str> = pairs
+                    .iter()
+                    .filter(|(_, level)| level == "write")
+                    .map(|(scope, _)| scope.as_str())
+                    .collect();
+                assert!(holds("contents", "read") || holds("contents", "write"));
+                match job.as_str() {
+                    "agent" | "resolve" => {
+                        assert_eq!(writes, Vec::<&str>::new(), "{name}/{file}: {job}");
+                    }
+                    "prepare" => assert!(
+                        !writes.contains(&"actions"),
+                        "{name}/{file}: prepare may not dispatch"
+                    ),
+                    "finish" | "handle" | "reconcile" => assert!(
+                        writes.contains(&"actions"),
+                        "{name}/{file}: {job} cannot dispatch the next stage"
+                    ),
+                    other => panic!("{name}/{file}: an unexpected job {other}"),
+                }
+                assert!(
+                    !writes.contains(&"workflows") && !writes.contains(&"administration"),
+                    "{name}/{file}: {job} may change workflows or settings"
+                );
+                checked += 1;
+            }
+        }
+        fs::remove_dir_all(&directory).ok();
+    }
+    assert!(checked >= 10, "only {checked} jobs were checked");
 }

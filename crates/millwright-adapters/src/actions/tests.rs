@@ -8,6 +8,7 @@ fn spec() -> FactorySpec {
         reconcile_every_minutes: Some(30),
         digest: "sha256:aa".to_owned(),
         directory: ".millwright/agents".to_owned(),
+        job_token: false,
     }
 }
 
@@ -131,7 +132,7 @@ fn the_header_names_the_factory_stage_source_and_digest() {
 fn no_job_has_more_than_its_stage_allows() {
     let stages = [stage("planner"), stage("coder")];
     let workflows = generate(&spec(), &stages).expect("generates");
-    assert_eq!(excess(&workflows, &stages), []);
+    assert_eq!(excess(&workflows, &stages, false), []);
 }
 
 #[test]
@@ -164,7 +165,7 @@ fn write_access_to_attestations_is_reported() {
     workflows[0].jobs[0]
         .token
         .insert("attestations".to_owned(), "write".to_owned());
-    let found = excess(&workflows, &stages);
+    let found = excess(&workflows, &stages, false);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].scope, "attestations");
     assert_eq!(found[0].has, "write");
@@ -181,7 +182,7 @@ fn a_job_with_broader_permissions_than_its_stage_is_reported() {
         .find(|job| job.kind == JobKind::Agent)
         .expect("an agent job");
     agent.token.insert("issues".to_owned(), "write".to_owned());
-    let found = excess(&workflows, &stages);
+    let found = excess(&workflows, &stages, false);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].job, "agent");
     assert_eq!(found[0].scope, "issues");
@@ -195,7 +196,7 @@ fn a_job_with_broader_permissions_than_its_stage_is_reported() {
     prepare
         .token
         .insert("pull_requests".to_owned(), "write".to_owned());
-    assert_eq!(excess(&workflows, &stages).len(), 2);
+    assert_eq!(excess(&workflows, &stages, false).len(), 2);
 }
 
 #[test]
@@ -205,7 +206,7 @@ fn a_stage_that_may_write_lets_its_own_job_write_and_no_other() {
     for job in &mut workflows[1].jobs {
         job.token.insert("issues".to_owned(), "write".to_owned());
     }
-    let jobs: Vec<String> = excess(&workflows, &stages)
+    let jobs: Vec<String> = excess(&workflows, &stages, false)
         .into_iter()
         .map(|found| found.job)
         .collect();

@@ -10,6 +10,7 @@ use anstream::{AutoStream, ColorChoice};
 use clap::Parser;
 use millwright_adapters::http::HttpTransport;
 use millwright_run::Status;
+use millwright_run::comment::{View, render};
 use millwright_run::phase::Phase;
 use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value, json};
@@ -48,12 +49,24 @@ fn signal_with(
     global: &[&str],
     extra: &[&str],
 ) -> Outcome {
+    signal_in("factory", &[], fake, name, payload, global, extra)
+}
+
+fn signal_in(
+    factory: &str,
+    more_env: &[(&str, &str)],
+    fake: &FakeGitHub,
+    name: &str,
+    payload: &Value,
+    global: &[&str],
+    extra: &[&str],
+) -> Outcome {
     let dir = scratch();
     let event = dir.join("event.json");
     std::fs::write(&event, payload.to_string()).expect("write the event");
     let output_file = dir.join("output");
     let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
-    deps.env = Arc::new(Env(BTreeMap::from([
+    let mut env = BTreeMap::from([
         ("GH_TOKEN".to_owned(), testing::fake_token()),
         ("GITHUB_EVENT_NAME".to_owned(), name.to_owned()),
         ("GITHUB_EVENT_PATH".to_owned(), event.display().to_string()),
@@ -61,8 +74,14 @@ fn signal_with(
             "GITHUB_OUTPUT".to_owned(),
             output_file.display().to_string(),
         ),
-    ])));
-    let directory = factory_path("factory");
+    ]);
+    env.extend(
+        more_env
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned())),
+    );
+    deps.env = Arc::new(Env(env));
+    let directory = factory_path(factory);
     let mut line = vec!["mw", "--directory", &directory, "--repo", "acme/web"];
     line.extend_from_slice(global);
     line.extend_from_slice(&["run", "signal"]);
@@ -611,4 +630,84 @@ fn a_command_line_and_a_comment_give_the_same_result() {
             "{word}"
         );
     }
+}
+
+const JOB_BOT: &str = "github-actions[bot]";
+
+fn token_repository() -> FakeGitHub {
+    let fake = repository();
+    fake.set_factory_login(JOB_BOT);
+    fake.put_run_path("9001", ".github/workflows/mw-signal.yml");
+    fake.put_run_path("9002", ".github/workflows/build.yml");
+    fake
+}
+
+fn in_actions(fake: &FakeGitHub, name: &str, payload: &Value) -> Outcome {
+    signal_in(
+        "token-only",
+        &[("GITHUB_ACTIONS", "true"), ("GITHUB_RUN_ID", "9001")],
+        fake,
+        name,
+        payload,
+        &[],
+        &[],
+    )
+}
+
+#[test]
+fn in_token_only_mode_intake_stamps_the_record_and_starts_the_stage_by_dispatch() {
+    let fake = token_repository();
+    let done = in_actions(&fake, "issues", &labeled("factory", "alice"));
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = fake
+        .issue_comments(7)
+        .into_iter()
+        .find(|c| c.author == JOB_BOT && c.body.contains("mw:state"))
+        .and_then(|c| millwright_run::comment::parse(&c.body).expect("parses"))
+        .expect("a record");
+    assert_eq!(record.written_by_run.as_deref(), Some("9001"));
+    assert_eq!(
+        fake.dispatches()
+            .iter()
+            .map(|(file, _)| file.as_str())
+            .collect::<Vec<_>>(),
+        ["mw-stage-planner.yml"]
+    );
+}
+
+#[test]
+fn in_token_only_mode_a_command_reads_the_record_the_signal_job_wrote() {
+    let fake = token_repository();
+    in_actions(&fake, "issues", &labeled("factory", "alice"));
+    let paused = in_actions(&fake, "issue_comment", &comment("/mw pause", "alice"));
+    assert_eq!(paused.code, 0, "{}\n{}", paused.out, paused.err);
+    assert_eq!(
+        fake.issue_comments(7)
+            .iter()
+            .filter(|c| c.body.contains("mw:state"))
+            .count(),
+        1,
+        "the record is updated in place, not written again"
+    );
+}
+
+#[test]
+fn in_token_only_mode_a_record_from_another_workflow_does_not_count() {
+    let fake = token_repository();
+    let mut forged = at("coder", Status::Waiting, Some(Phase::ApprovalBefore));
+    forged.written_by_run = Some("9002".to_owned());
+    let body = render(
+        &forged,
+        &View {
+            rows: &[],
+            description: "",
+            intent: "",
+        },
+    );
+    fake.put_comment(7, JOB_BOT, "MEMBER", &body);
+    fake.label_issue(7, "mw:stage:coder");
+    fake.label_issue(7, "mw:waiting");
+    let done = in_actions(&fake, "issue_comment", &comment("/mw approve", "alice"));
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(fake.dispatches().is_empty(), "nothing started");
 }

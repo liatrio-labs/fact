@@ -8,7 +8,9 @@ use millwright_diag::{Diagnostic, codes};
 use crate::agent::AgentFile;
 use crate::factory::FactoryFile;
 use crate::graph::output_entry;
-use crate::inherit::{EffectiveAgent, Layer, Plain, Value};
+use crate::identity::{IdentityKind, identity};
+use crate::inherit::{EffectiveAgent, Layer, Plain, Setting, Value};
+use crate::node::Node;
 use crate::shape::key_range;
 use crate::source::Source;
 
@@ -136,6 +138,136 @@ pub fn check(
         );
     }
     findings
+}
+
+/// `MW0416` for token-only mode (`identities.github.kind: actions-token`). The job's own token
+/// cannot read the Projects of an organization, and a pull request that it opens or pushes does
+/// not start the workflows that check it, so a factory cannot use a Projects field, the
+/// `set-status` hook, the `ci-green` check, or the `ci-logs` context.
+#[must_use]
+pub fn token_only(
+    agents: &[AgentFile],
+    effective: &[EffectiveAgent],
+    factory: Option<&FactoryFile>,
+) -> Vec<Diagnostic> {
+    let entries = factory.map_or(&[][..], |file| file.entries.as_slice());
+    if identity(entries, None).kind != IdentityKind::ActionsToken {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    if let Some(factory) = factory {
+        findings.extend(project_field(factory));
+    }
+    for (agent, settings) in agents.iter().zip(effective) {
+        findings.extend(agent_needs(agent, factory, settings));
+    }
+    findings
+}
+
+fn project_field(factory: &FactoryFile) -> Option<Diagnostic> {
+    let coordination = factory
+        .entries
+        .iter()
+        .find(|entry| entry.key.value == "coordination")?;
+    let Node::Map(inner) = &coordination.value.value else {
+        return None;
+    };
+    let marker = inner.iter().find(|entry| {
+        entry.key.value == "stage-marker"
+            && matches!(&entry.value.value, Node::Text(text) if text == "project-field")
+    })?;
+    Some(
+        factory
+            .source
+            .finding(
+                &codes::MW0416,
+                "`stage-marker: project-field` needs a Projects field, and token-only mode cannot reach Projects",
+                crate::shape::key_range(&factory.source, marker),
+            )
+            .note("the job's own `GITHUB_TOKEN` cannot read or write an organization Project")
+            .help("remove `stage-marker: project-field`, or set `identities.github.kind: github-app`"),
+    )
+}
+
+fn agent_needs(
+    agent: &AgentFile,
+    factory: Option<&FactoryFile>,
+    effective: &EffectiveAgent,
+) -> Vec<Diagnostic> {
+    let mut findings = Vec::new();
+    if let Some(Setting {
+        value: Value::Map(phases),
+        ..
+    }) = effective.get("hooks")
+    {
+        for phase in phases {
+            let Value::Plain(Plain::List(actions)) = &phase.value else {
+                continue;
+            };
+            for action in actions {
+                let Plain::Map(pairs) = action else { continue };
+                for (key, value) in pairs {
+                    let wanted = match (key.as_str(), value) {
+                        ("set-status", _) => {
+                            Some(("the `set-status` hook", "writes a Projects field"))
+                        }
+                        ("check", Plain::Text(name)) if name == "ci-green" => Some((
+                            "the `ci-green` check",
+                            "waits for checks that a pull request opened with `GITHUB_TOKEN` never starts",
+                        )),
+                        _ => None,
+                    };
+                    let Some((what, why)) = wanted else { continue };
+                    let Some(source) = source_of(&phase.origin.layer, agent, factory) else {
+                        continue;
+                    };
+                    findings.push(unavailable(
+                        source,
+                        agent,
+                        what,
+                        why,
+                        phase.origin.range.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(context) = effective.get("context")
+        && let Value::Plain(Plain::List(items)) = &context.value
+        && items
+            .iter()
+            .any(|item| matches!(item, Plain::Text(text) if text == "ci-logs"))
+        && let Some(source) = source_of(&context.origin.layer, agent, factory)
+    {
+        findings.push(unavailable(
+            source,
+            agent,
+            "the `ci-logs` context",
+            "reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts",
+            context.origin.range.clone(),
+        ));
+    }
+    findings
+}
+
+fn unavailable(
+    source: &Source,
+    agent: &AgentFile,
+    what: &str,
+    why: &str,
+    range: Range<usize>,
+) -> Diagnostic {
+    source
+        .finding(
+            &codes::MW0416,
+            format!(
+                "`{}` uses {what}, which token-only mode cannot provide",
+                agent.id
+            ),
+            range,
+        )
+        .note(format!("it {why}"))
+        .help("remove it, or set `identities.github.kind: github-app`")
 }
 
 /// What an agent needs from its provider, which `MW0411` rejects when the provider cannot give

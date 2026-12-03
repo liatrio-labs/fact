@@ -14,11 +14,6 @@ const PREPARE_MINUTES: u32 = 5;
 const FINISH_MINUTES: u32 = 10;
 const AGENT_EXTRA_MINUTES: u32 = 5;
 
-/// The `GITHUB_TOKEN` scopes of every generated job. The setup action verifies the release
-/// attestation, which needs `attestations: read` when the release repository is private. The
-/// scope is read only, so it is safe on public repositories too.
-const READ_ONLY_TOKEN: [(&str, &str); 2] = [("attestations", "read"), ("contents", "read")];
-
 /// A string that is safe to put into a workflow.
 struct Value<'a>(&'a str);
 
@@ -124,20 +119,22 @@ fn header(lines: &mut String, factory: &str, fields: &str, source: &str, digest:
     );
 }
 
-fn app_env(lines: &mut String, indent: &str) {
-    app_env_with(lines, indent, &BTreeSet::new(), &BTreeSet::new());
+fn app_env(lines: &mut String, indent: &str, spec: &FactorySpec) {
+    app_env_with(lines, indent, spec, &BTreeSet::new(), &BTreeSet::new());
 }
 
-/// The environment of a step that talks to GitHub as the factory app, and any secrets it adds.
+/// The environment of a step that talks to GitHub as the factory, and any secrets it adds. The
+/// factory is the app, or in token-only mode the job's own token, which `mw` reads as
+/// `GH_TOKEN`.
 fn app_env_with(
     lines: &mut String,
     indent: &str,
+    spec: &FactorySpec,
     secrets: &BTreeSet<String>,
     variables: &BTreeSet<String>,
 ) {
     let _ = writeln!(lines, "{indent}env:");
-    let _ = writeln!(lines, "{indent}  {APP_ID}: ${{{{ vars.{APP_ID} }}}}");
-    let _ = writeln!(lines, "{indent}  {APP_KEY}: ${{{{ secrets.{APP_KEY} }}}}");
+    credential_lines(lines, &format!("{indent}  "), spec);
     for name in secrets {
         let _ = writeln!(lines, "{indent}  {name}: ${{{{ secrets.{name} }}}}");
     }
@@ -146,20 +143,37 @@ fn app_env_with(
     }
 }
 
+/// The lines of an `env:` block that give `mw` its credential.
+fn credential_lines(lines: &mut String, indent: &str, spec: &FactorySpec) {
+    if spec.job_token {
+        let _ = writeln!(lines, "{indent}GH_TOKEN: ${{{{ github.token }}}}");
+    } else {
+        let _ = writeln!(lines, "{indent}{APP_ID}: ${{{{ vars.{APP_ID} }}}}");
+        let _ = writeln!(lines, "{indent}{APP_KEY}: ${{{{ secrets.{APP_KEY} }}}}");
+    }
+}
+
 fn setup(lines: &mut String, spec: &FactorySpec) {
     let _ = writeln!(lines, "      - uses: {}", pins::SETUP.uses());
     let _ = writeln!(lines, "        with: {{ version: {} }}", spec.mw_version);
 }
 
-fn job(id: &str, kind: JobKind, token: &[(&str, &str)]) -> Job {
+fn job(spec: &FactorySpec, id: &str, kind: JobKind, stage: Option<&Stage>) -> Job {
     Job {
         id: id.to_owned(),
         kind,
-        token: token
-            .iter()
-            .map(|(scope, level)| ((*scope).to_owned(), (*level).to_owned()))
-            .collect(),
+        token: super::job_permissions(spec.job_token, kind, stage),
     }
+}
+
+/// `{ contents: read, issues: write }`, the keys in order.
+fn permissions(job: &Job) -> String {
+    let pairs: Vec<String> = job
+        .token
+        .iter()
+        .map(|(scope, level)| format!("{scope}: {level}"))
+        .collect();
+    format!("{{ {} }}", pairs.join(", "))
 }
 
 fn dispatch_item(lines: &mut String) {
@@ -196,15 +210,19 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     text.push_str("      repository: { description: \"owner/name of the repository the event came from\", required: true, type: string }\n");
     text.push_str("      number: { description: \"Issue or pull request number\", required: true, type: number }\n");
     text.push_str("      event: { description: \"Event name\", required: true, type: string }\n\n");
+    let resolve = job(spec, "resolve", JobKind::Resolve, None);
+    let handle = job(spec, "handle", JobKind::Handle, None);
     text.push_str("permissions: {}\n\njobs:\n  resolve:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str(
-        "    timeout-minutes: 5\n    permissions: { attestations: read, contents: read }\n",
+    let _ = writeln!(
+        text,
+        "    timeout-minutes: 5\n    permissions: {}",
+        permissions(&resolve)
     );
     text.push_str("    outputs:\n      item: ${{ steps.r.outputs.item }}\n    steps:\n");
     setup(&mut text, spec);
     text.push_str("      - id: r\n        run: mw run signal --resolve\n");
-    app_env(&mut text, "        ");
+    app_env(&mut text, "        ", spec);
     text.push_str("  handle:\n    needs: resolve\n");
     text.push_str("    if: needs.resolve.outputs.item != ''\n    concurrency:\n");
     let _ = writeln!(
@@ -213,20 +231,20 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     );
     text.push_str("      cancel-in-progress: false\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 10\n    permissions: { attestations: read, contents: read }\n    steps:\n");
+    let _ = writeln!(
+        text,
+        "    timeout-minutes: 10\n    permissions: {}\n    steps:",
+        permissions(&handle)
+    );
     setup(&mut text, spec);
-    text.push_str("      - run: mw run signal --item \"$MW_ITEM\"\n        env:\n");
-    text.push_str("          MW_ITEM: ${{ needs.resolve.outputs.item }}\n");
-    let _ = writeln!(text, "          {APP_ID}: ${{{{ vars.{APP_ID} }}}}");
-    let _ = writeln!(text, "          {APP_KEY}: ${{{{ secrets.{APP_KEY} }}}}");
+    text.push_str("      - run: mw run signal --item \"$MW_ITEM\"\n");
+    text.push_str("        env:\n          MW_ITEM: ${{ needs.resolve.outputs.item }}\n");
+    credential_lines(&mut text, "          ", spec);
     Ok(Workflow {
         name: "mw-signal".to_owned(),
         path: ".github/workflows/mw-signal.yml".to_owned(),
         text,
-        jobs: vec![
-            job("resolve", JobKind::Resolve, &READ_ONLY_TOKEN),
-            job("handle", JobKind::Handle, &READ_ONLY_TOKEN),
-        ],
+        jobs: vec![resolve, handle],
     })
 }
 
@@ -307,15 +325,20 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     let _ = writeln!(text, "  group: mw-{factory}-reconcile");
     text.push_str("  cancel-in-progress: false\n\njobs:\n  reconcile:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 10\n    permissions: { attestations: read, contents: read }\n    steps:\n");
+    let reconcile = job(spec, "reconcile", JobKind::Reconcile, None);
+    let _ = writeln!(
+        text,
+        "    timeout-minutes: 10\n    permissions: {}\n    steps:",
+        permissions(&reconcile)
+    );
     setup(&mut text, spec);
     text.push_str("      - run: mw reconcile\n");
-    app_env(&mut text, "        ");
+    app_env(&mut text, "        ", spec);
     Ok(Some(Workflow {
         name: "mw-reconcile".to_owned(),
         path: ".github/workflows/mw-reconcile.yml".to_owned(),
         text,
-        jobs: vec![job("reconcile", JobKind::Reconcile, &READ_ONLY_TOKEN)],
+        jobs: vec![reconcile],
     }))
 }
 
@@ -394,41 +417,62 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     );
     text.push_str("  cancel-in-progress: false\n\njobs:\n");
 
+    let prepare = job(spec, "prepare", JobKind::Prepare, Some(stage));
+    let agent = job(spec, "agent", JobKind::Agent, Some(stage));
+    let finish = job(spec, "finish", JobKind::Finish, Some(stage));
     let _ = writeln!(text, "  prepare:\n    if: {}", yaml_if(&condition));
     let _ = writeln!(text, "    runs-on: {runner}");
     let _ = writeln!(text, "    timeout-minutes: {PREPARE_MINUTES}");
-    text.push_str("    permissions: { attestations: read, contents: read }\n");
+    let _ = writeln!(text, "    permissions: {}", permissions(&prepare));
     text.push_str("    outputs:\n      next: ${{ steps.mw.outputs.next }}\n    steps:\n");
     setup(&mut text, spec);
     let _ = writeln!(
         text,
         "      - id: mw\n        run: mw run stage {id} --phase prepare"
     );
-    app_env_with(&mut text, "        ", &prepare_secrets, &prepare_variables);
+    app_env_with(
+        &mut text,
+        "        ",
+        spec,
+        &prepare_secrets,
+        &prepare_variables,
+    );
 
-    agent_job(&mut text, spec, stage, &id, &runner, &secrets);
+    let place = AgentJob {
+        id: &id,
+        runner: &runner,
+        secrets: &secrets,
+        job: &agent,
+    };
+    agent_job(&mut text, spec, stage, &place);
 
     text.push_str("\n  finish:\n    needs: [prepare, agent]\n");
     text.push_str("    if: always() && needs.prepare.outputs.next != ''\n");
     let _ = writeln!(text, "    runs-on: {runner}");
     let _ = writeln!(text, "    timeout-minutes: {FINISH_MINUTES}");
-    text.push_str("    permissions: { attestations: read, contents: read }\n    steps:\n");
+    let _ = writeln!(
+        text,
+        "    permissions: {}\n    steps:",
+        permissions(&finish)
+    );
     setup(&mut text, spec);
     let _ = writeln!(text, "      - uses: {}", pins::DOWNLOAD_ARTIFACT.uses());
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
     text.push_str("        continue-on-error: true\n");
     let _ = writeln!(text, "      - run: mw run stage {id} --phase finish");
-    app_env_with(&mut text, "        ", &finish_secrets, &finish_variables);
+    app_env_with(
+        &mut text,
+        "        ",
+        spec,
+        &finish_secrets,
+        &finish_variables,
+    );
 
     Ok(Workflow {
         name: format!("mw-stage-{id}"),
         path: format!(".github/workflows/mw-stage-{id}.yml"),
         text,
-        jobs: vec![
-            job("prepare", JobKind::Prepare, &READ_ONLY_TOKEN),
-            job("agent", JobKind::Agent, &READ_ONLY_TOKEN),
-            job("finish", JobKind::Finish, &READ_ONLY_TOKEN),
-        ],
+        jobs: vec![prepare, agent, finish],
     })
 }
 
@@ -440,14 +484,21 @@ fn yaml_if(condition: &str) -> String {
     }
 }
 
-fn agent_job(
-    text: &mut String,
-    spec: &FactorySpec,
-    stage: &Stage,
-    id: &str,
-    runner: &str,
-    secrets: &BTreeSet<String>,
-) {
+/// What the agent job needs besides the stage.
+struct AgentJob<'a> {
+    id: &'a str,
+    runner: &'a str,
+    secrets: &'a BTreeSet<String>,
+    job: &'a Job,
+}
+
+fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &AgentJob<'_>) {
+    let AgentJob {
+        id,
+        runner,
+        secrets,
+        job,
+    } = place;
     let timeout = timeout_of(stage.timeout_minutes);
     text.push_str("\n  agent:\n    needs: prepare\n");
     text.push_str("    if: needs.prepare.outputs.next == 'agent'\n");
@@ -457,7 +508,7 @@ fn agent_job(
         "    timeout-minutes: {}                      # limits.timeout + {AGENT_EXTRA_MINUTES}m",
         timeout + AGENT_EXTRA_MINUTES
     );
-    text.push_str("    permissions: { attestations: read, contents: read }\n    steps:\n");
+    let _ = writeln!(text, "    permissions: {}\n    steps:", permissions(job));
     let _ = writeln!(text, "      - uses: {}", pins::CHECKOUT.uses());
     text.push_str("        with: { persist-credentials: false }\n");
     setup(text, spec);
@@ -473,11 +524,11 @@ fn agent_job(
             .cloned()
             .collect()
     } else {
-        secrets.clone()
+        (*secrets).clone()
     };
-    app_env_with(text, "        ", &own, &BTreeSet::new());
+    app_env_with(text, "        ", spec, &own, &BTreeSet::new());
     if stage.provider == Provider::ClaudeCodeAction {
-        claude_step(text, stage, timeout);
+        claude_step(text, spec, stage, timeout);
     }
     text.push_str("      - if: always()\n");
     let _ = writeln!(text, "        run: mw run stage {id} --phase collect");
@@ -509,7 +560,7 @@ fn claude_inputs(stage: &Stage) -> Vec<(&'static str, String)> {
     inputs
 }
 
-fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
+fn claude_step(text: &mut String, spec: &FactorySpec, stage: &Stage, timeout: u32) {
     text.push_str("      - id: agent\n");
     let _ = writeln!(text, "        uses: {}", pins::CLAUDE_CODE_ACTION.uses());
     let _ = writeln!(
@@ -518,9 +569,15 @@ fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
     );
     text.push_str("        with:\n");
     text.push_str("          prompt: ${{ steps.mw.outputs.prompt }}\n");
-    text.push_str(
-        "          github_token: ${{ steps.mw.outputs.token }}   # read-only installation token\n",
-    );
+    if spec.job_token {
+        text.push_str(
+            "          github_token: ${{ github.token }}   # this job's read-only token\n",
+        );
+    } else {
+        text.push_str(
+            "          github_token: ${{ steps.mw.outputs.token }}   # read-only installation token\n",
+        );
+    }
     text.push_str("          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}\n");
     text.push_str("          claude_args: ${{ steps.mw.outputs.claude_args }}\n");
     for (input, name) in claude_inputs(stage) {

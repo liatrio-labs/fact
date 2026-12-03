@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0416]: `stage-marker: project-field` needs a Projects field, and token-only mode cannot reach Projects
+ --> .millwright/agents/_factory.md:7:3
+  |
+7 |   stage-marker: project-field
+  |   ^^^^^^^^^^^^
+  |
+  = note: the job's own `GITHUB_TOKEN` cannot read or write an organization Project
+  = help: remove `stage-marker: project-field`, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`

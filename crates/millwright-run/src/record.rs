@@ -105,6 +105,10 @@ pub struct TaskRecord {
     pub pause: Option<Pause>,
     #[serde(default)]
     pub events: Vec<LogEntry>,
+    /// The id of the workflow run that wrote the record, in token-only mode, where the author of
+    /// the comment cannot tell the factory from any other workflow of the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_by_run: Option<String>,
 }
 
 impl TaskRecord {
@@ -124,6 +128,7 @@ impl TaskRecord {
             graph_digest: None,
             pause: None,
             events: Vec::new(),
+            written_by_run: None,
         }
     }
 
