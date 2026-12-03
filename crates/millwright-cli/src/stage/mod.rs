@@ -2335,8 +2335,11 @@ impl RepositoryProvider for StageRepo<'_> {
                 self.repo,
                 &pr.branch,
                 &files,
-                &pr.title,
-                &pr.body,
+                pull::Proposal {
+                    title: &pr.title,
+                    body: &pr.body,
+                    draft: pr.draft,
+                },
             )
             .await
             .map_err(|err| ProviderError::Failed {

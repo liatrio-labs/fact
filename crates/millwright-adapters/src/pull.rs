@@ -18,6 +18,17 @@ pub struct FileChange {
     pub text: Option<String>,
 }
 
+/// The text of the pull request, and whether it opens as a draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Proposal<'a> {
+    /// The title, also the commit message.
+    pub title: &'a str,
+    /// The description.
+    pub body: &'a str,
+    /// Open it as a draft.
+    pub draft: bool,
+}
+
 /// The pull request that was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
@@ -66,8 +77,7 @@ pub async fn open(
     repo: &str,
     branch: &str,
     files: &[FileChange],
-    title: &str,
-    body: &str,
+    proposal: Proposal<'_>,
 ) -> Result<Opened, GitHubError> {
     let root = format!("/repos/{owner}/{repo}");
     let info = client.repository(owner, repo).await?;
@@ -92,14 +102,20 @@ pub async fn open(
             }
         }
         Err(error) if error.status() == Some(404) => {
-            commit_branch(client, &root, &base, branch, files, title).await?;
+            commit_branch(client, &root, &base, branch, files, proposal.title).await?;
         }
         Err(error) => return Err(error),
     }
     let pull: Created = post(
         client,
         &format!("{root}/pulls"),
-        &json!({ "title": title, "head": branch, "base": base, "body": body }),
+        &json!({
+            "title": proposal.title,
+            "head": branch,
+            "base": base,
+            "body": proposal.body,
+            "draft": proposal.draft,
+        }),
     )
     .await?;
     Ok(Opened {
