@@ -132,15 +132,20 @@ fn json_reports_a_missing_factory_directory_as_one_document() {
 
 #[test]
 fn no_factory_directory_above_the_repository_is_mw0423() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = std::env::temp_dir().join(format!("mw-no-factory-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let nested = dir.join("crates/app/tests");
+    std::fs::create_dir_all(dir.join(".git")).expect("git marker");
+    std::fs::create_dir_all(&nested).expect("nested directory");
     let output = mw()
-        .current_dir(&root)
+        .current_dir(&nested)
         .args(["--json", "validate"])
         .assert()
         .code(3)
         .stderr("")
         .get_output()
         .clone();
+    let _ = std::fs::remove_dir_all(&dir);
     let value: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("stdout is one JSON document");
     assert_eq!(value["diagnostics"][0]["code"], "MW0423");
