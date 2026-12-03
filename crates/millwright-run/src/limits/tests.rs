@@ -203,6 +203,216 @@ fn the_budget_per_day_ignores_runs_that_report_no_cost() {
     assert_eq!(admit_run(&limits, &FactoryUsage::default()), Ok(()));
 }
 
+#[test]
+fn factory_limits_resolve_defaults_none_and_bad_keys() {
+    assert_eq!(
+        FactoryLimits::resolve(&FactoryLimitTexts::default()),
+        Ok(FactoryLimits::default())
+    );
+    let unlimited = FactoryLimits::resolve(&FactoryLimitTexts {
+        max_items_in_flight: Some("none"),
+        max_runs_per_item: Some("none"),
+        max_runs_per_day: Some("none"),
+        budget_per_day: Some("none"),
+    });
+    assert_eq!(
+        unlimited,
+        Ok(FactoryLimits {
+            max_items_in_flight: None,
+            max_runs_per_item: None,
+            max_runs_per_day: None,
+            budget_per_day: None,
+        })
+    );
+    for (bad, key) in [
+        (
+            FactoryLimitTexts {
+                max_items_in_flight: Some("many"),
+                ..FactoryLimitTexts::default()
+            },
+            "max-items-in-flight",
+        ),
+        (
+            FactoryLimitTexts {
+                max_runs_per_item: Some(""),
+                ..FactoryLimitTexts::default()
+            },
+            "max-runs-per-item",
+        ),
+        (
+            FactoryLimitTexts {
+                max_runs_per_day: Some("-1"),
+                ..FactoryLimitTexts::default()
+            },
+            "max-runs-per-day",
+        ),
+        (
+            FactoryLimitTexts {
+                budget_per_day: Some("50"),
+                ..FactoryLimitTexts::default()
+            },
+            "budget-per-day",
+        ),
+    ] {
+        assert_eq!(
+            FactoryLimits::resolve(&bad).map_err(|error| error.key),
+            Err(key)
+        );
+    }
+}
+
+#[test]
+fn amount_from_usd_handles_decimals_and_invalid_values() {
+    assert_eq!(amount_from_usd(0.0), Some(Amount::from_cents(0)));
+    assert_eq!(amount_from_usd(-0.0), Some(Amount::from_cents(0)));
+    assert_eq!(amount_from_usd(0.29), Some(Amount::from_cents(29)));
+    assert_eq!(amount_from_usd(8.42), Some(Amount::from_cents(842)));
+    assert_eq!(amount_from_usd(100.0), Some(Amount::from_cents(10_000)));
+    assert_eq!(amount_from_usd(-0.01), None);
+    assert_eq!(amount_from_usd(f64::NAN), None);
+    assert_eq!(amount_from_usd(f64::INFINITY), None);
+    assert_eq!(amount_from_usd(1e30), None);
+}
+
+#[test]
+fn fake_clock_runs_through_timeout_and_cooldown_queueing() {
+    let limits = RunLimits::resolve(&texts("30m", "20", "8usd", "5m")).unwrap_or_default();
+    let started_at = 1_000;
+
+    assert_eq!(
+        enforce_run_limits(&limits, Some(started_at), 2_799, Some(10), Some(4.5)),
+        Ok(())
+    );
+    let hit = enforce_run_limits(&limits, Some(started_at), 2_800, Some(10), Some(4.5))
+        .expect_err("deadline reached on fake clock");
+    assert_eq!(hit.reason(), "timeout");
+    assert_eq!(hit.summary(), "limit timeout (30m)");
+
+    let ended_at = 2_800;
+    for (now, expected) in [
+        (2_800, PhaseStep::Defer),
+        (3_099, PhaseStep::Defer),
+        (3_100, PhaseStep::Enter(Phase::Agent)),
+    ] {
+        let event = PhaseEvent::HooksPassed {
+            cooldown_over: cooldown_over(Some(ended_at), &limits, now),
+        };
+        assert_eq!(step(Phase::HooksBefore, event), Ok(expected), "at {now}");
+    }
+}
+
+#[test]
+fn emulated_run_limits_enforce_turns_and_budget_boundaries() {
+    let limits = RunLimits::resolve(&texts("none", "12", "8usd", "none")).unwrap_or_default();
+    assert_eq!(
+        enforce_run_limits(&limits, Some(1_000), 10_000, Some(12), Some(8.0)),
+        Ok(())
+    );
+    assert_eq!(
+        enforce_run_limits(&limits, Some(1_000), 10_000, None, None),
+        Ok(())
+    );
+    let turns = enforce_run_limits(&limits, Some(1_000), 10_000, Some(13), Some(8.0))
+        .expect_err("over max-turns");
+    assert_eq!(turns.reason(), "max-turns");
+    assert_eq!(turns.summary(), "limit max-turns (12)");
+
+    let budget = enforce_run_limits(&limits, Some(1_000), 10_000, Some(12), Some(8.01))
+        .expect_err("over budget");
+    assert_eq!(budget.reason(), "budget");
+    assert_eq!(budget.summary(), "limit budget (8usd)");
+}
+
+#[test]
+fn factory_usage_from_records_rolls_24h_window_with_fake_clock() {
+    use crate::time::format_utc;
+
+    let mut active = TaskRecord::new("acme", "acme/web#1", "coder");
+    active.status = Status::Running;
+    active.agent_runs = 2;
+    active.cost_usd_today = 3.50;
+    active.log(&format_utc(100_000), "dispatched", "");
+    active.log(&format_utc(100_500), "dispatched", "");
+
+    let mut queued = TaskRecord::new("acme", "acme/web#2", "planner");
+    queued.status = Status::Queued;
+    queued.log(&format_utc(100_100), "intake", "alice");
+
+    let mut done = TaskRecord::new("acme", "acme/web#3", "reviewer");
+    done.status = Status::Done;
+    done.agent_runs = 3;
+    done.cost_usd_today = 4.50;
+    done.log(&format_utc(50_000), "dispatched", "");
+    done.log(&format_utc(50_100), "dispatched", "");
+    done.log(&format_utc(50_200), "dispatched", "");
+
+    let mut stale = TaskRecord::new("acme", "acme/web#4", "reviewer");
+    stale.status = Status::Done;
+    stale.agent_runs = 10;
+    stale.cost_usd_today = 99.0;
+    stale.log(&format_utc(10_000), "dispatched", "");
+
+    let records = [&active, &queued, &done, &stale];
+    let now_first = 100_600;
+    let usage = FactoryUsage::from_records(Some(&active), &records, now_first);
+    assert_eq!(usage.items_in_flight, 1);
+    assert_eq!(usage.runs_for_item, 2);
+    assert_eq!(usage.runs_today, 5);
+    assert_eq!(usage.spend_today, Some(Amount::from_cents(800)));
+
+    let limits = FactoryLimits {
+        max_runs_per_day: Some(5),
+        budget_per_day: Some(Amount::from_cents(800)),
+        ..FactoryLimits::default()
+    };
+    assert_eq!(admit_run(&limits, &usage), Err(Stop::RunsPerDay));
+
+    // After `done`'s 24h window expires, only `active` remains in the daily totals.
+    let after_done = 50_200 + 86_400 + 1;
+    let rolled = FactoryUsage::from_records(Some(&active), &records, after_done);
+    assert_eq!(rolled.runs_today, 2);
+    assert_eq!(rolled.spend_today, Some(Amount::from_cents(350)));
+    assert_eq!(admit_run(&limits, &rolled), Ok(()));
+
+    // Once all runs expire, daily counters clear completely.
+    let after_all = 100_500 + 86_400 + 1;
+    let empty_day = FactoryUsage::from_records(Some(&active), &records, after_all);
+    assert_eq!(empty_day.runs_today, 0);
+    assert_eq!(empty_day.spend_today, None);
+}
+
+#[test]
+fn factory_usage_unreported_spend_and_stop_summaries() {
+    use crate::time::format_utc;
+
+    let mut zero_cost = TaskRecord::new("acme", "acme/web#5", "planner");
+    zero_cost.status = Status::Running;
+    zero_cost.agent_runs = 4;
+    zero_cost.log(&format_utc(10_000), "intake", "alice");
+
+    let usage = FactoryUsage::from_records(Some(&zero_cost), &[&zero_cost], 10_500);
+    assert_eq!(usage.runs_today, 4);
+    assert_eq!(usage.spend_today, None);
+
+    let limits = FactoryLimits {
+        budget_per_day: Some(Amount::from_cents(10_000)),
+        ..FactoryLimits::default()
+    };
+    assert_eq!(admit_run(&limits, &usage), Ok(()));
+    assert_eq!(
+        Stop::RunsPerItem.summary(&limits),
+        "limit max-runs-per-item (10)"
+    );
+    assert_eq!(
+        Stop::RunsPerDay.summary(&limits),
+        "limit max-runs-per-day (50)"
+    );
+    assert_eq!(
+        Stop::BudgetPerDay.summary(&limits),
+        "limit budget-per-day (100usd)"
+    );
+}
+
 proptest! {
     #[test]
     fn a_cooldown_never_grows_as_the_clock_advances(
@@ -275,5 +485,29 @@ proptest! {
         if admit_run(&loose, &usage).is_err() {
             prop_assert!(admit_run(&strict, &usage).is_err());
         }
+    }
+
+    #[test]
+    fn advancing_clock_never_grows_24h_runs_or_spend(
+        event_at in 100_000u64..200_000,
+        runs in 0u32..20,
+        cents in 0u64..50_000,
+        now in 86_400u64..350_000,
+        later in 0u64..200_000,
+    ) {
+        use crate::time::format_utc;
+
+        let mut record = TaskRecord::new("acme", "acme/web#9", "coder");
+        record.agent_runs = runs;
+        #[expect(clippy::cast_precision_loss, reason = "cents <= 50_000 fits exactly in f64")]
+        {
+            record.cost_usd_today = cents as f64 / 100.0;
+        }
+        record.log(&format_utc(event_at), "intake", "alice");
+
+        let before = FactoryUsage::from_records(Some(&record), &[&record], now);
+        let after = FactoryUsage::from_records(Some(&record), &[&record], now.saturating_add(later));
+        prop_assert!(after.runs_today <= before.runs_today);
+        prop_assert!(after.spend_today <= before.spend_today);
     }
 }

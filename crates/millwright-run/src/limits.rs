@@ -7,10 +7,18 @@
 use std::fmt;
 use std::time::Duration;
 
-use millwright_config::grammar::{Amount, GrammarError, parse_amount, parse_duration};
+use millwright_config::grammar::{
+    Amount, GrammarError, format_duration, parse_amount, parse_duration,
+};
+
+use crate::record::TaskRecord;
+use crate::status::Status;
+use crate::time::parse_utc;
 
 /// Seconds since the Unix epoch.
 pub type Seconds = u64;
+
+const DAY_SECONDS: u64 = 86_400;
 
 /// Per-run limits of one agent. `None` is the value `none`: no limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +135,85 @@ impl Breach {
             Breach::Budget { .. } => "budget",
         }
     }
+
+    /// The short human-readable summary recorded on the stage (`limit budget (8usd)`).
+    #[must_use]
+    pub fn summary(&self) -> String {
+        match self {
+            Breach::Timeout { limit, .. } => format!("limit timeout ({})", format_duration(*limit)),
+            Breach::MaxTurns { limit, .. } => format!("limit max-turns ({limit})"),
+            Breach::Budget { limit, .. } => format!("limit budget ({limit})"),
+        }
+    }
+}
+
+/// Converts a finite non-negative USD float to an [`Amount`] in cents. Returns `None` for
+/// negative, non-finite, or overflowing values.
+#[must_use]
+pub fn amount_from_usd(usd: f64) -> Option<Amount> {
+    if !usd.is_finite() || usd < 0.0 {
+        return None;
+    }
+    if usd == 0.0 {
+        return Some(Amount::from_cents(0));
+    }
+    let formatted = format!("{usd:.2}");
+    let (dollars, cents) = formatted.split_once('.')?;
+    let dollars: u64 = dollars.parse().ok()?;
+    let cents: u64 = cents.parse().ok()?;
+    dollars
+        .checked_mul(100)?
+        .checked_add(cents)
+        .map(Amount::from_cents)
+}
+
+/// Checks emulated or post-run usage against `limits`, computing elapsed wall-clock time from
+/// `started_at` to `now`.
+pub fn enforce_run_limits(
+    limits: &RunLimits,
+    started_at: Option<Seconds>,
+    now: Seconds,
+    turns: Option<u64>,
+    cost_usd: Option<f64>,
+) -> Result<(), Breach> {
+    let elapsed = started_at.map_or(Duration::ZERO, |started| {
+        Duration::from_secs(now.saturating_sub(started))
+    });
+    let usage = Usage {
+        elapsed,
+        turns,
+        cost: cost_usd.and_then(amount_from_usd),
+    };
+    match breach(limits, &usage) {
+        Some(found) => Err(found),
+        None => Ok(()),
+    }
+}
+
+/// Checks provider dispatch limits against elapsed time, turn count, and spend in cents.
+pub fn enforce_adapter_limits(
+    timeout: Option<Duration>,
+    max_turns: Option<u32>,
+    budget_cents: Option<u64>,
+    elapsed: Duration,
+    turns: Option<u32>,
+    cost_cents: Option<u64>,
+) -> Result<(), Breach> {
+    let limits = RunLimits {
+        timeout,
+        max_turns: max_turns.map(u64::from),
+        budget: budget_cents.map(Amount::from_cents),
+        cooldown: None,
+    };
+    let usage = Usage {
+        elapsed,
+        turns: turns.map(u64::from),
+        cost: cost_cents.map(Amount::from_cents),
+    };
+    match breach(&limits, &usage) {
+        Some(found) => Err(found),
+        None => Ok(()),
+    }
 }
 
 impl fmt::Display for Breach {
@@ -229,6 +316,49 @@ impl Default for FactoryLimits {
     }
 }
 
+/// The texts of `_factory.md`'s `limits` section, where a missing key takes the built-in default.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FactoryLimitTexts<'a> {
+    pub max_items_in_flight: Option<&'a str>,
+    pub max_runs_per_item: Option<&'a str>,
+    pub max_runs_per_day: Option<&'a str>,
+    pub budget_per_day: Option<&'a str>,
+}
+
+impl FactoryLimits {
+    /// Resolves `_factory.md` `limits`, substituting built-in defaults for omitted keys and `None`
+    /// for `"none"`.
+    pub fn resolve(texts: &FactoryLimitTexts<'_>) -> Result<FactoryLimits, LimitError> {
+        let defaults = FactoryLimits::default();
+        Ok(FactoryLimits {
+            max_items_in_flight: or_default(
+                texts.max_items_in_flight,
+                defaults.max_items_in_flight,
+                "max-items-in-flight",
+                parse_count,
+            )?,
+            max_runs_per_item: or_default(
+                texts.max_runs_per_item,
+                defaults.max_runs_per_item,
+                "max-runs-per-item",
+                parse_count,
+            )?,
+            max_runs_per_day: or_default(
+                texts.max_runs_per_day,
+                defaults.max_runs_per_day,
+                "max-runs-per-day",
+                parse_count,
+            )?,
+            budget_per_day: or_default(
+                texts.budget_per_day,
+                defaults.budget_per_day,
+                "budget-per-day",
+                parse_amount,
+            )?,
+        })
+    }
+}
+
 /// What the factory has used, read from the current task records. The limits are budgets, not
 /// security controls: two tasks can race past one by one run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -238,6 +368,82 @@ pub struct FactoryUsage {
     pub runs_today: u64,
     /// Reported spend today; runs whose adapter reports no cost add nothing.
     pub spend_today: Option<Amount>,
+}
+
+impl FactoryUsage {
+    /// Computes factory-wide usage at `now` across `records`.
+    ///
+    /// * `items_in_flight`: tasks that are active (`Running`, `Waiting`, `Paused`, or `Failed`),
+    ///   excluding finished (`Done`, `Closed`) and `Queued` tasks waiting for capacity.
+    /// * `runs_for_item`: `current.agent_runs`.
+    /// * `runs_today` and `spend_today`: runs and reported spend from task records updated in the
+    ///   last 24 hours (`now - 86_400` through `now` or later).
+    #[must_use]
+    pub fn from_records(
+        current: Option<&TaskRecord>,
+        records: &[&TaskRecord],
+        now: Seconds,
+    ) -> FactoryUsage {
+        let window_start = now.saturating_sub(DAY_SECONDS);
+        let mut items_in_flight = 0_u64;
+        let mut runs_today = 0_u64;
+        let mut spend_cents = 0_u64;
+        let mut any_spend_reported = false;
+
+        for record in records {
+            if !matches!(
+                record.status,
+                Status::Done | Status::Closed | Status::Queued
+            ) {
+                items_in_flight = items_in_flight.saturating_add(1);
+            }
+            let last_updated = record
+                .events
+                .iter()
+                .filter_map(|entry| parse_utc(&entry.0))
+                .max();
+            runs_today =
+                runs_today.saturating_add(record_runs_since(record, last_updated, window_start));
+            if last_updated.is_some_and(|ts| ts >= window_start)
+                && record.cost_usd_today > 0.0
+                && let Some(amount) = amount_from_usd(record.cost_usd_today)
+            {
+                spend_cents = spend_cents.saturating_add(amount.cents());
+                any_spend_reported = true;
+            }
+        }
+
+        FactoryUsage {
+            items_in_flight,
+            runs_for_item: current.map_or(0, |record| u64::from(record.agent_runs)),
+            runs_today,
+            spend_today: any_spend_reported.then(|| Amount::from_cents(spend_cents)),
+        }
+    }
+}
+
+fn record_runs_since(
+    record: &TaskRecord,
+    last_updated: Option<Seconds>,
+    window_start: Seconds,
+) -> u64 {
+    let mut has_dispatch_events = false;
+    let mut windowed = 0_u64;
+    for entry in &record.events {
+        if matches!(entry.1.as_str(), "dispatched" | "agent_started") {
+            has_dispatch_events = true;
+            if parse_utc(&entry.0).is_some_and(|ts| ts >= window_start) {
+                windowed = windowed.saturating_add(1);
+            }
+        }
+    }
+    if has_dispatch_events {
+        windowed
+    } else if last_updated.is_some_and(|ts| ts >= window_start) {
+        u64::from(record.agent_runs)
+    } else {
+        0
+    }
 }
 
 /// A new task above `max-items-in-flight` waits.
@@ -263,6 +469,25 @@ impl Stop {
             Stop::RunsPerItem => "max-runs-per-item",
             Stop::RunsPerDay => "max-runs-per-day",
             Stop::BudgetPerDay => "budget-per-day",
+        }
+    }
+
+    /// The short human-readable summary recorded on the stage (`limit budget-per-day (50usd)`).
+    #[must_use]
+    pub fn summary(self, limits: &FactoryLimits) -> String {
+        match self {
+            Stop::RunsPerItem => limits.max_runs_per_item.map_or_else(
+                || "limit max-runs-per-item".to_owned(),
+                |limit| format!("limit max-runs-per-item ({limit})"),
+            ),
+            Stop::RunsPerDay => limits.max_runs_per_day.map_or_else(
+                || "limit max-runs-per-day".to_owned(),
+                |limit| format!("limit max-runs-per-day ({limit})"),
+            ),
+            Stop::BudgetPerDay => limits.budget_per_day.map_or_else(
+                || "limit budget-per-day".to_owned(),
+                |limit| format!("limit budget-per-day ({limit})"),
+            ),
         }
     }
 }
