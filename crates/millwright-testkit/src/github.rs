@@ -7,7 +7,7 @@
 //! Tests can make writes fail from the n-th one on, and can run a closure just before a chosen
 //! request to play another person's apply.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine as _;
@@ -91,6 +91,7 @@ struct State {
     read_only: bool,
     org_owner: bool,
     action_refs: BTreeMap<String, String>,
+    remote_repos: BTreeSet<String>,
     repo_files: BTreeMap<(String, String, Option<String>), FakeFile>,
     repo_file_errors: BTreeMap<String, (u16, String)>,
     pulls: Vec<FakePull>,
@@ -428,7 +429,9 @@ impl FakeGitHub {
         text: &str,
         commit: &str,
     ) {
-        self.lock().repo_files.insert(
+        let mut state = self.lock();
+        state.remote_repos.insert(repository.to_owned());
+        state.repo_files.insert(
             (
                 repository.to_owned(),
                 path.to_owned(),
@@ -441,7 +444,8 @@ impl FakeGitHub {
         );
     }
 
-    /// Removes a file stored by [`put_remote_file`](Self::put_remote_file).
+    /// Removes a file stored by [`put_remote_file`](Self::put_remote_file), leaving `repository`
+    /// readable so contents queries return `404` while `GET /repos/{repository}` succeeds.
     pub fn remove_remote_file(&self, repository: &str, path: &str, reference: Option<&str>) {
         self.lock().repo_files.remove(&(
             repository.to_owned(),
@@ -620,6 +624,27 @@ fn route_repo_get(
     query: &str,
     repository: &str,
 ) -> Option<HttpResponse> {
+    if let Some((owner, repo)) = rest.split_once('/')
+        && !repo.contains('/')
+    {
+        let target_repo = format!("{owner}/{repo}");
+        if target_repo != repository {
+            if let Some((status, message)) = state.repo_file_errors.get(&target_repo) {
+                return Some(reply(*status, &json!({ "message": message })));
+            }
+            if state.remote_repos.contains(&target_repo) {
+                return Some(reply(
+                    200,
+                    &json!({
+                        "full_name": target_repo,
+                        "default_branch": "main",
+                        "private": false,
+                    }),
+                ));
+            }
+            return Some(not_found());
+        }
+    }
     let parts: Vec<&str> = rest.splitn(3, '/').collect();
     if let [owner, repo, tail] = parts.as_slice() {
         let target_repo = format!("{owner}/{repo}");

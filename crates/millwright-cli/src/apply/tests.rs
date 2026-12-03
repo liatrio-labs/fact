@@ -962,6 +962,29 @@ fn compliant_org_policy_records_lock_is_idempotent_and_updates_when_policy_chang
         updated.policy.as_ref().and_then(|p| p.digest.as_deref()),
         Some(actions::text_digest(&revised).as_str())
     );
+
+    // Private/inaccessible `.github` returning 404 warns MW0502 and preserves [policy] lock.
+    github.fail_remote_files("acme/.github", Some((404, "Not Found")));
+    let inaccessible = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(
+        inaccessible.code, 0,
+        "{}\n{}",
+        inaccessible.out, inaccessible.err
+    );
+    assert!(inaccessible.err.contains("MW0502"), "{}", inaccessible.err);
+    let kept = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("valid lock");
+    assert_eq!(
+        kept.policy.as_ref().and_then(|p| p.commit.as_deref()),
+        Some("2222222000000000000000000000000000000000")
+    );
+
+    // Once `.github` is readable again and the policy file is confirmed removed, lock drops [policy].
+    github.fail_remote_files("acme/.github", None);
+    github.remove_remote_file("acme/.github", "millwright/policy.md", None);
+    let removed = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(removed.code, 0, "{}\n{}", removed.out, removed.err);
+    let dropped = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("valid lock");
+    assert_eq!(dropped.policy, None);
 }
 
 #[test]

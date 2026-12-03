@@ -132,9 +132,19 @@ pub(crate) enum Fetched {
     Unsupported,
 }
 
+/// Whether the repository itself is readable when a contents request returns `404`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepoAccess {
+    Readable,
+    Unavailable,
+}
+
 /// Reads one file from a repository on the code host.
 pub(crate) trait CodeHost {
     fn fetch(&self, remote: &Remote) -> Fetched;
+    fn check_repo_access(&self, _remote: &Remote) -> Result<RepoAccess, String> {
+        Ok(RepoAccess::Readable)
+    }
 }
 
 /// Reads policy files from GitHub through [`GitHubClient`].
@@ -156,6 +166,15 @@ impl CodeHost for GitHubCodeHost<'_> {
             Ok(Ok(None)) => Fetched::Missing,
             Ok(Err(error)) => Fetched::Failed(error.to_string()),
             Err(error) => Fetched::Failed(error.to_string()),
+        }
+    }
+
+    fn check_repo_access(&self, remote: &Remote) -> Result<RepoAccess, String> {
+        match block_on(self.0.repository(remote.repo.owner(), remote.repo.name())) {
+            Ok(Ok(_)) => Ok(RepoAccess::Readable),
+            Ok(Err(error)) if error.status() == Some(404) => Ok(RepoAccess::Unavailable),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(error.to_string()),
         }
     }
 }
@@ -357,6 +376,7 @@ pub(crate) struct World<'a> {
     pub(crate) today: Date,
     pub(crate) mw: &'a Version,
     pub(crate) lock_mw: Option<&'a Version>,
+    pub(crate) locked_policy_source: Option<&'a str>,
     pub(crate) host: &'a dyn CodeHost,
     pub(crate) cache: Option<&'a dyn Cache>,
 }
@@ -498,6 +518,7 @@ pub(crate) fn evaluate_factory(
         today: date_of(deps.clock.now()),
         mw: &mw,
         lock_mw: lock_mw.as_ref(),
+        locked_policy_source: previous_policy.as_ref().and_then(|p| p.source.as_deref()),
         host,
         cache: cache.as_ref().map(|cache| cache as &dyn Cache),
     };
@@ -581,7 +602,33 @@ fn load_remote(remote: &Remote, named: bool, world: &World<'_>) -> Loaded {
             }
             policy_of(remote, fresh)
         }
-        Fetched::Missing => {
+        Fetched::Missing => resolve_missing(remote, named, cached, world),
+        Fetched::Failed(reason) => from_cache(remote, cached, &reason),
+        Fetched::Unsupported if !named && cached.is_none() => Loaded::Nothing {
+            unreachable_remote: true,
+        },
+        Fetched::Unsupported => from_cache(
+            remote,
+            cached,
+            "this mw cannot reach the code host to read it",
+        ),
+    }
+}
+
+fn resolve_missing(
+    remote: &Remote,
+    named: bool,
+    cached: Option<Cached>,
+    world: &World<'_>,
+) -> Loaded {
+    let locked_here = world.locked_policy_source == Some(remote.key().as_str());
+    if !named && cached.is_none() && !locked_here {
+        return Loaded::Nothing {
+            unreachable_remote: false,
+        };
+    }
+    match world.host.check_repo_access(remote) {
+        Ok(RepoAccess::Readable) => {
             if let Some(cache) = world.cache {
                 cache.remove(remote);
             }
@@ -596,15 +643,25 @@ fn load_remote(remote: &Remote, named: bool, world: &World<'_>) -> Loaded {
                 }
             }
         }
-        Fetched::Failed(reason) => from_cache(remote, cached, &reason),
-        Fetched::Unsupported if !named && cached.is_none() => Loaded::Nothing {
-            unreachable_remote: true,
-        },
-        Fetched::Unsupported => from_cache(
-            remote,
-            cached,
-            "this mw cannot reach the code host to read it",
-        ),
+        Ok(RepoAccess::Unavailable) => {
+            if cached.is_some() {
+                return from_cache(
+                    remote,
+                    cached,
+                    "repository was not found or is inaccessible",
+                );
+            }
+            Loaded::Unreadable {
+                summary: format!(
+                    "cannot read the policy `{}`: repository `{}` was not found or is inaccessible",
+                    remote.key(),
+                    remote.repo
+                ),
+                help: "check access to that repository, run `mw validate` online with access to cache it, or pass `--offline` / `--policy FILE`"
+                    .to_owned(),
+            }
+        }
+        Err(reason) => from_cache(remote, cached, &reason),
     }
 }
 
@@ -862,11 +919,27 @@ mod tests {
         }
     }
 
-    struct Host(Fetched);
+    struct Host {
+        fetched: Fetched,
+        access: Result<RepoAccess, String>,
+    }
+
+    impl Host {
+        fn returning(fetched: Fetched) -> Self {
+            Self {
+                fetched,
+                access: Ok(RepoAccess::Readable),
+            }
+        }
+    }
 
     impl CodeHost for Host {
         fn fetch(&self, _: &Remote) -> Fetched {
-            self.0.clone()
+            self.fetched.clone()
+        }
+
+        fn check_repo_access(&self, _: &Remote) -> Result<RepoAccess, String> {
+            self.access.clone()
         }
     }
 
@@ -890,7 +963,13 @@ mod tests {
         Remote::parse("acme/.github//millwright/policy.md").expect("remote")
     }
 
-    fn outcome(fetched: Fetched, named: bool, offline: bool, cache: &Memory) -> Loaded {
+    fn outcome_with_host(
+        host: &Host,
+        named: bool,
+        offline: bool,
+        locked_policy_source: Option<&str>,
+        cache: &Memory,
+    ) -> Loaded {
         let version = Version::new(0, 1, 0);
         let world = World {
             offline,
@@ -898,10 +977,15 @@ mod tests {
             today: Date::new(2026, 12, 2).expect("date"),
             mw: &version,
             lock_mw: None,
-            host: &Host(fetched),
+            locked_policy_source,
+            host,
             cache: Some(cache),
         };
         load_remote(&remote(), named, &world)
+    }
+
+    fn outcome(fetched: Fetched, named: bool, offline: bool, cache: &Memory) -> Loaded {
+        outcome_with_host(&Host::returning(fetched), named, offline, None, cache)
     }
 
     fn commit_of(loaded: &Loaded) -> Option<&str> {
@@ -996,6 +1080,46 @@ mod tests {
         cache.write(&remote(), &cached());
         assert_eq!(
             commit_of(&outcome(Fetched::Unsupported, false, false, &cache)),
+            Some("1111111")
+        );
+    }
+
+    #[test]
+    fn an_inaccessible_repo_keeps_cached_policy_and_warns_when_locked_without_cache() {
+        let unavailable = Host {
+            fetched: Fetched::Missing,
+            access: Ok(RepoAccess::Unavailable),
+        };
+        let cache = Memory::default();
+        cache.write(&remote(), &cached());
+        let loaded = outcome_with_host(&unavailable, false, false, None, &cache);
+        assert_eq!(commit_of(&loaded), Some("1111111"));
+        assert!(cache.read(&remote()).is_some());
+
+        let empty = Memory::default();
+        assert!(matches!(
+            outcome_with_host(
+                &unavailable,
+                false,
+                false,
+                Some("acme/.github//millwright/policy.md"),
+                &empty,
+            ),
+            Loaded::Unreadable { .. }
+        ));
+        assert!(matches!(
+            outcome_with_host(&unavailable, false, false, None, &empty),
+            Loaded::Nothing {
+                unreachable_remote: false
+            }
+        ));
+
+        let forbidden = Host {
+            fetched: Fetched::Missing,
+            access: Err("403 Forbidden".to_owned()),
+        };
+        assert_eq!(
+            commit_of(&outcome_with_host(&forbidden, false, false, None, &cache)),
             Some("1111111")
         );
     }
