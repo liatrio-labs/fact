@@ -17,6 +17,9 @@ use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
 use crate::references::{RefKind, RefScope, references};
 
+/// The branch template of an `open-pr` write that does not set `branch`.
+pub const DEFAULT_BRANCH: &str = "mw/{item.key}-{item.slug}";
+
 /// The keys whose values decide what a stage can change, spend, and use, and who must agree
 /// (`docs/specs/0002-agent-files.md`, "Authority keys").
 pub const AUTHORITY_KEYS: &[&str] = &["outputs", "limits", "approval", "auth", "hooks"];
@@ -106,8 +109,12 @@ pub struct Write {
     pub max: String,
     /// The labels the write is limited to or carries.
     pub labels: Vec<String>,
-    /// Whether the pull request is a draft.
+    /// Whether the pull request is a draft. A pull request is a draft unless the file says
+    /// `draft: false`.
     pub draft: bool,
+    /// For `open-pr`, the template of the branch name, `mw/{item.key}-{item.slug}` unless the file
+    /// sets `branch`. Empty for other kinds.
+    pub branch: String,
     /// Whether the write is recorded and not applied.
     pub staged: bool,
 }
@@ -923,7 +930,15 @@ fn writes(agent: &EffectiveAgent) -> Vec<Write> {
                     .and_then(scalar)
                     .unwrap_or_else(|| "1".to_owned()),
                 labels: option("labels").map(texts).unwrap_or_default(),
-                draft: option("draft").and_then(scalar).as_deref() == Some("true"),
+                draft: kind.key == "open-pr"
+                    && option("draft").and_then(scalar).as_deref() != Some("false"),
+                branch: if kind.key == "open-pr" {
+                    option("branch")
+                        .and_then(scalar)
+                        .unwrap_or_else(|| DEFAULT_BRANCH.to_owned())
+                } else {
+                    String::new()
+                },
                 staged: option("staged").and_then(scalar).as_deref() == Some("true"),
             }
         })

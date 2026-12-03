@@ -11,10 +11,14 @@ mod event;
 use std::io::Write;
 use std::path::Path;
 
+use millwright_adapters::diff;
 use millwright_adapters::{
     Actor, Comment, CoordinationProvider, ProviderError, RunCx, TaskId, Trust,
 };
+use millwright_config::SourceFile;
+use millwright_config::plan::authority_changes;
 use millwright_diag::{Diagnostic, codes};
+use millwright_run::guard::{Touch, factory_paths};
 use millwright_run::{Context, Gate, Incoming, Review, WaitFor, decide};
 use serde::Serialize;
 
@@ -131,7 +135,8 @@ struct Outcome {
 
 async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, ProviderError> {
     let cx = RunCx::factory();
-    if seen.sender == facts.login {
+    let own_change = seen.sender == facts.login && !matches!(seen.kind, Kind::PullChanged { .. });
+    if own_change {
         return Ok(Outcome {
             ignored: Some("the factory's own change".to_owned()),
             ..Outcome::default()
@@ -179,6 +184,12 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
         return Ok(outcome);
     }
     outcome.retriggered = task::apply(facts, id, &decision, shown).await?.retriggered;
+    if let (Some(text), Some(number)) = (&decision.pull_reply, seen.pull_number) {
+        facts
+            .adapter
+            .reply(&RunCx::factory(), &TaskId::new(number.to_string()), text)
+            .await?;
+    }
     Ok(outcome)
 }
 
@@ -234,6 +245,9 @@ async fn incoming(
                 body: body.clone(),
             })
         }
+        Kind::PullChanged { number, base, head } => Some(Incoming::Guard {
+            touch: pull_touch(facts, *number, base, head).await?,
+        }),
         Kind::PullClosed { merged: true } => Some(Incoming::PrMerged),
         Kind::PullClosed { merged: false } => Some(Incoming::PrClosed),
         Kind::Review { reviewer, state } => {
@@ -249,6 +263,75 @@ async fn incoming(
         }
         _ => None,
     })
+}
+
+/// What a pull request changes in the factory: the paths it touches below the workflows and the
+/// factory directory, and the authority keys of the agent files it changes. A list GitHub cut
+/// short, or files that do not read as a factory, leave the keys unnamed but still stop the task,
+/// because the paths alone are enough to pause.
+async fn pull_touch(
+    facts: &Facts<'_>,
+    number: u64,
+    base: &str,
+    head: &str,
+) -> Result<Touch, ProviderError> {
+    let failed = |error: millwright_adapters::github::GitHubError| ProviderError::Failed {
+        reason: error.to_string(),
+    };
+    let Some(changed) = diff::changed_paths(facts.client, facts.owner, facts.name, number)
+        .await
+        .map_err(failed)?
+    else {
+        return Ok(Touch {
+            paths: vec!["more files than GitHub lists for a pull request".to_owned()],
+            keys: Vec::new(),
+        });
+    };
+    let paths = factory_paths(changed.iter().map(String::as_str), &facts.directory);
+    if paths.is_empty() {
+        return Ok(Touch::default());
+    }
+    let in_factory_directory = paths.iter().any(|path| {
+        !path
+            .trim_start_matches("./")
+            .to_ascii_lowercase()
+            .starts_with(".github/workflows/")
+    });
+    if !in_factory_directory {
+        return Ok(Touch {
+            paths,
+            keys: Vec::new(),
+        });
+    }
+    let shape_at = |reference: &str| {
+        let reference = reference.to_owned();
+        async move {
+            let files = diff::factory_files(
+                facts.client,
+                facts.owner,
+                facts.name,
+                &reference,
+                &facts.directory,
+            )
+            .await
+            .map_err(failed)?;
+            Ok::<_, ProviderError>(files.and_then(|files| {
+                let sources: Vec<SourceFile> = files
+                    .into_iter()
+                    .map(|(path, text)| SourceFile { path, text })
+                    .collect();
+                millwright_config::resolve(&sources).shape
+            }))
+        }
+    };
+    let keys = match (shape_at(base).await?, shape_at(head).await?) {
+        (Some(before), Some(after)) => authority_changes(&before, &after)
+            .iter()
+            .map(Into::into)
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(Touch { paths, keys })
 }
 
 fn report<O: Write, E: Write>(

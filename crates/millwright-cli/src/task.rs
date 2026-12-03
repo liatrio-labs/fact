@@ -5,8 +5,10 @@
 //! apply the answer the same way, so a command from a person and a comment from a person mean
 //! the same thing.
 
+use std::fs;
 use std::io::Write;
 
+use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::block_on;
 use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::{
@@ -23,6 +25,7 @@ use crate::cli::GlobalArgs;
 use crate::output::Output;
 use crate::plan;
 use crate::policy::home_repo;
+use crate::workflows::{root_of, within};
 
 pub(crate) const RUNTIME: u8 = 1;
 pub(crate) const REMOTE: u8 = 5;
@@ -31,6 +34,10 @@ const OFFLINE: u8 = 7;
 /// Everything a command that acts on tasks needs to read or change one factory's tasks.
 pub(crate) struct Facts<'a> {
     pub(crate) adapter: &'a GitHubIssues,
+    pub(crate) client: &'a GitHubClient,
+    pub(crate) owner: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) directory: String,
     pub(crate) shape: &'a FactoryShape,
     pub(crate) login: &'a str,
     pub(crate) repository: String,
@@ -85,8 +92,13 @@ pub(crate) fn with_tasks<O: Write, E: Write>(
                 .with_prefix(&shape.label_prefix)
                 .with_intake_label(&shape.intake_label)
                 .with_flow(flow(shape));
+        let dir = fs::canonicalize(&found.dir).unwrap_or_else(|_| found.dir.clone());
         let facts = Facts {
             adapter: &adapter,
+            client: &client.client,
+            owner: repo.owner(),
+            name: repo.name(),
+            directory: within(&root_of(&dir), &dir),
             shape,
             login: &login,
             repository: format!("{repo}"),

@@ -896,6 +896,9 @@ async fn pr_open<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFixtu
         branch: branch.to_owned(),
         base: fixtures.base.clone(),
         title: "conformance".to_owned(),
+        body: String::new(),
+        labels: Vec::new(),
+        draft: true,
     };
     let opened = provider
         .open_pr(&cx, &request(&fixtures.fresh_branch))
@@ -935,6 +938,7 @@ async fn pr_review<P: RepositoryProvider>(provider: &P, fixtures: &RepositoryFix
     let review = Review {
         author: Actor::new("reviewer-bot"),
         verdict: Verdict::RequestChanges,
+        body: "conformance".to_owned(),
     };
     let before = provider.pr(&cx, &reference).await.ok();
     let reviewed = provider.review(&cx, &reference, &review).await;

@@ -478,7 +478,7 @@ fn decode(raw: &RawContent) -> Option<String> {
 }
 
 /// Decodes standard base64, ignoring the line breaks that GitHub inserts.
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
     let mut buffer = 0_u32;
     let mut bits = 0_u32;
