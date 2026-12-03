@@ -307,6 +307,115 @@ fn tasks_that_wait_for_a_person_are_left_alone() {
     assert!(writes(&fake).is_empty(), "{:?}", writes(&fake));
 }
 
+fn waiting_for_a_command(fake: &FakeGitHub, number: u64) {
+    let mut record = task(fake, number, "coder", Status::Waiting);
+    record.phase = Some(Phase::ApprovalBefore);
+    seed(fake, number, &record);
+}
+
+#[test]
+fn an_approval_written_while_no_signal_job_ran_moves_the_task() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 30);
+    fake.put_comment_at(30, "alice", "MEMBER", "/mw approve", &ago(600));
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(
+        done.out,
+        "  #30: caught-up, now running at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let record = record_on(&fake, 30).expect("a record");
+    assert_eq!(record.status, Status::Running);
+    assert_eq!(
+        record.stages["coder"]
+            .approval_before
+            .as_ref()
+            .map(|a| a.by.as_str()),
+        Some("alice")
+    );
+    let again = reconcile(&fake);
+    assert_eq!(again.out, "  Checked 1 tasks, changed 0.\n");
+}
+
+#[test]
+fn a_rejection_written_while_no_signal_job_ran_stops_the_task() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 31);
+    fake.put_comment_at(
+        31,
+        "alice",
+        "MEMBER",
+        "Not this one.\n/mw reject",
+        &ago(600),
+    );
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#31: caught-up"), "{}", done.out);
+    assert_ne!(
+        record_on(&fake, 31).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn a_command_from_someone_who_may_not_approve_changes_nothing_and_gets_no_reply() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 32);
+    fake.put_comment_at(32, "rae", "NONE", "/mw approve", &ago(600));
+    fake.put_comment_at(32, "wendy", "MEMBER", "/mw approve", &ago(500));
+    let before = fake.issue_comments(32).len();
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(fake.issue_comments(32).len(), before);
+    assert_eq!(
+        record_on(&fake, 32).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn a_command_from_before_the_wait_began_is_not_an_approval() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 33);
+    fake.put_comment_at(33, "alice", "MEMBER", "/mw approve", &ago(9000));
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(
+        record_on(&fake, 33).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn other_commands_are_left_to_the_signal_job() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 34);
+    fake.put_comment_at(34, "alice", "MEMBER", "/mw cancel", &ago(600));
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(
+        record_on(&fake, 34).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn a_dry_run_names_the_approval_it_found_and_writes_nothing() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 35);
+    fake.put_comment_at(35, "alice", "MEMBER", "/mw approve", &ago(600));
+    let before = writes(&fake).len();
+    let done = reconcile_with(&fake, &[], &["--dry-run"], false);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#35: caught-up"), "{}", done.out);
+    assert!(done.out.contains("would change 1"), "{}", done.out);
+    assert_eq!(writes(&fake).len(), before);
+    assert_eq!(
+        record_on(&fake, 35).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
 #[test]
 fn a_dry_run_says_what_would_change_and_writes_nothing() {
     let fake = repository();

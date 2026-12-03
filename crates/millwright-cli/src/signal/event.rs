@@ -49,6 +49,25 @@ pub(crate) struct Seen {
     forwarded: Option<Forwarded>,
 }
 
+impl Seen {
+    /// A comment that a person wrote on a task, found by reading the task rather than by an
+    /// event.
+    pub(crate) fn comment(author: &str, body: &str) -> Self {
+        Self {
+            kind: Kind::Comment {
+                author: author.to_owned(),
+                body: body.to_owned(),
+            },
+            sender: author.to_owned(),
+            issue: None,
+            pull: None,
+            pull_number: None,
+            dispatched: None,
+            forwarded: None,
+        }
+    }
+}
+
 /// The identifiers that a forwarding job sends: a pull request in a target repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Forwarded {

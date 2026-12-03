@@ -233,6 +233,34 @@ impl GitHubIssues {
         .await
     }
 
+    /// The comments that people wrote on the task after `after` (a UTC time as GitHub prints it,
+    /// `2026-12-03T09:30:00Z`), oldest first, as pairs of the author's login and the text. The
+    /// factory's own comments are left out.
+    ///
+    /// # Errors
+    ///
+    /// The comments cannot be read.
+    pub async fn comments_after(
+        &self,
+        id: &TaskId,
+        after: &str,
+    ) -> Result<Vec<(String, String)>, ProviderError> {
+        let found = self.comments(id).await?;
+        let text = |comment: &Value, key: &str| {
+            comment
+                .pointer(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(found
+            .iter()
+            .filter(|comment| text(comment, "/created_at").as_str() > after)
+            .map(|comment| (text(comment, "/user/login"), text(comment, "/body")))
+            .filter(|(author, _)| !author.eq_ignore_ascii_case(&self.factory))
+            .collect())
+    }
+
     async fn add_labels(&self, id: &TaskId, labels: &[String]) -> Result<(), ProviderError> {
         if labels.is_empty() {
             return Ok(());

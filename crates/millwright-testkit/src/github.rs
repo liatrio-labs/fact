@@ -539,6 +539,21 @@ impl FakeGitHub {
             .put_comment(number, author, association, body)
     }
 
+    /// Someone comments on an issue at `created_at` (`2026-12-03T09:30:00Z`). Returns the id.
+    #[allow(clippy::must_use_candidate)]
+    pub fn put_comment_at(
+        &self,
+        number: u64,
+        author: &str,
+        association: &str,
+        body: &str,
+        created_at: &str,
+    ) -> u64 {
+        self.lock()
+            .issues
+            .put_comment_at(number, author, association, body, created_at)
+    }
+
     /// Someone other than the factory adds `label` to an issue, as the issue's events show.
     pub fn put_label_event(&self, number: u64, actor: &str, label: &str) {
         self.lock().issues.put_label_event(number, actor, label);

@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 use crate::github::{decode, not_found, reply};
 
+/// The time of a comment that a test gave none.
+const DEFAULT_TIME: &str = "2026-01-01T00:00:00Z";
+
 /// A comment on a fake issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeComment {
@@ -19,6 +22,8 @@ pub struct FakeComment {
     pub association: String,
     /// The text.
     pub body: String,
+    /// When it was written, as GitHub prints it: `2026-12-03T09:30:00Z`.
+    pub created_at: String,
 }
 
 #[derive(Debug, Default)]
@@ -200,6 +205,17 @@ impl IssueStore {
         association: &str,
         body: &str,
     ) -> u64 {
+        self.put_comment_at(number, author, association, body, DEFAULT_TIME)
+    }
+
+    pub(crate) fn put_comment_at(
+        &mut self,
+        number: u64,
+        author: &str,
+        association: &str,
+        body: &str,
+        created_at: &str,
+    ) -> u64 {
         self.next_comment += 1;
         let id = self.next_comment;
         if let Some(issue) = self.issues.get_mut(&number) {
@@ -208,6 +224,7 @@ impl IssueStore {
                 author: author.to_owned(),
                 association: association.to_owned(),
                 body: body.to_owned(),
+                created_at: created_at.to_owned(),
             });
         }
         id
@@ -313,6 +330,7 @@ impl IssueStore {
                     "id": comment.id,
                     "body": comment.body,
                     "author_association": comment.association,
+                    "created_at": comment.created_at,
                     "user": { "login": comment.author },
                 })
             })

@@ -11,13 +11,15 @@ use std::time::Duration;
 use millwright_adapters::issues::RecordState;
 use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, StageStatus};
 use millwright_config::grammar::parse_duration;
+use millwright_run::Command;
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, RunLimits, intake};
-use millwright_run::reconcile::{Action, Seen, decide, pollable};
+use millwright_run::reconcile::{Action, Seen as Reading, decide, pollable};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, ReconcileArgs};
 use crate::output::Output;
+use crate::signal::{self, Seen};
 use crate::task::{self, Facts};
 
 mod poll;
@@ -165,6 +167,10 @@ async fn reconcile<P: Poll>(
                 continue;
             }
         };
+        if let Some(entry) = catch_up(facts, &task.id, &record).await? {
+            report.changed.push(entry);
+            continue;
+        }
         let polled = match pollable(&record) {
             None => None,
             Some(target) => match poll.status(&cx, &target).await {
@@ -179,7 +185,7 @@ async fn reconcile<P: Poll>(
             },
         };
         let limits = limits_of(facts, &record.stage);
-        let seen = Seen {
+        let seen = Reading {
             record: &record,
             limits: &limits,
             room: room(facts, running),
@@ -225,6 +231,52 @@ async fn reconcile<P: Poll>(
         });
     }
     Ok(report)
+}
+
+/// An approval or a rejection that was written while no signal job was listening. A task that
+/// waits at a gate for a command reads the comments that people wrote after its last event, and
+/// the first `/mw approve` or `/mw reject` that moves the task is handled the way a signal job
+/// handles it, by the same rules: only an approver with the role the gate needs moves it, and a
+/// comment that moves nothing gets no reply, so the next run does not answer it again. Gates
+/// that wait for a label, a review, or a merge have no comment to read and are left to the
+/// event jobs.
+async fn catch_up(
+    facts: &Facts<'_>,
+    id: &millwright_adapters::TaskId,
+    record: &millwright_adapters::TaskRecord,
+) -> Result<Option<Entry>, ProviderError> {
+    if record.status != millwright_run::Status::Waiting {
+        return Ok(None);
+    }
+    let Some((gate, _)) = task::gate_of(facts.shape, Some(record)) else {
+        return Ok(None);
+    };
+    if gate.wait_for != millwright_run::WaitFor::Command {
+        return Ok(None);
+    }
+    let Some(since) = record.events.last().map(|event| event.0.as_str()) else {
+        return Ok(None);
+    };
+    for (author, body) in facts.adapter.comments_after(id, since).await? {
+        if !matches!(
+            Command::parse(&body),
+            Some(Command::Approve | Command::Reject)
+        ) {
+            continue;
+        }
+        let seen = Seen::comment(&author, &body);
+        let done = signal::handle(facts, id, &seen, None, true).await?;
+        if !done.changed {
+            continue;
+        }
+        return Ok(Some(Entry {
+            item: id.as_str().to_owned(),
+            action: "caught-up",
+            stage: done.stage.unwrap_or_else(|| record.stage.clone()),
+            status: done.status.unwrap_or_else(|| record.status.to_string()),
+        }));
+    }
+    Ok(None)
 }
 
 /// Why the task must not be written now, or `None` when the record is still the one that was
