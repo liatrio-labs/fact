@@ -540,8 +540,15 @@ fn fault_injection_at_every_protocol_step_reconciles_cleanly() {
                 }
                 other => panic!("{fault:?}: unexpected {other:?}"),
             },
+            ProtocolFault::Step6aCrashInOutputs => match action {
+                ReconcileAction::Fail { record, reason } => {
+                    assert_eq!(reason, OUTPUTS_CUT_OFF);
+                    assert_eq!(record.status, Status::Failed);
+                    assert_eq!(record.phase, None);
+                }
+                other => panic!("{fault:?}: unexpected {other:?}"),
+            },
             ProtocolFault::Step5CrashPastDeadlineFinished
-            | ProtocolFault::Step6aCrashInOutputs
             | ProtocolFault::Step6aCrashInHooksAfter => match action {
                 ReconcileAction::Complete { finish } => {
                     assert_eq!(finish.disposition, FinishDisposition::TriggeredStage);

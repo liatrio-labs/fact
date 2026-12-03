@@ -185,8 +185,12 @@ pub struct AgentShape {
     pub credentials: Vec<(String, String)>,
     /// The names of the secrets that the approval gate and the hooks before the agent read.
     pub prepare_secrets: Vec<String>,
+    /// The names of the Actions variables that the hooks before the agent read.
+    pub prepare_variables: Vec<String>,
     /// The names of the secrets that the hooks after the agent and its approval gate read.
     pub finish_secrets: Vec<String>,
+    /// The names of the Actions variables that the hooks after the agent read.
+    pub finish_variables: Vec<String>,
     /// What the prepare job needs to write: approval before and hooks before.
     pub prepare: BTreeSet<&'static str>,
     /// What the finish job needs to write: outputs, hooks after, and approval after.
@@ -654,8 +658,10 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
             .map(crate::grammar::Amount::cents),
         secrets: secrets_outside(agent, &["hooks", "approval"]),
         credentials: credentials(agent),
-        prepare_secrets: phase_secrets(agent, "before"),
-        finish_secrets: phase_secrets(agent, "after"),
+        prepare_secrets: phase_refs(agent, "before", "secret"),
+        finish_secrets: phase_refs(agent, "after", "secret"),
+        prepare_variables: phase_refs(agent, "before", "variable"),
+        finish_variables: phase_refs(agent, "after", "variable"),
         prepare: phase_permissions(agent, "before"),
         finish: finish_permissions(agent),
         gate_before: gate_shape(agent, "before"),
@@ -761,13 +767,13 @@ fn secrets_outside(agent: &EffectiveAgent, skipped: &[&str]) -> Vec<String> {
     let mut names = BTreeSet::new();
     for setting in &agent.settings {
         if !skipped.contains(&setting.key.as_str()) {
-            collect_secrets(setting, &mut names);
+            collect_refs(setting, "secret", &mut names);
         }
     }
     names.into_iter().collect()
 }
 
-fn phase_secrets(agent: &EffectiveAgent, phase: &str) -> Vec<String> {
+fn phase_refs(agent: &EffectiveAgent, phase: &str, kind: &str) -> Vec<String> {
     let mut names = BTreeSet::new();
     for key in ["hooks", "approval"] {
         if let Some(Setting {
@@ -776,44 +782,44 @@ fn phase_secrets(agent: &EffectiveAgent, phase: &str) -> Vec<String> {
         }) = agent.get(key)
             && let Some(setting) = inner.iter().find(|setting| setting.key == phase)
         {
-            collect_secrets(setting, &mut names);
+            collect_refs(setting, kind, &mut names);
         }
     }
     names.into_iter().collect()
 }
 
-fn collect_secrets(setting: &Setting, names: &mut BTreeSet<String>) {
+fn collect_refs(setting: &Setting, kind: &str, names: &mut BTreeSet<String>) {
     match &setting.value {
         Value::Map(inner) => {
             for child in inner {
-                if child.key == "secret"
+                if child.key == kind
                     && let Some(name) = scalar(child)
                 {
                     names.insert(name);
                 } else {
-                    collect_secrets(child, names);
+                    collect_refs(child, kind, names);
                 }
             }
         }
-        Value::Plain(plain) => collect_plain_secrets(plain, names),
+        Value::Plain(plain) => collect_plain_refs(plain, kind, names),
     }
 }
 
-fn collect_plain_secrets(plain: &Plain, names: &mut BTreeSet<String>) {
+fn collect_plain_refs(plain: &Plain, kind: &str, names: &mut BTreeSet<String>) {
     match plain {
         Plain::Map(pairs) => {
             for (key, inner) in pairs {
                 match inner {
-                    Plain::Text(name) if key == "secret" => {
+                    Plain::Text(name) if key == kind => {
                         names.insert(name.clone());
                     }
-                    other => collect_plain_secrets(other, names),
+                    other => collect_plain_refs(other, kind, names),
                 }
             }
         }
         Plain::List(items) => {
             for item in items {
-                collect_plain_secrets(item, names);
+                collect_plain_refs(item, kind, names);
             }
         }
         _ => {}
@@ -837,7 +843,7 @@ fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static s
     };
     for item in items {
         let Plain::Map(pairs) = item else { continue };
-        for (key, _) in pairs {
+        for (key, value) in pairs {
             match key.as_str() {
                 "comment" | "add-label" | "remove-label" | "assign" => {
                     needs.insert("issues:write");
@@ -845,9 +851,17 @@ fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static s
                 "set-status" => {
                     needs.insert("projects:write");
                 }
-                "check" => {
-                    needs.insert("checks:read");
-                }
+                "check" => match plain_texts(value).first().map(String::as_str) {
+                    Some("linked-task") => {
+                        needs.insert("pull_requests:read");
+                    }
+                    Some("ci-green") => {
+                        needs.insert("pull_requests:read");
+                        needs.insert("checks:read");
+                        needs.insert("statuses:read");
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -1468,6 +1482,55 @@ mod tests {
                 ("reviewer.md", REVIEWER),
             ])
         );
+    }
+
+    fn hooked(hooks: &str) -> AgentShape {
+        let text = format!(
+            "---\ndescription: Gate.\nprovider: claude-code-action\ntrigger: intake\ntools: [Read]\n{hooks}---\nGo.\n"
+        );
+        shape_of(&[("gate.md", &text)])
+            .agents
+            .into_iter()
+            .next()
+            .expect("one agent")
+    }
+
+    #[test]
+    fn the_hooks_that_read_pull_requests_and_statuses_ask_for_those_permissions() {
+        let linked = hooked("hooks:\n  before:\n    - check: linked-task\n");
+        assert!(
+            linked.prepare.contains("pull_requests:read"),
+            "{:?}",
+            linked.prepare
+        );
+        assert!(!linked.prepare.contains("statuses:read"));
+
+        let green = hooked("hooks:\n  before:\n    - check: ci-green\n");
+        for scope in ["pull_requests:read", "checks:read", "statuses:read"] {
+            assert!(
+                green.prepare.contains(scope),
+                "{scope}: {:?}",
+                green.prepare
+            );
+        }
+
+        let after = hooked("hooks:\n  after:\n    - check: ci-green\n");
+        assert!(after.finish.contains("statuses:read"), "{:?}", after.finish);
+        assert!(!after.prepare.contains("statuses:read"));
+
+        let criteria = hooked("hooks:\n  before:\n    - check: acceptance-criteria\n");
+        assert!(!criteria.prepare.contains("pull_requests:read"));
+    }
+
+    #[test]
+    fn hook_variables_are_collected_by_phase_apart_from_secrets() {
+        let agent = hooked(
+            "hooks:\n  before:\n    - run: ./pre.sh\n      env:\n        URL: { variable: PRE_URL }\n        KEY: { secret: PRE_KEY }\n  after:\n    - run: ./post.sh\n      env:\n        URL: { variable: POST_URL }\n",
+        );
+        assert_eq!(agent.prepare_variables, vec!["PRE_URL".to_owned()]);
+        assert_eq!(agent.prepare_secrets, vec!["PRE_KEY".to_owned()]);
+        assert_eq!(agent.finish_variables, vec!["POST_URL".to_owned()]);
+        assert_eq!(agent.finish_secrets.len(), 0);
     }
 
     #[test]

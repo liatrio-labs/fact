@@ -87,8 +87,10 @@ pub struct Stage {
     pub credentials: Vec<(String, String)>,
     /// The names of the secrets that the prepare job reads.
     pub prepare_secrets: Vec<String>,
+    pub prepare_variables: Vec<String>,
     /// The names of the secrets that the finish job reads.
     pub finish_secrets: Vec<String>,
+    pub finish_variables: Vec<String>,
     /// The stage label that starts the workflow. `None` when the stage marker is not a label.
     pub label: Option<String>,
     /// What the prepare job needs to write, as `scope:level`.
@@ -208,6 +210,7 @@ fn rank(level: &str) -> u8 {
 
 fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
     let mut allowed = BTreeMap::new();
+    allowed.insert("attestations".to_owned(), "read".to_owned());
     allowed.insert("contents".to_owned(), "read".to_owned());
     let writes = match (kind, stage) {
         (JobKind::Prepare, Some(stage)) => &stage.prepare,
@@ -228,8 +231,8 @@ fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
 }
 
 /// `MW-S012`: every job's token permissions, against the set that its stage computed. The agent
-/// job never has more than `contents: read`, and a job of the signal or reconcile workflow never
-/// has more than that either.
+/// job never has more than `attestations: read` and `contents: read`, and a job of the signal or
+/// reconcile workflow never has more than that either.
 #[must_use]
 pub fn excess(workflows: &[Workflow], stages: &[Stage]) -> Vec<Excess> {
     let mut found = Vec::new();

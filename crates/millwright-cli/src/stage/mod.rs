@@ -41,12 +41,13 @@ use millwright_run::outputs::{
     Item as OutputItem, Policy as OutputPolicy, check as check_outputs, parse as parse_result_doc,
     slug as output_slug,
 };
+use millwright_run::phase::Phase as RunPhase;
 use millwright_run::record::{TaskRecord, WriteRecord};
 use millwright_run::stage::{
-    AgentDecision, AgentResult, FinishDecision, FinishDisposition, NextJob, PrepareDecision,
-    StageConfig, StageRoute, begin_approval_before, begin_hooks_after, begin_hooks_before,
-    begin_outputs, complete_before_hooks, complete_stage, decide_agent, decide_finish,
-    decide_prepare,
+    AgentDecision, AgentResult, FinishDecision, FinishDisposition, NextJob, OUTPUTS_CUT_OFF,
+    PrepareDecision, StageConfig, StageRoute, begin_approval_before, begin_hooks_after,
+    begin_hooks_before, begin_outputs, complete_before_hooks, complete_stage, decide_agent,
+    decide_finish, decide_prepare, fail_interrupted,
 };
 use millwright_run::status::Status;
 use serde::{Deserialize, Serialize};
@@ -1250,11 +1251,11 @@ fn normalize_agent_result(conclusion: &str, raw_output: &str) -> AgentResult {
         _ => {
             if raw_output.trim().is_empty() {
                 return AgentResult {
-                    outcome: "done".to_owned(),
-                    summary: None,
+                    outcome: "failed".to_owned(),
+                    summary: Some("the agent returned no structured result".to_owned()),
                     writes: Vec::new(),
                     cost_usd: None,
-                    failure_reason: None,
+                    failure_reason: Some("invalid_output".to_owned()),
                 };
             }
             match parse_result_doc(raw_output) {
@@ -1362,6 +1363,46 @@ async fn execute_finish(
     }
 }
 
+fn dry_run_finish(
+    ctx: &PhaseRunArgs<'_>,
+    record: &TaskRecord,
+    agent_result: AgentResult,
+    checked: Option<&millwright_run::outputs::Checked>,
+) -> FinishPhaseOutcome {
+    let preview_writes = checked.map_or_else(|| agent_result.writes.clone(), |c| c.records(&[]));
+    let md = summary::render(&summary::SummaryInput {
+        factory: ctx.shape.name.as_deref().unwrap_or("factory"),
+        stage: &ctx.args.id,
+        phase: "finish (dry-run)",
+        item: ctx.item,
+        attempt: record.attempt,
+        status: &record.status.to_string(),
+        outcome: Some(&agent_result.outcome),
+        summary: agent_result.summary.as_deref(),
+        cost_usd: agent_result.cost_usd,
+        writes: &preview_writes,
+        note: None,
+    });
+    FinishPhaseOutcome {
+        status: record.status.to_string(),
+        outcome: Some(agent_result.outcome),
+        retriggered: false,
+        ignored: None,
+        summary: Some(md),
+    }
+}
+
+fn parse_agent_result(text: Option<&str>) -> AgentResult {
+    text.and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| AgentResult {
+            outcome: "failed".to_owned(),
+            summary: Some("agent job produced no result".to_owned()),
+            writes: Vec::new(),
+            cost_usd: None,
+            failure_reason: Some("interrupted".to_owned()),
+        })
+}
+
 async fn finish_agent_result(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
@@ -1374,16 +1415,7 @@ async fn finish_agent_result(
     let raw_text = fs::read_to_string(root.join(RAW_RESULT_PATH))
         .ok()
         .or_else(|| result_text.clone());
-    let mut agent_result: AgentResult = result_text
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_else(|| AgentResult {
-            outcome: "failed".to_owned(),
-            summary: Some("agent job produced no result".to_owned()),
-            writes: Vec::new(),
-            cost_usd: None,
-            failure_reason: Some("interrupted".to_owned()),
-        });
+    let mut agent_result = parse_agent_result(result_text.as_deref());
 
     let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let (checked_opt, raw_files) = prepare_checked_outputs(
@@ -1395,29 +1427,40 @@ async fn finish_agent_result(
     );
 
     if ctx.args.run.dry_run {
-        let preview_writes = checked_opt
-            .as_ref()
-            .map_or_else(|| agent_result.writes.clone(), |c| c.records(&[]));
-        let md = summary::render(&summary::SummaryInput {
-            factory: ctx.shape.name.as_deref().unwrap_or("factory"),
-            stage: &ctx.args.id,
-            phase: "finish (dry-run)",
-            item: ctx.item,
-            attempt: record.attempt,
-            status: &record.status.to_string(),
-            outcome: Some(&agent_result.outcome),
-            summary: agent_result.summary.as_deref(),
-            cost_usd: agent_result.cost_usd,
-            writes: &preview_writes,
-            note: None,
-        });
-        return Ok(FinishPhaseOutcome {
-            status: record.status.to_string(),
-            outcome: Some(agent_result.outcome),
-            retriggered: false,
-            ignored: None,
-            summary: Some(md),
-        });
+        return Ok(dry_run_finish(
+            ctx,
+            record,
+            agent_result,
+            checked_opt.as_ref(),
+        ));
+    }
+
+    match record.phase {
+        Some(RunPhase::Outputs) => {
+            let failed = fail_interrupted(record, OUTPUTS_CUT_OFF, env.now)
+                .map_err(|err| StageError::Runtime(err.to_string()))?;
+            env.adapter.write_record(cx, task_id, &failed).await?;
+            return finish_limit_stop(ctx, env.adapter, cx, task_id, &failed, &agent_result).await;
+        }
+        Some(RunPhase::HooksAfter) => {
+            let recorded = record
+                .stages
+                .get(&ctx.args.id)
+                .map(|stage| stage.writes.clone())
+                .unwrap_or_default();
+            return finish_after_hooks(
+                ctx,
+                env,
+                cx,
+                task_id,
+                item_meta,
+                record,
+                &agent_result,
+                &recorded,
+            )
+            .await;
+        }
+        _ => {}
     }
 
     let (after_outputs_rec, proceed) = begin_outputs(record, &agent_result, env.now)

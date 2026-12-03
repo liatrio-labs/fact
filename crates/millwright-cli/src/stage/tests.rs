@@ -50,6 +50,7 @@ struct StageTransport {
     issue_bodies: Mutex<BTreeMap<u64, String>>,
     pulls_json: Mutex<Vec<Json>>,
     check_runs_json: Mutex<Json>,
+    combined_status_json: Mutex<Json>,
     reviews: Mutex<Vec<(u64, Json)>>,
     installation_perms: Mutex<Option<Json>>,
 }
@@ -63,6 +64,7 @@ impl StageTransport {
             issue_bodies: Mutex::new(BTreeMap::new()),
             pulls_json: Mutex::new(Vec::new()),
             check_runs_json: Mutex::new(json!({ "check_runs": [] })),
+            combined_status_json: Mutex::new(json!({ "state": "pending", "total_count": 0 })),
             reviews: Mutex::new(Vec::new()),
             installation_perms: Mutex::new(None),
         }
@@ -81,6 +83,10 @@ impl StageTransport {
 
     fn set_check_runs(&self, runs: Json) {
         *self.check_runs_json.lock().expect("lock") = runs;
+    }
+
+    fn set_combined_status(&self, status: Json) {
+        *self.combined_status_json.lock().expect("lock") = status;
     }
 
     fn set_installation_perms(&self, perms: Json) {
@@ -162,6 +168,13 @@ impl StageTransport {
                 status: 200,
                 headers: BTreeMap::new(),
                 body: self.check_runs_json.lock().expect("lock").to_string(),
+            });
+        }
+        if method == Method::Get && path.contains("/commits/") && path.ends_with("/status") {
+            return Some(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: self.combined_status_json.lock().expect("lock").to_string(),
             });
         }
         if method == Method::Get && path.starts_with("/repos/acme/web/pulls?") {
@@ -1156,4 +1169,148 @@ Review.
             .is_some_and(|r| r.contains("pull_requests:write")),
         "{review_write:?}"
     );
+}
+
+#[test]
+fn a_task_number_is_matched_whole_in_pull_request_bodies() {
+    use super::hooks::mentions_item;
+    assert!(mentions_item("Fixes #12", 12));
+    assert!(mentions_item("Fixes #12.", 12));
+    assert!(mentions_item("see #123 and #12", 12));
+    assert!(!mentions_item("Fixes #123", 12));
+    assert!(!mentions_item("Fixes #12a", 12));
+    assert!(!mentions_item("no reference", 12));
+}
+
+#[test]
+fn collect_without_a_structured_result_fails_closed() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    let transport = Arc::new(StageTransport::new(tasks::repository()));
+    for env in [
+        vec![("MW_AGENT_CONCLUSION", "success".to_owned())],
+        Vec::new(),
+    ] {
+        let deps = deps_with_env(
+            Arc::clone(&transport) as Arc<dyn HttpTransport>,
+            &env,
+            1_796_172_000,
+        );
+        let res = run_stage(
+            &root,
+            &[
+                "--json", "run", "stage", "coder", "--item", "7", "--phase", "collect",
+            ],
+            &deps,
+        );
+        assert_eq!(res.code, 0, "{}", res.err);
+        let saved: Json = serde_json::from_str(
+            &fs::read_to_string(root.join(".mw/result/result.json")).expect("res"),
+        )
+        .expect("json");
+        assert_eq!(saved["outcome"], "failed", "{env:?}");
+        assert_eq!(saved["failure_reason"], "invalid_output", "{env:?}");
+    }
+}
+
+fn ci_green_prepare(status: Json) -> RunOutput {
+    let coder = r"---
+description: Gate on CI.
+trigger: intake
+provider: claude-code-action
+hooks:
+  before:
+    - check: ci-green
+limits:
+  timeout: 15m
+---
+Go.
+";
+    let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    seed_coder_running(&fake);
+    let transport = Arc::new(StageTransport::new(fake));
+    transport.set_pulls(vec![json!({
+        "number": 12,
+        "html_url": "https://github.example/pull/12",
+        "body": "<!-- mw:item 7 -->",
+        "head": { "ref": "mw/7-add-a-thing", "sha": "abc123" },
+        "base": { "ref": "main" }
+    })]);
+    transport.set_check_runs(json!({
+        "check_runs": [{ "name": "ci", "status": "completed", "conclusion": "success" }]
+    }));
+    transport.set_combined_status(status);
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+    run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    )
+}
+
+#[test]
+fn ci_green_also_requires_the_commit_statuses_to_pass() {
+    let failing = ci_green_prepare(json!({ "state": "failure", "total_count": 1 }));
+    let doc: Json = serde_json::from_str(&failing.out).expect("json");
+    assert_eq!(doc["status"], "failed", "{}", failing.err);
+
+    let pending = ci_green_prepare(json!({ "state": "pending", "total_count": 2 }));
+    let doc: Json = serde_json::from_str(&pending.out).expect("json");
+    assert_eq!(doc["status"], "failed", "{}", pending.err);
+
+    let passing = ci_green_prepare(json!({ "state": "success", "total_count": 1 }));
+    let doc: Json = serde_json::from_str(&passing.out).expect("json");
+    assert_ne!(doc["status"], "failed", "{}", passing.err);
+
+    let none = ci_green_prepare(json!({ "state": "pending", "total_count": 0 }));
+    let doc: Json = serde_json::from_str(&none.out).expect("json");
+    assert_ne!(doc["status"], "failed", "{}", none.err);
+}
+
+#[test]
+fn finish_cut_off_in_outputs_fails_and_applies_nothing_twice() {
+    let root = finish_fixture_factory();
+    let fake = tasks::repository();
+    let rec = tasks::at("coder", Status::Running, Some(RunPhase::Outputs));
+    tasks::seed(&fake, &rec);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    assert_eq!(fake.pulls().len(), 0);
+    assert!(!fake.issue_labels(7).contains("ready-for-review"));
+    let doc: Json = serde_json::from_str(&res.out).expect("json");
+    assert_eq!(doc["status"], "failed", "{doc}");
+}
+
+#[test]
+fn finish_resumed_in_hooks_after_does_not_apply_the_outputs_again() {
+    let root = finish_fixture_factory();
+    let fake = tasks::repository();
+    let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::HooksAfter));
+    rec.current_mut().outcome = Some("done".to_owned());
+    tasks::seed(&fake, &rec);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    assert_eq!(fake.pulls().len(), 0, "the pull request was opened again");
+    assert!(!fake.issue_labels(7).contains("ready-for-review"));
 }
