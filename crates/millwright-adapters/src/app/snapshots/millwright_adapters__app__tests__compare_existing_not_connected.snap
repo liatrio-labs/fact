@@ -1,0 +1,7 @@
+---
+source: crates/millwright-adapters/src/app/tests.rs
+expression: say(&own)
+---
+Manual github-actions.app.acme-web-factory Blocked
+  why: the app that the factory uses is not connected to this repository
+  help: set the variable MW_APP_ID to the id of the app | then store its private key: mw secrets set MW_APP_PRIVATE_KEY

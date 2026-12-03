@@ -1,0 +1,7 @@
+---
+source: crates/millwright-adapters/src/app/tests.rs
+expression: say(&shared)
+---
+Manual github-actions.app.acme-web-factory Blocked
+  why: the app that the factory uses is not connected to this repository
+  help: ask the owner of the shared app to share the variable MW_APP_ID and the secret MW_APP_PRIVATE_KEY with this repository

@@ -11,6 +11,7 @@ pub mod factory;
 pub mod frontmatter;
 pub mod grammar;
 pub mod graph;
+pub mod identity;
 pub mod inherit;
 pub mod keys;
 pub mod layers;

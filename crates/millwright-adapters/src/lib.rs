@@ -1,6 +1,7 @@
 //! Provider adapters and GitHub HTTP/authentication client for millwright.
 
 pub mod actions;
+pub mod app;
 pub mod auth;
 pub mod capability;
 pub mod doctor;

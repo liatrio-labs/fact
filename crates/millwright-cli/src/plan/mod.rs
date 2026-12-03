@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use millwright_adapters::actions::Comparison;
+use millwright_adapters::app::{self, AppState};
 use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
 use millwright_adapters::http::block_on;
@@ -24,6 +25,7 @@ use millwright_adapters::plan::{InventoryError, Plan, compute, read_labels};
 use millwright_adapters::secrets::{self, Names};
 use millwright_config::discover::FACTORY_DIR;
 use millwright_config::graph::Graph;
+use millwright_config::identity::IdentityKind;
 use millwright_config::inherit::EffectiveAgent;
 use millwright_config::plan::{FactoryShape, LabelRole, LabelWant, StageMarker, authority_changes};
 use millwright_config::policy::RepoName;
@@ -53,6 +55,34 @@ const OFFLINE: u8 = 7;
 const CHANGES: u8 = 8;
 /// Exit code for a failure that is not covered above.
 const RUNTIME: u8 = 1;
+/// What the plan says about an app that it did not ask GitHub about.
+pub(crate) const UNVERIFIED_APP: &str = "  App not verified: GitHub is asked about the app only when MW_APP_PRIVATE_KEY holds its key (see `mw app show`).";
+
+/// The name of the environment variable that may hold the key of the app, as PEM or as the path
+/// of a PEM file. It is how a person lets `mw plan` and `mw app show` ask GitHub about an app:
+/// the key in the Actions secret cannot be read back.
+pub(crate) const APP_KEY_ENV: &str = "MW_APP_PRIVATE_KEY";
+
+/// What to read about the app, or `None` when the factory does not use one.
+pub(crate) fn app_check(shape: &FactoryShape, deps: &AuthDeps) -> Option<AppCheck> {
+    if shape.identity.kind != IdentityKind::GithubApp {
+        return None;
+    }
+    let key = deps.env.var(APP_KEY_ENV).and_then(|value| {
+        if value.contains("-----BEGIN") {
+            Some(value)
+        } else {
+            std::fs::read_to_string(value.trim()).ok()
+        }
+    });
+    let now = deps
+        .clock
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    Some(AppCheck { key, now })
+}
+
 /// What the plan says when the credential cannot read the names of the secrets.
 pub(crate) const UNCHECKED_SECRETS: &str =
     "  Secrets not checked: the credential cannot read the secrets of the repository.";
@@ -280,7 +310,13 @@ impl Session<'_> {
             }
         };
         let read_started = Instant::now();
-        let remote = read_remote(&client.client, self.repo, self.args.refresh_only);
+        let app_check = app_check(self.shape, self.deps);
+        let remote = read_remote(
+            &client.client,
+            self.repo,
+            self.args.refresh_only,
+            app_check.as_ref(),
+        );
         for line in client.traces() {
             output.hint(&line);
         }
@@ -535,12 +571,25 @@ pub(crate) struct Remote {
     /// The secret names the repository can use, or `None` when the credential cannot read them
     /// or the read was skipped.
     pub(crate) secrets: Option<Names>,
+    /// What was read about the factory GitHub App, or `None` when the factory does not use one
+    /// or the read was skipped.
+    pub(crate) app: Option<AppState>,
+    /// `owner/name`, for the texts of the app steps.
+    pub(crate) repository: String,
+}
+
+/// What to read about the app: the key to ask GitHub with, when the person provided one, and
+/// the time to sign with.
+pub(crate) struct AppCheck {
+    pub(crate) key: Option<String>,
+    pub(crate) now: u64,
 }
 
 pub(crate) fn read_remote(
     client: &GitHubClient,
     repo: &RepoName,
     refresh_only: bool,
+    app_check: Option<&AppCheck>,
 ) -> Result<Remote, (Box<Diagnostic>, u8)> {
     let outcome = block_on(async {
         let info: RepositoryInfo = client.repository(repo.owner(), repo.name()).await?;
@@ -563,6 +612,21 @@ pub(crate) fn read_remote(
         } else {
             secrets::names(client, repo.owner(), repo.name()).await?
         };
+        let app = match (app_check, refresh_only) {
+            (Some(check), false) => Some(
+                app::read(
+                    client,
+                    (repo.owner(), repo.name()),
+                    secrets
+                        .as_ref()
+                        .map(|names| names.has(app::APP_KEY_SECRET, None)),
+                    check.key.as_deref(),
+                    check.now,
+                )
+                .await?,
+            ),
+            _ => None,
+        };
         Ok::<_, InventoryError>(Remote {
             default_branch: info.default_branch,
             role: info.permissions,
@@ -570,6 +634,8 @@ pub(crate) fn read_remote(
             labels,
             files,
             secrets,
+            app,
+            repository: repo.to_string(),
         })
     });
     match outcome {
@@ -667,6 +733,8 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         agents: Vec::new(),
         runner: Vec::new(),
         reconcile_every_minutes: None,
+        identity: shape.identity.clone(),
+        app_permissions: std::collections::BTreeMap::new(),
         secrets: Vec::new(),
     }
 }
@@ -700,6 +768,18 @@ fn plan_of(
     merge(&mut plan, &local.comparison);
     if let Some(names) = &remote.secrets {
         let (changes, unchanged) = secrets::compare(&crate::secrets::needs(shape), names);
+        plan.changes.extend(changes);
+        plan.unchanged.extend(unchanged);
+    }
+    if let Some(state) = &remote.app {
+        let identity = app::Identity {
+            name: shape.identity.name.clone(),
+            uses_app: shape.identity.kind == IdentityKind::GithubApp,
+            mw_manages_app: shape.identity.mw_manages_app(),
+            shared: shape.identity.shared,
+        };
+        let (changes, unchanged) =
+            app::compare(&identity, &shape.app_permissions, state, &remote.repository);
         plan.changes.extend(changes);
         plan.unchanged.extend(unchanged);
     }

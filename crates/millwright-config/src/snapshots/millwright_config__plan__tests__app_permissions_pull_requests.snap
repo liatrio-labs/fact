@@ -1,0 +1,8 @@
+---
+source: crates/millwright-config/src/plan.rs
+expression: "permissions_of(&[(\"planner.md\", PLANNER), (\"coder.md\", CODER),\n(\"reviewer.md\", REVIEWER),])"
+---
+contents: write
+issues: write
+metadata: read
+pull_requests: write

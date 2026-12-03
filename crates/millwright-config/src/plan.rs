@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use crate::factory::FactoryFile;
 use crate::grammar::parse_duration;
 use crate::graph::{Edge, Graph, State};
+use crate::identity::{IdentityShape, Needs, identity};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
 use crate::references::{RefKind, RefScope, references};
@@ -192,6 +193,10 @@ pub struct FactoryShape {
     pub reconcile_every_minutes: Option<u32>,
     /// The secrets that agent files refer to, by name and scope, sorted by name.
     pub secrets: Vec<SecretNeed>,
+    /// The identity that `identities.github` asks for.
+    pub identity: IdentityShape,
+    /// What the factory needs from its GitHub App, by permission scope.
+    pub app_permissions: BTreeMap<String, String>,
 }
 
 /// A secret that agent files refer to as `{ secret: NAME }`.
@@ -288,6 +293,63 @@ pub fn shape(
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
+        identity: identity(entries, text_in(entries, &["name"]).as_deref()),
+        app_permissions: app_permissions(
+            &ordered,
+            stage_marker,
+            flag_in(entries, &["events", "forward"]),
+        ),
+    }
+}
+
+/// The permissions of the factory app: what the stages record, and what only the whole factory
+/// shows (the Projects field, the forwarding of signals, the logs of CI that a prompt reads).
+fn app_permissions(
+    agents: &[&EffectiveAgent],
+    stage_marker: StageMarker,
+    forwards: bool,
+) -> BTreeMap<String, String> {
+    let mut needs = Needs::default();
+    needs.require("metadata", "read");
+    needs.require("issues", "write");
+    needs.require("contents", "read");
+    if stage_marker == StageMarker::ProjectField {
+        needs.require("organization_projects", "write");
+    }
+    if forwards {
+        needs.require("actions", "write");
+    }
+    for agent in agents {
+        let shape = agent_shape(agent);
+        for pair in shape.prepare.iter().chain(&shape.finish) {
+            needs.require_pair(pair);
+        }
+        if reads_ci_logs(agent) {
+            needs.require("actions", "read");
+        }
+    }
+    needs.levels()
+}
+
+fn reads_ci_logs(agent: &EffectiveAgent) -> bool {
+    matches!(
+        setting_at(agent, &["context"]),
+        Some(Setting { value: Value::Plain(Plain::List(items)), .. })
+            if items.iter().any(|item| matches!(item, Plain::Text(text) if text == "ci-logs"))
+    )
+}
+
+fn flag_in(entries: &[Entry], path: &[&str]) -> bool {
+    let Some((first, rest)) = path.split_first() else {
+        return false;
+    };
+    let Some(entry) = entries.iter().find(|entry| entry.key.value == *first) else {
+        return false;
+    };
+    match (&entry.value.value, rest.is_empty()) {
+        (Node::Other(serde_json::Value::Bool(flag)), true) => *flag,
+        (Node::Map(inner), false) => flag_in(inner, rest),
+        _ => false,
     }
 }
 
@@ -1168,5 +1230,91 @@ mod tests {
         let changes = authority_changes(&before, &after);
         assert!(changes.iter().all(|change| change.before.is_none()));
         assert!(changes.iter().any(|change| change.agent == "coder"));
+    }
+
+    fn permissions_of(parts: &[(&str, &str)]) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for (scope, level) in &shape_of(parts).app_permissions {
+            let _ = writeln!(text, "{scope}: {level}");
+        }
+        text
+    }
+
+    const SOLO: &str = "---\ndescription: Answer.\nprovider: claude-code-action\ntrigger: intake\ntools: [Read]\noutputs:\n  comment: { max: 1 }\n---\nGo.\n";
+
+    #[test]
+    fn a_factory_that_only_comments_gets_no_pull_request_and_no_project_permission() {
+        insta::assert_snapshot!(
+            "app_permissions_comment_only",
+            permissions_of(&[("solo.md", SOLO)])
+        );
+    }
+
+    #[test]
+    fn a_factory_that_opens_and_reviews_pull_requests_gets_the_pull_request_permissions() {
+        insta::assert_snapshot!(
+            "app_permissions_pull_requests",
+            permissions_of(&[
+                ("planner.md", PLANNER),
+                ("coder.md", CODER),
+                ("reviewer.md", REVIEWER),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_set_status_hook_or_a_projects_field_needs_the_project_permission() {
+        let hooked = SOLO.replace(
+            "---\nGo.",
+            "hooks:\n  after:\n    - set-status: Done\n---\nGo.",
+        );
+        insta::assert_snapshot!(
+            "app_permissions_set_status",
+            permissions_of(&[("solo.md", &hooked)])
+        );
+        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  stage-marker: project-field\n---\nShared.\n";
+        insta::assert_snapshot!(
+            "app_permissions_project_field",
+            permissions_of(&[("_factory.md", factory), ("solo.md", SOLO)])
+        );
+    }
+
+    #[test]
+    fn ci_logs_and_the_ci_green_check_need_read_access_to_actions_and_checks() {
+        let reads = SOLO.replace(
+            "outputs:",
+            "context: [ci-logs]\nhooks:\n  after:\n    - check: ci-green\noutputs:",
+        );
+        insta::assert_snapshot!("app_permissions_ci", permissions_of(&[("solo.md", &reads)]));
+    }
+
+    #[test]
+    fn forwarding_signals_needs_write_access_to_actions() {
+        let factory = "---\nversion: 1\nname: acme\nevents:\n  forward: true\n---\nShared.\n";
+        insta::assert_snapshot!(
+            "app_permissions_forwarding",
+            permissions_of(&[("_factory.md", factory), ("solo.md", SOLO)])
+        );
+    }
+
+    #[test]
+    fn the_identity_defaults_to_an_app_named_after_the_factory() {
+        let factory = "---\nversion: 1\nname: acme-web\n---\nShared.\n";
+        let identity = shape_of(&[("_factory.md", factory), ("solo.md", SOLO)]).identity;
+        assert_eq!(identity.name, "acme-web-factory");
+        assert!(identity.mw_manages_app());
+    }
+
+    #[test]
+    fn existing_and_shared_apps_are_not_managed_by_mw() {
+        let factory = "---\nversion: 1\nname: acme\nidentities:\n  github:\n    kind: github-app\n    name: acme-factory\n    existing: true\n---\nShared.\n";
+        let identity = shape_of(&[("_factory.md", factory), ("solo.md", SOLO)]).identity;
+        assert!(identity.existing);
+        assert!(!identity.shared);
+        assert!(!identity.mw_manages_app());
+        let shared = factory.replace("existing: true", "existing: true\n    shared: true");
+        let identity = shape_of(&[("_factory.md", &shared), ("solo.md", SOLO)]).identity;
+        assert!(identity.shared && identity.existing);
     }
 }

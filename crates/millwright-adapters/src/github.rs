@@ -377,6 +377,17 @@ pub struct RepositoryInfo {
     /// Highest repository role granted to the active credential, when GitHub returns flags.
     #[serde(default, deserialize_with = "deserialize_role")]
     pub permissions: Option<RepoRole>,
+    /// The account that owns the repository, when GitHub returns it.
+    #[serde(default)]
+    pub owner: Option<RepositoryOwner>,
+}
+
+/// The owner of a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RepositoryOwner {
+    /// `User` or `Organization`.
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
 fn deserialize_role<'de, D>(deserializer: D) -> Result<Option<RepoRole>, D::Error>
@@ -486,6 +497,24 @@ impl GitHubClient {
             .trim_end_matches('/')
             .clone_into(&mut self.api_base_url);
         self
+    }
+
+    /// A client for the same API that acts with `token` instead, for example the JWT of a GitHub
+    /// App. It shares the transport, the clock, and the retry settings, and starts with fresh
+    /// statistics.
+    #[must_use]
+    pub fn with_token(&self, token: SecretString) -> Self {
+        Self {
+            api_base_url: self.api_base_url.clone(),
+            token,
+            transport: Arc::clone(&self.transport),
+            clock: Arc::clone(&self.clock),
+            sleeper: Arc::clone(&self.sleeper),
+            jitter: Arc::clone(&self.jitter),
+            retry: self.retry,
+            stats: Mutex::new(ClientStats::default()),
+            trace: self.trace.clone(),
+        }
     }
 
     /// Inject a clock for deterministic `Retry-After` HTTP-date calculations.
@@ -897,7 +926,7 @@ fn parse_scopes_header(header: &str) -> Vec<String> {
         .collect()
 }
 
-fn decode_json<T: DeserializeOwned>(
+pub(crate) fn decode_json<T: DeserializeOwned>(
     method: Method,
     path: &str,
     body: &str,

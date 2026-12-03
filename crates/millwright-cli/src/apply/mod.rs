@@ -227,7 +227,8 @@ impl Session<'_> {
         output: &mut Output<O, E>,
     ) -> Result<Remote, u8> {
         let started = Instant::now();
-        let remote = plan::read_remote(&client.client, self.repo, false);
+        let app_check = plan::app_check(self.shape, self.deps);
+        let remote = plan::read_remote(&client.client, self.repo, false, app_check.as_ref());
         for line in client.traces() {
             output.hint(&line);
         }

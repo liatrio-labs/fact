@@ -1,0 +1,7 @@
+---
+source: crates/millwright-adapters/src/app/tests.rs
+expression: say(&own)
+---
+Manual github-actions.app.acme-web-factory Blocked
+  why: the app `acme-factory` is not installed on acme/web
+  help: install it: https://github.com/apps/acme-factory/installations/new

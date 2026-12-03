@@ -1,0 +1,12 @@
+---
+source: crates/millwright-cli/src/app/tests.rs
+expression: run.out
+---
+GitHub App acme-quiet-factory (made by mw)
+  app id        4242 (variable MW_APP_ID)
+  private key   stored (secret MW_APP_PRIVATE_KEY)
+  installation  installed on acme/web
+  permissions
+    ! contents: read (not held)
+    ! issues: write (not held)
+    ✓ metadata: read

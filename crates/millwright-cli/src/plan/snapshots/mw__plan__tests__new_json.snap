@@ -644,6 +644,18 @@ expression: versionless(&out)
       "why": [
         "used by planner, coder, reviewer"
       ]
+    },
+    {
+      "action": "blocked",
+      "address": "github-actions.app.acme-web-factory",
+      "fields": [],
+      "help": [
+        "create it: mw app create"
+      ],
+      "reason": "blocked",
+      "why": [
+        "the factory app is not set up"
+      ]
     }
   ],
   "diagnostics": [],
@@ -689,7 +701,7 @@ expression: versionless(&out)
   "schema": "mw.plan/v1",
   "summary": {
     "adopt": 1,
-    "blocked": 1,
+    "blocked": 2,
     "create": 15,
     "delete": 0,
     "manual": 0,

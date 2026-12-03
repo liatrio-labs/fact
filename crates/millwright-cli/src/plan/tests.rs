@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anstream::{AutoStream, ColorChoice};
 use clap::Parser;
 use millwright_adapters::http::HttpTransport;
+use millwright_testkit::github::FakeGitHub;
 use millwright_testkit::http::ReplayTransport;
 
 use super::*;
@@ -80,6 +81,12 @@ fn plan_in(directory: &str, args: &[&str], deps: &AuthDeps) -> (u8, String, Stri
         }
     }
     (code, out, err)
+}
+
+fn repo() -> FakeGitHub {
+    let github = FakeGitHub::new("acme", "web");
+    github.set_up_app();
+    github
 }
 
 fn online(cassette: &str, args: &[&str], factory: &str) -> (u8, String, String) {
@@ -462,7 +469,6 @@ fn out_saves_the_plan_document_with_what_was_observed() {
 }
 
 mod secrets {
-    use millwright_testkit::github::FakeGitHub;
 
     use super::*;
 
@@ -477,7 +483,7 @@ mod secrets {
 
     #[test]
     fn a_missing_secret_is_a_blocked_row_with_the_command_that_fixes_it() {
-        let github = FakeGitHub::new("acme", "web");
+        let github = repo();
         let (code, out, _) = against(&github, &["--exit-code"]);
         assert_eq!(code, 8, "{out}");
         assert!(out.contains("  Variables and secrets\n"), "{out}");
@@ -499,7 +505,7 @@ mod secrets {
 
     #[test]
     fn an_existing_secret_is_not_in_the_plan() {
-        let github = FakeGitHub::new("acme", "web");
+        let github = repo();
         github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
         let (code, out, _) = against(&github, &[]);
         assert_eq!(code, 0, "{out}");
@@ -508,7 +514,7 @@ mod secrets {
 
     #[test]
     fn json_lists_the_missing_secret_as_a_blocked_change() {
-        let github = FakeGitHub::new("acme", "web");
+        let github = repo();
         let (_, out, _) = against(&github, &["--format", "json"]);
         let document: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
         let change = document["changes"]
@@ -526,7 +532,7 @@ mod secrets {
 
     #[test]
     fn a_credential_that_cannot_read_secrets_gets_a_note_and_no_rows() {
-        let github = FakeGitHub::new("acme", "web");
+        let github = repo();
         github.forbid_secret_names(true);
         let (_, out, err) = against(&github, &[]);
         assert!(!out.contains("secret"), "{out}");
@@ -535,7 +541,7 @@ mod secrets {
 
     #[test]
     fn a_secret_that_an_organization_shares_with_the_repository_counts() {
-        let github = FakeGitHub::new("acme", "web");
+        let github = repo();
         github.put_org_secret(
             "MW_ANTHROPIC_API_KEY",
             "a value",

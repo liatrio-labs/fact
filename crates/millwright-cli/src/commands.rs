@@ -1,5 +1,6 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
+use crate::app;
 use crate::apply;
 use crate::auth;
 use crate::cli::{Command, GlobalArgs};
@@ -36,6 +37,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Plan(args) => plan::run(args, global, output),
         Command::Apply(args) => apply::run(args, global, output),
         Command::Secrets(command) => secrets::run(command, global, output),
+        Command::App(command) => app::run(command, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -77,8 +79,6 @@ mod tests {
             ("retry 3", "retry"),
             ("cancel 3", "cancel"),
             ("destroy", "destroy"),
-            ("app create", "app create"),
-            ("app show", "app show"),
             ("app rotate-key", "app rotate-key"),
             ("completions bash", "completions"),
             ("run stage coder", "run stage"),

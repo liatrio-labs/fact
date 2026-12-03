@@ -3,6 +3,7 @@
 //! It provides fixture directories, an injected clock and ID source so that tests do not
 //! depend on time or randomness, and fakes for each provider kind (`docs/specs/0004-providers.md`).
 
+mod app;
 pub mod clock;
 pub mod conformance;
 pub mod fake;

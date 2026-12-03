@@ -1,0 +1,8 @@
+---
+source: crates/millwright-config/src/plan.rs
+expression: "permissions_of(&[(\"_factory.md\", factory), (\"solo.md\", SOLO)])"
+---
+contents: read
+issues: write
+metadata: read
+organization_projects: write

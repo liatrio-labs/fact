@@ -111,7 +111,9 @@ fn fake() -> FakeGitHub {
 }
 
 fn bare() -> FakeGitHub {
-    FakeGitHub::new("acme", "web")
+    let github = FakeGitHub::new("acme", "web");
+    github.set_up_app();
+    github
 }
 
 fn yes(args: &[&str], factory: &str, fake: &FakeGitHub) -> Run {

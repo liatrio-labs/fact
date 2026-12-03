@@ -168,6 +168,15 @@ registry! {
     MW0610 = "MW0610", Error, "a secret is referenced with different scopes",
         "Two references to one secret name ask for different places: for example `scope: repo` in one agent file and `scope: org` in another. `mw secrets set NAME` writes one secret, so it cannot satisfy both, and `mw plan` would go on reporting the other as missing. Give every reference to the name the same `scope`, or use two names.";
 
+    MW0611 = "MW0611", Error, "the pasted code cannot be used",
+        "`mw app create` waits for the code that GitHub returns after the person confirms the app. What was pasted is not a code, or it is a link whose `state` value is not the one of this run, so it did not come from the link that mw printed. Run `mw app create --headless` again and paste the code, or the whole address of the page that GitHub sent you to. The code works once and expires one hour after GitHub issues it.";
+
+    MW0612 = "MW0612", Error, "GitHub did not create the app from the code",
+        "`POST /app-manifests/{code}/conversions` failed. The code is single-use and expires one hour after GitHub issues it, so a second try with the same code fails. Run `mw app create` again to get a new one. If the app was created in the browser but mw stopped before it stored the key, delete that app in its settings and create it again: GitHub shows the key only once.";
+
+    MW0613 = "MW0613", Error, "this factory does not create its own app",
+        "`mw app create` makes the GitHub App that `identities.github` asks for. It does not apply when the factory uses an app that exists (`existing: true`), an app that another team owns (`shared: true`), or the job's own token (`kind: actions-token`). Use `mw app show` to see what the factory needs from the app. A platform team creates a shared app once with `mw app create --shared --org <org>`.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

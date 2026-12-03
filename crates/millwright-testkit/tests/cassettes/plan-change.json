@@ -130,6 +130,16 @@
         "status": 200,
         "body": "{\"total_count\":0,\"secrets\":[]}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/variables/MW_APP_ID"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
     }
   ]
 }
