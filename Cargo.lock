@@ -1778,6 +1778,7 @@ dependencies = [
  "millwright-diag",
  "millwright-run",
  "millwright-testkit",
+ "minijinja",
  "predicates",
  "proptest",
  "serde",

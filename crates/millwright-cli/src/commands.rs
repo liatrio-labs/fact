@@ -14,6 +14,7 @@ use crate::plan;
 use crate::schema;
 use crate::secrets;
 use crate::signal;
+use crate::stage;
 use crate::status;
 use crate::validate;
 use std::io::Write;
@@ -44,6 +45,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Status(args) => status::run(args, global, output),
         Command::Retry(args) => control::run(Verb::Retry, args, global, output),
         Command::Cancel(args) => control::run(Verb::Cancel, args, global, output),
+        Command::Run(RunCommand::Stage(args)) => stage::run(args, global, output),
         Command::Run(RunCommand::Signal(args)) => signal::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
@@ -85,7 +87,6 @@ mod tests {
             ("destroy", "destroy"),
             ("app rotate-key", "app rotate-key"),
             ("completions bash", "completions"),
-            ("run stage coder", "run stage"),
             ("reconcile", "reconcile"),
             ("self update", "self update"),
         ];

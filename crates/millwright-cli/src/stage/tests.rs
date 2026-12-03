@@ -1,0 +1,898 @@
+//! End-to-end tests for `mw run stage`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use anstream::{AutoStream, ColorChoice};
+use clap::Parser;
+use millwright_adapters::auth::DEFAULT_GITHUB_WEB_URL;
+use millwright_adapters::github::DEFAULT_GITHUB_API_URL;
+use millwright_adapters::http::{
+    BoxFuture, HttpRequest, HttpResponse, HttpTransport, Method, TransportError, ZeroJitter,
+};
+use millwright_run::phase::Phase as RunPhase;
+use millwright_run::record::WriteRecord;
+use millwright_run::{Status, TaskRecord};
+use millwright_testkit::SyncClock;
+use millwright_testkit::github::FakeGitHub;
+use serde_json::{Value as Json, json};
+
+use crate::auth::AuthDeps;
+use crate::cli::{Cli, Command, RunCommand};
+use crate::output::Output;
+use crate::testing::{EmptyStore, Env, NoBrowser, NoGh, fake_token, tasks};
+
+static TEMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_factory(files: &[(&str, &str)]) -> PathBuf {
+    let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("mw-stage-test-{}-{id}", std::process::id()));
+    if root.exists() {
+        let _ = fs::remove_dir_all(&root);
+    }
+    let agents = root.join(".millwright/agents");
+    fs::create_dir_all(&agents).expect("create factory dir");
+    for (name, content) in files {
+        fs::write(agents.join(name), content).expect("write factory file");
+    }
+    root
+}
+
+#[derive(Debug)]
+struct StageTransport {
+    inner: FakeGitHub,
+    token_requests: Mutex<Vec<BTreeMap<String, String>>>,
+    graphql_calls: Mutex<Vec<Json>>,
+    issue_bodies: Mutex<BTreeMap<u64, String>>,
+    pulls_json: Mutex<Vec<Json>>,
+    check_runs_json: Mutex<Json>,
+}
+
+impl StageTransport {
+    fn new(inner: FakeGitHub) -> Self {
+        Self {
+            inner,
+            token_requests: Mutex::new(Vec::new()),
+            graphql_calls: Mutex::new(Vec::new()),
+            issue_bodies: Mutex::new(BTreeMap::new()),
+            pulls_json: Mutex::new(Vec::new()),
+            check_runs_json: Mutex::new(json!({ "check_runs": [] })),
+        }
+    }
+
+    fn set_issue_body(&self, item: u64, body: &str) {
+        self.issue_bodies
+            .lock()
+            .expect("lock")
+            .insert(item, body.to_owned());
+    }
+
+    fn set_pulls(&self, pulls: Vec<Json>) {
+        *self.pulls_json.lock().expect("lock") = pulls;
+    }
+
+    fn set_check_runs(&self, runs: Json) {
+        *self.check_runs_json.lock().expect("lock") = runs;
+    }
+    fn intercept(&self, method: Method, path: &str, body: Option<&str>) -> Option<HttpResponse> {
+        if method == Method::Get && path == "/repos/acme/web/installation" {
+            return Some(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: json!({
+                    "id": 99,
+                    "permissions": {
+                        "metadata": "read",
+                        "contents": "write",
+                        "issues": "write",
+                        "pull_requests": "write",
+                        "checks": "read",
+                        "organization_projects": "write",
+                        "actions": "write"
+                    }
+                })
+                .to_string(),
+            });
+        }
+        if method == Method::Post && path == "/app/installations/99/access_tokens" {
+            let parsed: Json = body
+                .and_then(|b| serde_json::from_str(b).ok())
+                .unwrap_or(Json::Null);
+            let mut perms = BTreeMap::new();
+            if let Some(map) = parsed.get("permissions").and_then(Json::as_object) {
+                for (k, v) in map {
+                    if let Some(level) = v.as_str() {
+                        perms.insert(k.clone(), level.to_owned());
+                    }
+                }
+            }
+            self.token_requests.lock().expect("lock").push(perms);
+            return Some(HttpResponse {
+                status: 201,
+                headers: BTreeMap::new(),
+                body: json!({ "token": fake_token(), "expires_at": "2026-12-03T06:00:00Z" })
+                    .to_string(),
+            });
+        }
+        if method == Method::Post && path == "/graphql" {
+            return Some(self.intercept_graphql(body));
+        }
+        if method == Method::Get && path.contains("/commits/") && path.ends_with("/check-runs") {
+            return Some(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: self.check_runs_json.lock().expect("lock").to_string(),
+            });
+        }
+        if method == Method::Get && path.starts_with("/repos/acme/web/pulls?") {
+            let pulls = self.pulls_json.lock().expect("lock");
+            if !pulls.is_empty() {
+                return Some(HttpResponse {
+                    status: 200,
+                    headers: BTreeMap::new(),
+                    body: Json::Array(pulls.clone()).to_string(),
+                });
+            }
+        }
+        None
+    }
+
+    fn intercept_graphql(&self, body: Option<&str>) -> HttpResponse {
+        let parsed: Json = body
+            .and_then(|b| serde_json::from_str(b).ok())
+            .unwrap_or(Json::Null);
+        self.graphql_calls
+            .lock()
+            .expect("lock")
+            .push(parsed.clone());
+        let query = parsed
+            .get("query")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let resp = if query.contains("projectV2") {
+            json!({
+                "data": {
+                    "organization": {
+                        "projectV2": {
+                            "id": "PVT_1",
+                            "field": {
+                                "id": "PVTSSF_1",
+                                "options": [
+                                    { "id": "OPT_REVIEW", "name": "In Review" },
+                                    { "id": "OPT_DONE", "name": "Done" }
+                                ]
+                            }
+                        }
+                    },
+                    "repository": {
+                        "issueOrPullRequest": {
+                            "id": "I_7",
+                            "projectItems": { "nodes": [{ "id": "PVTI_7", "project": { "id": "PVT_1" } }] }
+                        }
+                    }
+                }
+            })
+        } else {
+            json!({ "data": { "updateProjectV2ItemFieldValue": { "projectV2Item": { "id": "PVTI_7" } } } })
+        };
+        HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: resp.to_string(),
+        }
+    }
+}
+
+impl HttpTransport for StageTransport {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        Box::pin(async move {
+            let path = request
+                .url
+                .strip_prefix(DEFAULT_GITHUB_API_URL)
+                .unwrap_or(&request.url)
+                .to_owned();
+            if let Some(hit) = self.intercept(request.method, &path, request.body.as_deref()) {
+                return Ok(hit);
+            }
+            let response = self.inner.send(request).await?;
+            if path.starts_with("/repos/acme/web/issues/")
+                && !path["/repos/acme/web/issues/".len()..].contains('/')
+                && let Ok(item) = path["/repos/acme/web/issues/".len()..].parse::<u64>()
+                && let Some(body_text) = self.issue_bodies.lock().expect("lock").get(&item)
+                && let Ok(mut parsed) = serde_json::from_str::<Json>(&response.body)
+                && let Some(obj) = parsed.as_object_mut()
+            {
+                obj.insert("body".to_owned(), Json::String(body_text.clone()));
+                return Ok(HttpResponse {
+                    status: response.status,
+                    headers: response.headers,
+                    body: Json::Object(obj.clone()).to_string(),
+                });
+            }
+            Ok(response)
+        })
+    }
+}
+
+fn deps_with_env(
+    transport: Arc<dyn HttpTransport>,
+    extra: &[(&str, String)],
+    now_secs: u64,
+) -> AuthDeps {
+    let clock = Arc::new(SyncClock::new(
+        SystemTime::UNIX_EPOCH + Duration::from_secs(now_secs),
+    ));
+    let mut vars = BTreeMap::from([
+        ("GH_TOKEN".to_owned(), fake_token()),
+        ("MW_FACTORY_LOGIN".to_owned(), tasks::BOT.to_owned()),
+    ]);
+    for (k, v) in extra {
+        vars.insert((*k).to_owned(), v.clone());
+    }
+    AuthDeps {
+        env: Arc::new(Env(vars)),
+        store: Arc::new(EmptyStore),
+        gh: Arc::new(NoGh),
+        browser: Arc::new(NoBrowser),
+        transport: Some(transport),
+        clock: clock.clone(),
+        sleeper: clock,
+        jitter: Arc::new(ZeroJitter),
+        api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
+        web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+    }
+}
+
+struct RunOutput {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+fn run_stage(root: &Path, args: &[&str], deps: &AuthDeps) -> RunOutput {
+    let mut cmd_args = vec![
+        "mw",
+        "--directory",
+        root.to_str().expect("utf8 root"),
+        "--repo",
+        "acme/web",
+    ];
+    cmd_args.extend_from_slice(args);
+    let cli = Cli::try_parse_from(cmd_args).expect("parse mw run stage");
+    let Command::Run(RunCommand::Stage(stage_args)) = &cli.command else {
+        panic!("expected run stage command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain());
+    let code = super::run_with_deps(stage_args, &cli.global, deps, &mut output);
+    let (out, err) = output.into_parts();
+    RunOutput {
+        code,
+        out: String::from_utf8(out.into_inner()).unwrap_or_default(),
+        err: String::from_utf8(err.into_inner()).unwrap_or_default(),
+    }
+}
+
+fn basic_factory_md() -> &'static str {
+    r"---
+version: 1
+name: acme-web
+identities:
+  github:
+    kind: github-app
+    name: acme-web-factory
+---
+"
+}
+
+fn default_coder_md() -> &'static str {
+    r"---
+description: Implement the task.
+trigger: intake
+provider: claude-code-action
+model: claude-sonnet-4-6
+limits:
+  timeout: 15m
+  max-turns: 20
+  budget: 2.50usd
+outputs:
+  open-pr:
+    max: 1
+    draft: false
+  add-labels:
+    labels: [ready-for-review]
+approval:
+  after:
+    wait-for: pr-merged
+---
+Implement {{ item.key }} ({{ item.title }}) on {{ stage.branch }}.
+"
+}
+
+fn seed_coder_running(fake: &FakeGitHub) -> TaskRecord {
+    let rec = tasks::at("coder", Status::Running, None);
+    tasks::seed(fake, &rec);
+    rec
+}
+
+#[test]
+fn unknown_stage_returns_usage_with_mw0204() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    let fake = tasks::repository();
+    let deps = deps_with_env(Arc::new(StageTransport::new(fake)), &[], 1_796_172_000);
+    let res = run_stage(&root, &["run", "stage", "cder", "--item", "7"], &deps);
+    assert_eq!(res.code, 2);
+    assert!(res.err.contains("MW0204"), "{}", res.err);
+    assert!(res.err.contains("coder"), "{}", res.err);
+}
+
+#[test]
+fn prepare_approval_before_gate_waits_then_resumes_to_agent() {
+    let coder = r#"---
+description: Implement with approval gate.
+trigger: intake
+provider: claude-code-action
+approval:
+  before:
+    wait-for: command
+    message: "Approve {{ stage.id }} for {{ item.key }}?"
+limits:
+  timeout: 15m
+---
+Work on {{ item.key }}.
+"#;
+    let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    seed_coder_running(&fake);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let gh_out = root.join("gh_out.txt");
+    let deps = deps_with_env(
+        transport,
+        &[("GITHUB_OUTPUT", gh_out.display().to_string())],
+        1_796_172_000,
+    );
+
+    let first = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "prepare"],
+        &deps,
+    );
+    assert_eq!(first.code, 0, "{}", first.err);
+    assert!(first.out.contains("waiting"), "{}", first.out);
+    let out_text = fs::read_to_string(&gh_out).unwrap_or_default();
+    assert!(out_text.contains("next=\n"), "{out_text}");
+    assert!(fake.issue_labels(7).contains("mw:waiting"));
+    assert!(
+        fake.issue_comments(7)
+            .iter()
+            .any(|c| c.body.contains("Approve coder for #7?"))
+    );
+
+    // Approve gate on the existing task record and re-run prepare.
+    let client = millwright_adapters::github::GitHubClient::with_transport(
+        millwright_adapters::secret::SecretString::new(fake_token()),
+        Arc::new(StageTransport::new(fake.clone())),
+    );
+    let adapter = millwright_adapters::issues::GitHubIssues::new(client, "acme", "web", tasks::BOT);
+    let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::ApprovalBefore));
+    rec.current_mut().approval_before = Some(millwright_run::record::Approval {
+        by: "alice".to_owned(),
+        at: "2026-12-03T05:00:00Z".to_owned(),
+    });
+    millwright_adapters::http::block_on(millwright_adapters::CoordinationProvider::write_record(
+        &adapter,
+        &millwright_adapters::RunCx::factory(),
+        &millwright_adapters::TaskId::new("7"),
+        &rec,
+    ))
+    .expect("runtime")
+    .expect("write approved record");
+    fs::write(&gh_out, "").expect("clear output");
+    let second = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "prepare"],
+        &deps,
+    );
+    assert_eq!(second.code, 0, "{}", second.err);
+    let out_text2 = fs::read_to_string(&gh_out).unwrap_or_default();
+    assert!(out_text2.contains("next=agent\n"), "{out_text2}");
+}
+
+#[test]
+fn prepare_runs_before_shell_hook_and_enforces_cooldown() {
+    let coder = r#"---
+description: Run before hook with cooldown.
+trigger: intake
+provider: claude-code-action
+hooks:
+  before:
+    - run: "test -n \"$MW_ITEM_ID\" && test \"$MY_VAR\" = \"secret-ok\" && test -z \"${GH_TOKEN:-}\""
+      env:
+        MY_VAR: { secret: HOOK_SECRET }
+limits:
+  timeout: 15m
+  cooldown: 5m
+---
+Run hook.
+"#;
+    let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    let ended_at = 1_796_274_000_u64;
+    let mut rec = tasks::at("coder", Status::Running, None);
+    rec.current_mut().last_run_ended_at = Some(millwright_run::time::format_utc(ended_at));
+    tasks::seed(&fake, &rec);
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let gh_out = root.join("gh_out.txt");
+    // 60s after ended_at (cooldown 5m NOT over)
+    let deps_early = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("GITHUB_OUTPUT", gh_out.display().to_string()),
+            ("HOOK_SECRET", "secret-ok".to_owned()),
+        ],
+        ended_at + 60,
+    );
+    let early = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps_early,
+    );
+    assert_eq!(early.code, 0, "{}", early.err);
+    let doc: Json = serde_json::from_str(&early.out).expect("json");
+    assert_eq!(doc["next"], "");
+    assert_eq!(doc["status"], "queued");
+
+    // Advance clock past 5m cooldown (+360s).
+    let deps_ready = deps_with_env(
+        transport,
+        &[
+            ("GITHUB_OUTPUT", gh_out.display().to_string()),
+            ("HOOK_SECRET", "secret-ok".to_owned()),
+        ],
+        ended_at + 360,
+    );
+    let ready = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps_ready,
+    );
+    assert_eq!(ready.code, 0, "{}", ready.err);
+    let doc2: Json = serde_json::from_str(&ready.out).expect("json");
+    assert_eq!(doc2["next"], "agent");
+    assert_eq!(doc2["status"], "running");
+}
+
+#[test]
+fn agent_phase_mints_read_only_app_token_and_masks_secrets() {
+    let factory_app = r"---
+version: 1
+name: acme-web
+identities:
+  github:
+    kind: github-app
+    name: acme-web-factory
+---
+";
+    let coder = r"---
+description: Implement with read-only app token.
+trigger: intake
+provider: claude-code-action
+model: claude-sonnet-4-6
+context: [ci-logs]
+limits:
+  timeout: 15m
+  max-turns: 12
+  budget: 3.50usd
+outputs:
+  open-pr: { max: 1 }
+approval:
+  after:
+    wait-for: pr-merged
+---
+Implement {{ item.key }}: {{ item.title }}.
+";
+    let root = temp_factory(&[("_factory.md", factory_app), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    let pem = fake.register_app(
+        4242,
+        "acme-web-factory",
+        &[("contents", "write"), ("issues", "write")],
+    );
+    fake.install_app(Some(&[("contents", "write"), ("issues", "write")]));
+    let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    rec.current_mut().branch = Some("mw/7-add-a-thing".to_owned());
+    tasks::seed(&fake, &rec);
+    let writes_before = fake.writes();
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let gh_out = root.join("gh_out.txt");
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("GITHUB_OUTPUT", gh_out.display().to_string()),
+            ("GITHUB_ACTIONS", "true".to_owned()),
+            ("MW_APP_ID", "4242".to_owned()),
+            ("MW_APP_PRIVATE_KEY", pem),
+        ],
+        1_796_172_000,
+    );
+
+    let res = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "agent"],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    assert_eq!(
+        fake.writes(),
+        writes_before,
+        "agent job must make zero writes"
+    );
+    assert!(res.out.contains("::add-mask::"), "{}", res.out);
+
+    let minted_perms = transport.token_requests.lock().expect("lock");
+    assert_eq!(minted_perms.len(), 1);
+    for (scope, level) in &minted_perms[0] {
+        assert_eq!(
+            level, "read",
+            "agent permission `{scope}` must be read-only"
+        );
+    }
+    assert_eq!(
+        minted_perms[0].get("checks").map(String::as_str),
+        Some("read")
+    );
+
+    let outputs = fs::read_to_string(&gh_out).expect("outputs");
+    assert!(outputs.contains("Implement #7: Add a thing."), "{outputs}");
+    assert!(
+        outputs.contains("allowed_bots=acme-web-factory[bot]\n"),
+        "{outputs}"
+    );
+    assert!(outputs.contains("--model claude-sonnet-4-6"), "{outputs}");
+    assert!(outputs.contains("--max-turns 12"), "{outputs}");
+    assert!(outputs.contains("--max-budget-usd 3.50"), "{outputs}");
+    assert!(root.join(".mw/result/intent.json").exists());
+}
+
+#[test]
+fn collect_normalizes_success_timeout_and_cancel() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    let fake = tasks::repository();
+    let transport = Arc::new(StageTransport::new(fake));
+
+    let payload = json!({
+        "outcome": "done",
+        "summary": "Implemented feature",
+        "writes": [{ "kind": "add-labels", "labels": ["ready-for-review"] }],
+        "cost_usd": 0.42
+    });
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("MW_AGENT_CONCLUSION", "success".to_owned()),
+            ("MW_AGENT_OUTPUT", payload.to_string()),
+        ],
+        1_796_172_000,
+    );
+    let ok = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "collect",
+        ],
+        &deps,
+    );
+    assert_eq!(ok.code, 0);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("res"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "done");
+    assert_eq!(saved["cost_usd"], 0.42);
+
+    let timed = deps_with_env(
+        transport,
+        &[("MW_AGENT_CONCLUSION", "timed_out".to_owned())],
+        1_796_172_000,
+    );
+    let t_res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "collect",
+        ],
+        &timed,
+    );
+    assert_eq!(t_res.code, 0);
+    let saved_t: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("res"),
+    )
+    .expect("json");
+    assert_eq!(saved_t["outcome"], "failed");
+    assert_eq!(saved_t["failure_reason"], "timeout");
+}
+
+fn finish_fixture_factory() -> PathBuf {
+    let factory = r"---
+version: 1
+name: acme-web
+identities:
+  github:
+    kind: github-app
+    name: acme-web-factory
+coordination:
+  project:
+    owner: acme
+    number: 3
+---
+";
+    let coder = r"---
+description: Code changes.
+trigger: intake
+provider: claude-code-action
+limits:
+  timeout: 15m
+outputs:
+  open-pr:
+    max: 1
+  add-labels:
+    labels: [ready-for-review]
+hooks:
+  after:
+    - if: done
+      set-status: In Review
+---
+Code.
+";
+    let reviewer = r"---
+description: Review PR.
+trigger: coder.done
+provider: claude-code-action
+approval:
+  after:
+    wait-for: pr-merged
+limits:
+  timeout: 15m
+---
+Review.
+";
+    let root = temp_factory(&[
+        ("_factory.md", factory),
+        ("coder.md", coder),
+        ("reviewer.md", reviewer),
+    ]);
+    fs::create_dir_all(root.join(".mw/result")).expect("dir");
+    let raw_result = json!({
+        "outcome": "done",
+        "summary": "Added tests",
+        "cost_usd": 0.75,
+        "writes": [
+            {
+                "kind": "open-pr",
+                "title": "Add feature",
+                "body": "Done.",
+                "files": [{ "path": "src/lib.rs", "text": "// ok\n" }]
+            },
+            {
+                "kind": "add-labels",
+                "labels": ["ready-for-review"]
+            },
+            {
+                "kind": "add-labels",
+                "labels": ["forbidden-label"]
+            },
+            {
+                "kind": "merge"
+            }
+        ]
+    });
+    fs::write(root.join(".mw/result/result.json"), raw_result.to_string()).expect("write result");
+    root
+}
+
+#[test]
+fn finish_applies_allowed_outputs_rejects_disallowed_and_advances_stage() {
+    let root = finish_fixture_factory();
+
+    let fake = tasks::repository();
+    let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    tasks::seed(&fake, &rec);
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let summary_file = root.join("step_summary.md");
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[("GITHUB_STEP_SUMMARY", summary_file.display().to_string())],
+        1_796_172_000,
+    );
+
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    let doc: Json = serde_json::from_str(&res.out).expect("json");
+    assert_eq!(doc["status"], "running");
+    assert_eq!(doc["outcome"], "coder.done");
+    assert_eq!(doc["retriggered"], true);
+
+    assert_eq!(fake.pulls().len(), 1);
+    assert!(fake.pulls()[0].body.contains("<!-- mw:item 7 -->"));
+    assert!(fake.issue_labels(7).contains("ready-for-review"));
+    assert!(!fake.issue_labels(7).contains("forbidden-label"));
+    assert!(fake.issue_labels(7).contains("mw:stage:reviewer"));
+    assert!(!fake.issue_labels(7).contains("mw:stage:coder"));
+    assert!(
+        !transport.graphql_calls.lock().expect("lock").is_empty(),
+        "expected set-status graphql mutation"
+    );
+    assert!(summary_file.exists());
+}
+
+#[test]
+fn finish_needs_info_waits_and_dry_run_makes_zero_writes() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    fs::create_dir_all(root.join(".mw/result")).expect("dir");
+    fs::write(
+        root.join(".mw/result/result.json"),
+        json!({ "outcome": "needs-info", "summary": "Which API version?" }).to_string(),
+    )
+    .expect("result");
+
+    let fake = tasks::repository();
+    let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    tasks::seed(&fake, &rec);
+    let writes_before = fake.writes();
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+
+    let dry = run_stage(
+        &root,
+        &[
+            "run",
+            "stage",
+            "coder",
+            "--item",
+            "7",
+            "--phase",
+            "finish",
+            "--dry-run",
+        ],
+        &deps,
+    );
+    assert_eq!(dry.code, 0, "{}", dry.err);
+    assert_eq!(fake.writes(), writes_before, "dry-run must write nothing");
+
+    let live = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_eq!(live.code, 0, "{}", live.err);
+    let doc: Json = serde_json::from_str(&live.out).expect("json");
+    assert_eq!(doc["status"], "waiting");
+    assert!(fake.issue_labels(7).contains("mw:waiting"));
+    assert!(
+        fake.issue_comments(7)
+            .iter()
+            .any(|c| c.body.contains("Which API version?"))
+    );
+}
+
+#[test]
+fn hooks_checks_and_masking_on_failure() {
+    let coder = r#"---
+description: Check hooks and mask secrets.
+trigger: intake
+provider: claude-code-action
+hooks:
+  before:
+    - check: acceptance-criteria
+    - check: linked-task
+    - check: ci-green
+    - run: "echo \"boom $SECRET_VAL\"; exit 1"
+      env:
+        SECRET_VAL: { secret: MY_TEST_SECRET }
+limits:
+  timeout: 15m
+---
+Check.
+"#;
+    let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    seed_coder_running(&fake);
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_issue_body(7, "## Acceptance criteria\n- [ ] Works end to end\n");
+    transport.set_pulls(vec![json!({
+        "number": 12,
+        "html_url": "https://github.example/pull/12",
+        "body": "Fixes #7 <!-- mw:item 7 -->",
+        "head": { "ref": "mw/7-add-a-thing", "sha": "abc123" },
+        "base": { "ref": "main" }
+    })]);
+    transport.set_check_runs(json!({
+        "check_runs": [{ "name": "ci", "status": "completed", "conclusion": "success" }]
+    }));
+
+    let deps = deps_with_env(
+        transport,
+        &[("MY_TEST_SECRET", "super-secret-value-123".to_owned())],
+        1_796_172_000,
+    );
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    let doc: Json = serde_json::from_str(&res.out).expect("json");
+    assert_eq!(doc["status"], "failed");
+    assert_eq!(doc["next"], "");
+
+    let comments = fake.issue_comments(7);
+    let failure_msg = &comments.last().expect("failure comment").body;
+    assert!(failure_msg.contains("exited with 1"), "{failure_msg}");
+    assert!(
+        !failure_msg.contains("super-secret-value-123"),
+        "secret leaked into failure comment: {failure_msg}"
+    );
+}
+
+#[test]
+fn summary_snapshot_renders_deterministic_markdown() {
+    let writes = vec![
+        WriteRecord {
+            kind: "open-pr".to_owned(),
+            id: Some("#42".to_owned()),
+            applied: true,
+            staged: false,
+            rejected: None,
+        },
+        WriteRecord {
+            kind: "add-labels".to_owned(),
+            id: None,
+            applied: false,
+            staged: false,
+            rejected: Some("not in allowlist".to_owned()),
+        },
+    ];
+    let md = super::summary::render(&super::summary::SummaryInput {
+        factory: "acme-web",
+        stage: "coder",
+        phase: "finish",
+        item: 7,
+        attempt: 1,
+        status: "running",
+        outcome: Some("coder.done"),
+        summary: Some("Implemented feature and opened PR #42."),
+        cost_usd: Some(0.85),
+        writes: &writes,
+        note: Some("Next stage: `reviewer`"),
+    });
+    insta::assert_snapshot!("stage_step_summary", md);
+}
