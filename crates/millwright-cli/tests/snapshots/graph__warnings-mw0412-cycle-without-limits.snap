@@ -146,7 +146,7 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has an agent with
 $ mw graph --format json --settings  (exit 0)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.21",
+  "mw_version": "0.0.22",
   "directory": ".millwright/agents",
   "stages": [
     {

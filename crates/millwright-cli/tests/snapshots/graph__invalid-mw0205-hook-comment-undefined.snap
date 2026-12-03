@@ -67,7 +67,7 @@ error[MW0205]: `stage.name` is not defined in `hooks.after[0].comment`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.21",
+  "mw_version": "0.0.22",
   "directory": ".millwright/agents",
   "stages": [
     {

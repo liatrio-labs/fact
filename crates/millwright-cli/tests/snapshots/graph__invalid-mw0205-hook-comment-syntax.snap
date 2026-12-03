@@ -70,7 +70,7 @@ error[MW0205]: `hooks.after[0].comment` does not compile
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.21",
+  "mw_version": "0.0.22",
   "directory": ".millwright/agents",
   "stages": [
     {

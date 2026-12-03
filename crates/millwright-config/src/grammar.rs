@@ -34,6 +34,12 @@ pub struct Amount {
 }
 
 impl Amount {
+    /// An amount from a number of cents.
+    #[must_use]
+    pub const fn from_cents(cents: u64) -> Amount {
+        Amount { cents }
+    }
+
     /// The amount in cents.
     #[must_use]
     pub const fn cents(self) -> u64 {
