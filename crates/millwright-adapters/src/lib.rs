@@ -17,6 +17,7 @@ pub mod outputs;
 pub mod plan;
 pub mod provider;
 pub mod pull;
+pub mod repository;
 pub mod secret;
 pub mod secrets;
 
@@ -43,4 +44,5 @@ pub use model::*;
 pub use provider::{
     AgentProvider, CoordinationProvider, EventProvider, Provider, Reconcile, RepositoryProvider,
 };
+pub use repository::GitHubRepository;
 pub use secret::{SecretString, scrub_secrets};
