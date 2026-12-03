@@ -643,3 +643,25 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_new_attempt_of_a_looped_stage_starts_with_no_writes() {
+    let mut finished = running("coder");
+    finished.phase = None;
+    finished.attempt = 2;
+    let current = finished.current_mut();
+    current.attempts = 1;
+    current.outcome = Some("changes-requested".to_owned());
+    current.writes.push(WriteRecord {
+        kind: "comment".to_owned(),
+        id: Some("2291".to_owned()),
+        applied: true,
+        staged: false,
+        rejected: None,
+    });
+
+    let next = begin_hooks_before(&finished, NOW).expect("second attempt starts");
+
+    assert_eq!(next.attempt, 2);
+    assert_eq!(next.stages["coder"].writes.len(), 0);
+}

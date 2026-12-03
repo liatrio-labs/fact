@@ -395,6 +395,7 @@ pub fn begin_hooks_before(
     let prev_attempts = current.attempts;
     if fresh_attempt {
         current.outcome = None;
+        current.writes.clear();
         current.approval_after = None;
         if resuming_needs_info || prev_attempts < attempt {
             current.approval_before = None;
