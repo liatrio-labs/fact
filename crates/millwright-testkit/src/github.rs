@@ -866,7 +866,6 @@ fn route(
         (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
             workflow_run(state, method, &other["/actions/runs/".len()..])
         }
-        }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state
                 .app
@@ -885,10 +884,12 @@ fn workflow_run(state: &mut State, method: Method, rest: &str) -> HttpResponse {
     let (id, cancel) = rest
         .strip_suffix("/cancel")
         .map_or((rest, false), |id| (id, true));
-    if matches!(method, Method::Get) && !cancel {
-        if let Some(path) = state.run_paths.get(id) {
-            return reply(200, &json!({ "path": format!("{path}@refs/heads/main") }));
-        }
+    if let Some(path) = state
+        .run_paths
+        .get(id)
+        .filter(|_| matches!(method, Method::Get) && !cancel)
+    {
+        return reply(200, &json!({ "path": format!("{path}@refs/heads/main") }));
     }
     let Some((status, conclusion)) = state.runs.get_mut(id) else {
         return not_found();
