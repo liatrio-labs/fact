@@ -15,7 +15,7 @@ use millwright_run::record::TaskRecord;
 use serde_json::Value as Json;
 
 use super::hooks::mentions_item;
-use super::{PhaseRunArgs, StageEnv, StageError, prompt, read_prompt_body};
+use super::{PhaseRunArgs, StageEnv, StageError, read_prompt_body};
 
 pub(super) fn is_automation(ctx: &PhaseRunArgs<'_>) -> bool {
     ctx.agent_shape.automation
@@ -23,12 +23,10 @@ pub(super) fn is_automation(ctx: &PhaseRunArgs<'_>) -> bool {
 
 pub(super) fn expected_digest(ctx: &PhaseRunArgs<'_>) -> Result<String, StageError> {
     let body = read_prompt_body(ctx)?;
-    let rendered = prompt::render_static(
+    let rendered = crate::automation::render_static(
         &body,
         ctx.shape.name.as_deref().unwrap_or("factory"),
-        &ctx.args.id,
-        &ctx.agent_shape.description,
-        &ctx.agent_shape.intent,
+        ctx.agent_shape,
     )
     .map_err(|error| {
         StageError::Runtime(format!(
