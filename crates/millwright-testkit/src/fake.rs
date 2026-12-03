@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, CapabilitySet, Change,
@@ -22,6 +23,7 @@ use millwright_adapters::{
     RunRef, RunStatus, Stage, StageMarker, Task, TaskContext, TaskId, TaskRecord, TaskSummary,
     Trust, WriteAccess,
 };
+use millwright_run::limits::enforce_adapter_limits;
 
 use crate::conformance::{AgentFixtures, CoordinationFixtures, EventsFixtures, RepositoryFixtures};
 
@@ -662,6 +664,7 @@ struct AgentState {
     runs: BTreeMap<RunRef, RunStatus>,
     keys: BTreeMap<String, RunRef>,
     started: BTreeMap<String, usize>,
+    dispatched: BTreeMap<RunRef, Dispatch>,
 }
 
 /// A fake for the `agents` kind: a run starts active and stays active until cancelled. The run `run-1` exists from the start.
@@ -685,6 +688,7 @@ impl FakeAgents {
                 runs: BTreeMap::from([(RunRef::new("run-1"), RunStatus::Active)]),
                 keys: BTreeMap::new(),
                 started: BTreeMap::new(),
+                dispatched: BTreeMap::new(),
             }),
         }
     }
@@ -694,6 +698,71 @@ impl FakeAgents {
     #[must_use]
     pub fn runs_started(&self, key: &str) -> usize {
         locked(&self.state).started.get(key).copied().unwrap_or(0)
+    }
+
+    /// The [`Dispatch`] recorded when `run` started, if any.
+    #[must_use]
+    pub fn dispatched(&self, run: &RunRef) -> Option<Dispatch> {
+        locked(&self.state).dispatched.get(run).cloned()
+    }
+
+    /// Enforces `dispatch.limits` per this provider's declared capabilities: limits marked
+    /// `Native` or `Emulated` terminate the run as `Failed(reason)` when breached, while
+    /// unavailable limits are left unenforced.
+    #[must_use]
+    pub fn enforce_limits(
+        &self,
+        dispatch: &Dispatch,
+        elapsed: Duration,
+        turns: Option<u32>,
+        cost_cents: Option<u64>,
+    ) -> RunStatus {
+        let timeout = self
+            .caps
+            .level(Capability::LimitsTimeout)
+            .is_available()
+            .then_some(dispatch.limits.timeout)
+            .flatten();
+        let max_turns = self
+            .caps
+            .level(Capability::LimitsMaxTurns)
+            .is_available()
+            .then_some(dispatch.limits.max_turns)
+            .flatten();
+        let budget_cents = self
+            .caps
+            .level(Capability::LimitsBudget)
+            .is_available()
+            .then_some(dispatch.limits.budget_cents)
+            .flatten();
+        match enforce_adapter_limits(timeout, max_turns, budget_cents, elapsed, turns, cost_cents) {
+            Ok(()) => RunStatus::Finished,
+            Err(breach) => RunStatus::Failed(breach.reason().to_owned()),
+        }
+    }
+
+    /// Completes an active run with simulated elapsed time, turn count, and spend, enforcing
+    /// declared native or emulated limits.
+    pub fn finish_with_usage(
+        &self,
+        run: &RunRef,
+        elapsed: Duration,
+        turns: Option<u32>,
+        cost_cents: Option<u64>,
+    ) -> Result<RunStatus, ProviderError> {
+        let mut state = locked(&self.state);
+        let dispatch = state.dispatched.get(run).cloned();
+        let status = state
+            .runs
+            .get_mut(run)
+            .ok_or_else(|| not_found(format!("run {}", run.as_str())))?;
+        if *status == RunStatus::Active {
+            *status = match &dispatch {
+                Some(found) => self.enforce_limits(found, elapsed, turns, cost_cents),
+                None => RunStatus::Finished,
+            };
+        }
+        Ok(status.clone())
     }
 
     /// The facts the agents suite needs about this fake.
@@ -746,6 +815,7 @@ impl AgentProvider for FakeAgents {
         let run = RunRef::new(format!("run-{}", state.runs.len() + 1));
         state.runs.insert(run.clone(), RunStatus::Active);
         state.keys.insert(dispatch.key.clone(), run.clone());
+        state.dispatched.insert(run.clone(), dispatch.clone());
         *state.started.entry(dispatch.key.clone()).or_default() += 1;
         Ok(run)
     }
