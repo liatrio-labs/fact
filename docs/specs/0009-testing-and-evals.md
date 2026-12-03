@@ -195,13 +195,13 @@ Added with the slice that needs them:
 | --- | --- | --- |
 | `audit` | `cargo audit` against the current advisory database | every trigger |
 | `properties` | the whole test suite with `PROPTEST_CASES=4096` | every trigger |
-| `sweeper-test` | `.github/scripts/test-sweep-sandbox.sh`: the sweeper against a stub `gh` (also run by `ci.yml`) | every trigger |
-| `sandbox` | creates `liatrio-labs/mw-sandbox-<run id>`, runs `sandbox_apply` (`--ignored`) against it, deletes it | the default branch only, in the protected `sandbox` environment |
+| `sweeper-test` | `.github/scripts/test-sweep-sandbox.sh` and `.github/scripts/test-report-secret-age.sh`: the sweeper and credential age checks against stub `gh` (also run by `ci.yml`) | every trigger |
+| `sandbox` | reports `sandbox` credential age (`.github/scripts/report-secret-age.sh`), creates `liatrio-labs/mw-sandbox-<run id>`, runs `sandbox_apply` and `sandbox_rerecord` (`--ignored`, checking live responses for secrets and JSON shape divergence), and deletes the repository | the default branch only, in the protected `sandbox` environment |
 | `sweep` | `.github/scripts/sweep-sandbox.sh liatrio-labs 24` deletes `mw-sandbox-<id>` repositories older than a day, even when the tests failed | the default branch only |
 
-The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and a run id (digits), so `mw-sandbox-production` is never touched.
+The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and a run id (digits), so `mw-sandbox-production` is never touched. `report-secret-age.sh` reads secret names and `updated_at` timestamps only, warns at 90 days or older, and skips with a notice when the token lacks permission to list environment secrets.
 
-Not built yet, because what they test does not exist: the re-record check (there is no command that re-records a cassette), the end-to-end run in a throwaway repository (it needs the run-time slices), the small eval corpus (it needs the harness, slice 36), and the report of how old the sandbox credentials are.
+Not built yet, because what they test does not exist: the end-to-end run in a throwaway repository (it needs the run-time slices) and the small eval corpus (it needs the harness, slice 36).
 
 ### Installers and the install test (slice 37, in part)
 

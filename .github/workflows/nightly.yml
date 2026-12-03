@@ -62,7 +62,7 @@ jobs:
       - run: cargo test --workspace --locked
 
   sweeper-test:
-    name: sandbox sweeper script
+    name: sandbox helper scripts
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -70,7 +70,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: .github/scripts/test-sweep-sandbox.sh
+      - run: |
+          .github/scripts/test-sweep-sandbox.sh
+          .github/scripts/test-report-secret-age.sh
 
   sandbox:
     name: sandbox integration
@@ -85,6 +87,17 @@ jobs:
     env:
       SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report sandbox credential age
+        env:
+          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          FALLBACK_GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          GH_TOKEN="${GH_TOKEN:-${FALLBACK_GH_TOKEN}}" \
+            .github/scripts/report-secret-age.sh "${GITHUB_REPOSITORY}" sandbox 90
       - id: credentials
         run: |
           if [[ -n "${SANDBOX_TOKEN}" ]]; then
@@ -94,10 +107,6 @@ jobs:
             echo "::notice::MW_SANDBOX_TOKEN is not set in the sandbox environment, so the sandbox integration tests were skipped."
             echo "Sandbox integration skipped: MW_SANDBOX_TOKEN is not set in the \`sandbox\` environment." >> "${GITHUB_STEP_SUMMARY}"
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.credentials.outputs.present == 'true'
-        with:
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: steps.credentials.outputs.present == 'true'
         with:
@@ -123,6 +132,12 @@ jobs:
         env:
           MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
         run: cargo test -p millwright-cli --test starter_live --locked -- --ignored --nocapture
+      - name: Re-record read-only sandbox cassettes and check shapes
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          MW_RERECORD_DIR: ${{ runner.temp }}/rerecorded
+        run: cargo test -p millwright-testkit --test sandbox_rerecord --locked -- --ignored --nocapture
       - name: Delete the throwaway repository
         if: always() && steps.credentials.outputs.present == 'true'
         env:
