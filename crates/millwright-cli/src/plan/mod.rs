@@ -801,6 +801,8 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         agents: Vec::new(),
         max_items_in_flight: None,
         max_runs_per_item: None,
+        max_runs_per_day: None,
+        budget_per_day: None,
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),
