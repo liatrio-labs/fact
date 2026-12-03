@@ -221,6 +221,7 @@ jobs:
     needs: [verify-tag, publish]
     permissions:
       contents: read
+      attestations: read
     uses: ./.github/workflows/install-test.yml # zizmor: ignore[self-repository] the same commit as the tag is the point
     with:
       version: ${{ needs.verify-tag.outputs.tag }}

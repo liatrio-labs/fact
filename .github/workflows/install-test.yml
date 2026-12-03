@@ -35,6 +35,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
