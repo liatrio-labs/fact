@@ -1753,6 +1753,7 @@ dependencies = [
  "insta",
  "keyring",
  "millwright-diag",
+ "millwright-run",
  "proptest",
  "reqwest",
  "serde",
@@ -1818,8 +1819,11 @@ dependencies = [
 name = "millwright-run"
 version = "0.0.22"
 dependencies = [
+ "insta",
  "millwright-config",
  "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

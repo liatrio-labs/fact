@@ -307,26 +307,10 @@ pub struct Handoff {
 }
 
 /// The factory-owned record of a task. Only the factory identity can author it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskRecord {
-    /// The stage the task is in.
-    pub stage: Stage,
-    /// The attempt the stage is on.
-    pub attempt: u32,
-}
+pub use millwright_run::TaskRecord;
 
 /// What a person may do in the tracker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Permission {
-    /// No access.
-    None,
-    /// Read only.
-    Read,
-    /// Read and write.
-    Write,
-    /// Administer.
-    Admin,
-}
+pub use millwright_run::Permission;
 
 /// A comment on a task.
 #[derive(Debug, Clone, PartialEq, Eq)]

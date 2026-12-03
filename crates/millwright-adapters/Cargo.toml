@@ -17,6 +17,7 @@ dryoc = { version = "2", default-features = false }
 getrandom = "0.4"
 keyring = "4.2.0"
 millwright-diag = { path = "../millwright-diag" }
+millwright-run = { version = "0.0.22", path = "../millwright-run" }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "system-proxy"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
