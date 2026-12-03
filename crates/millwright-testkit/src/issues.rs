@@ -34,7 +34,7 @@ struct Issue {
     labels: BTreeSet<String>,
     assignees: BTreeSet<String>,
     comments: Vec<FakeComment>,
-    events: Vec<(String, String)>,
+    events: Vec<(String, String, String)>,
     open: bool,
     pull: bool,
 }
@@ -231,8 +231,20 @@ impl IssueStore {
     }
 
     pub(crate) fn put_label_event(&mut self, number: u64, actor: &str, label: &str) {
+        self.put_label_event_at(number, actor, label, DEFAULT_TIME);
+    }
+
+    pub(crate) fn put_label_event_at(
+        &mut self,
+        number: u64,
+        actor: &str,
+        label: &str,
+        created_at: &str,
+    ) {
         if let Some(issue) = self.issues.get_mut(&number) {
-            issue.events.push((actor.to_owned(), label.to_owned()));
+            issue
+                .events
+                .push((actor.to_owned(), label.to_owned(), created_at.to_owned()));
         }
     }
 
@@ -314,8 +326,8 @@ impl IssueStore {
         let items: Vec<Value> = self.issues[&number]
             .events
             .iter()
-            .map(|(actor, label)| {
-                json!({ "event": "labeled", "actor": { "login": actor }, "label": { "name": label } })
+            .map(|(actor, label, at)| {
+                json!({ "event": "labeled", "actor": { "login": actor }, "label": { "name": label }, "created_at": at })
             })
             .collect();
         reply(200, &Value::Array(page(&items, query)))

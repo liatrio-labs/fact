@@ -234,12 +234,17 @@ async fn reconcile<P: Poll>(
 }
 
 /// An approval or a rejection that was written while no signal job was listening. A task that
-/// waits at a gate for a command reads the comments that people wrote after its last event, and
-/// the first `/mw approve` or `/mw reject` that moves the task is handled the way a signal job
-/// handles it, by the same rules: only an approver with the role the gate needs moves it, and a
-/// comment that moves nothing gets no reply, so the next run does not answer it again. Gates
-/// that wait for a label, a review, or a merge have no comment to read and are left to the
-/// event jobs.
+/// waits at a gate reads what people did to it after the last line of its log, and the first
+/// thing that moves the task is handled the way a signal job handles it, by the same rules: only
+/// an approver with the role the gate needs moves it, and what moves nothing gets no reply, so
+/// the next run does not answer it again.
+///
+/// - `wait-for: command`: the first `/mw approve` or `/mw reject` comment.
+/// - `wait-for: signal`: the first approve or reject label that a person put on the task.
+/// - `wait-for: pr-merged`: the merge of the pull request of the stage's branch.
+///
+/// A review (`pr-approval`) is not read, and a failure to read what a gate waits for leaves the
+/// task for the next run.
 async fn catch_up(
     facts: &Facts<'_>,
     id: &millwright_adapters::TaskId,
@@ -251,20 +256,35 @@ async fn catch_up(
     let Some((gate, _)) = task::gate_of(facts.shape, Some(record)) else {
         return Ok(None);
     };
-    if gate.wait_for != millwright_run::WaitFor::Command {
-        return Ok(None);
-    }
     let Some(since) = record.events.last().map(|event| event.0.as_str()) else {
         return Ok(None);
     };
-    for (author, body) in facts.adapter.comments_after(id, since).await? {
-        if !matches!(
-            Command::parse(&body),
-            Some(Command::Approve | Command::Reject)
-        ) {
-            continue;
-        }
-        let seen = Seen::comment(&author, &body);
+    let found: Vec<Seen> = match &gate.wait_for {
+        millwright_run::WaitFor::Command => facts
+            .adapter
+            .comments_after(id, since)
+            .await?
+            .into_iter()
+            .filter(|(_, body)| {
+                matches!(
+                    Command::parse(body),
+                    Some(Command::Approve | Command::Reject)
+                )
+            })
+            .map(|(author, body)| Seen::comment(&author, &body))
+            .collect(),
+        millwright_run::WaitFor::Signal { approve, reject } => facts
+            .adapter
+            .labeled_after(id, since)
+            .await?
+            .into_iter()
+            .filter(|(_, label)| label == approve || label == reject)
+            .map(|(actor, label)| Seen::labeled(&actor, &label))
+            .collect(),
+        millwright_run::WaitFor::PrMerged => merged_pull(facts, record).await.into_iter().collect(),
+        millwright_run::WaitFor::PrApproval => Vec::new(),
+    };
+    for seen in found {
         let done = signal::handle(facts, id, &seen, None, true).await?;
         if !done.changed {
             continue;
@@ -277,6 +297,36 @@ async fn catch_up(
         }));
     }
     Ok(None)
+}
+
+/// The merge of the pull request that the stage's branch opened, as the event of a merge shows
+/// it. `None` when the stage has no branch, the pull request is not merged, or GitHub does not
+/// answer (the token of a job may not reach a target repository).
+async fn merged_pull(facts: &Facts<'_>, record: &millwright_adapters::TaskRecord) -> Option<Seen> {
+    let branch = record.stages.get(&record.stage)?.branch.as_deref()?;
+    let repository = record.target.as_deref().unwrap_or(&facts.repository);
+    let owner = repository.split_once('/')?.0;
+    let pulls: Vec<serde_json::Value> = facts
+        .client
+        .get_json(&format!(
+            "/repos/{repository}/pulls?state=closed&head={owner}:{branch}&per_page=30"
+        ))
+        .await
+        .ok()?;
+    let text = |pull: &serde_json::Value, key: &str| {
+        pull.pointer(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    pulls
+        .iter()
+        .find(|pull| {
+            text(pull, "/head/ref").as_deref() == Some(branch) && text(pull, "/merged_at").is_some()
+        })
+        .map(|pull| {
+            let body = text(pull, "/body").unwrap_or_default();
+            Seen::from_pull(branch, &body, signal::Kind::PullClosed { merged: true }, "")
+        })
 }
 
 /// Why the task must not be written now, or `None` when the record is still the one that was

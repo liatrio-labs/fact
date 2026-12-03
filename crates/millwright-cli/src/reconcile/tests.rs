@@ -112,6 +112,17 @@ fn reconcile_over<P: Poll>(
     extra: &[&str],
     ticking: bool,
 ) -> Outcome {
+    reconcile_factory("reconcile", transport, poll, global, extra, ticking)
+}
+
+fn reconcile_factory<P: Poll>(
+    factory: &str,
+    transport: Arc<dyn HttpTransport>,
+    poll: &P,
+    global: &[&str],
+    extra: &[&str],
+    ticking: bool,
+) -> Outcome {
     let mut deps = testing::deps(true, Some(transport));
     deps.env = Arc::new(Env(BTreeMap::from([(
         "GH_TOKEN".to_owned(),
@@ -120,7 +131,7 @@ fn reconcile_over<P: Poll>(
     if ticking {
         deps.clock = Arc::new(Ticking(AtomicU64::new(NOW)));
     }
-    let directory = factory_path("reconcile");
+    let directory = factory_path(factory);
     let mut args = vec!["mw", "--directory", &directory, "--repo", "acme/web"];
     args.extend_from_slice(global);
     args.push("reconcile");
@@ -397,6 +408,80 @@ fn other_commands_are_left_to_the_signal_job() {
         record_on(&fake, 34).map(|r| r.status),
         Some(Status::Waiting)
     );
+}
+
+fn reconcile_signal(fake: &FakeGitHub) -> Outcome {
+    reconcile_factory(
+        "reconcile-signal",
+        Arc::new(fake.clone()),
+        &NoPoll,
+        &[],
+        &[],
+        false,
+    )
+}
+
+#[test]
+fn an_approval_label_put_on_while_no_signal_job_ran_moves_the_task() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 36);
+    fake.put_label_event_at(36, "alice", "approved", &ago(600));
+    let done = reconcile_signal(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#36: caught-up"), "{}", done.out);
+    assert_eq!(
+        record_on(&fake, 36).map(|r| r.status),
+        Some(Status::Running)
+    );
+}
+
+#[test]
+fn a_label_from_someone_who_may_not_approve_or_from_before_the_wait_changes_nothing() {
+    let fake = repository();
+    waiting_for_a_command(&fake, 37);
+    fake.put_label_event_at(37, "rae", "approved", &ago(600));
+    fake.put_label_event_at(37, "alice", "approved", &ago(9000));
+    fake.put_label_event_at(37, "alice", "unrelated", &ago(500));
+    let done = reconcile_signal(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(
+        record_on(&fake, 37).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+fn waiting_for_a_merge(fake: &FakeGitHub, number: u64, branch: &str) {
+    let mut record = task(fake, number, "reviewer", Status::Waiting);
+    record.phase = Some(Phase::ApprovalAfter);
+    record.current_mut().branch = Some(branch.to_owned());
+    seed(fake, number, &record);
+    fake.put_branch(branch);
+}
+
+#[test]
+fn a_pull_request_merged_while_no_signal_job_ran_approves_the_gate() {
+    let fake = repository();
+    waiting_for_a_merge(&fake, 38, "mw/38-change");
+    let pull = fake.open_pull("mw/38-change", "main", "A change", "millwright[bot]");
+    fake.close_pull(pull, true);
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#38: caught-up"), "{}", done.out);
+    let record = record_on(&fake, 38).expect("a record");
+    assert_ne!(record.status, Status::Waiting);
+    assert!(record.stages["reviewer"].approval_after.is_some());
+}
+
+#[test]
+fn a_pull_request_that_is_open_or_closed_without_a_merge_is_not_an_approval() {
+    let fake = repository();
+    waiting_for_a_merge(&fake, 39, "mw/39-open");
+    waiting_for_a_merge(&fake, 40, "mw/40-closed");
+    let _open = fake.open_pull("mw/39-open", "main", "Open", "millwright[bot]");
+    let closed = fake.open_pull("mw/40-closed", "main", "Closed", "millwright[bot]");
+    fake.close_pull(closed, false);
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 2 tasks, changed 0.\n");
 }
 
 #[test]

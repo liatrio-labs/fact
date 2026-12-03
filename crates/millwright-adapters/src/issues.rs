@@ -261,6 +261,36 @@ impl GitHubIssues {
             .collect())
     }
 
+    /// The labels that people put on the task after `after`, oldest first, as pairs of the login
+    /// that put them and the label's name. The factory's own are left out.
+    ///
+    /// # Errors
+    ///
+    /// The events cannot be read.
+    pub async fn labeled_after(
+        &self,
+        id: &TaskId,
+        after: &str,
+    ) -> Result<Vec<(String, String)>, ProviderError> {
+        let found = self
+            .pages(&self.path(&format!("/issues/{}/events", number(id)?)), None)
+            .await?;
+        let text = |event: &Value, key: &str| {
+            event
+                .pointer(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(found
+            .iter()
+            .filter(|event| text(event, "/event") == "labeled")
+            .filter(|event| text(event, "/created_at").as_str() > after)
+            .map(|event| (text(event, "/actor/login"), text(event, "/label/name")))
+            .filter(|(actor, _)| !actor.eq_ignore_ascii_case(&self.factory))
+            .collect())
+    }
+
     async fn add_labels(&self, id: &TaskId, labels: &[String]) -> Result<(), ProviderError> {
         if labels.is_empty() {
             return Ok(());

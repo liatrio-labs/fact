@@ -50,6 +50,14 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// A label that a person put on a task, found by reading the task's events.
+    pub(crate) fn labeled(actor: &str, label: &str) -> Self {
+        Self {
+            kind: Kind::Labeled(label.to_owned()),
+            ..Self::comment(actor, "")
+        }
+    }
+
     /// A comment that a person wrote on a task, found by reading the task rather than by an
     /// event.
     pub(crate) fn comment(author: &str, body: &str) -> Self {

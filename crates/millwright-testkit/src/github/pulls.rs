@@ -222,6 +222,7 @@ pub(super) fn pull_json(pull: &FakePull) -> Value {
         "body": pull.body,
         "state": state_name(pull.state),
         "merged": pull.state == FakePullState::Merged,
+        "merged_at": (pull.state == FakePullState::Merged).then_some("2026-01-01T00:00:00Z"),
         "draft": pull.draft,
         "user": { "login": pull.author },
         "head": { "ref": pull.head, "sha": pull.sha },

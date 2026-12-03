@@ -28,8 +28,8 @@ use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
 use crate::task::{self, Facts, at_capacity, gate_of, person};
-pub(crate) use event::Seen;
-use event::{Forwarded, Kind};
+use event::Forwarded;
+pub(crate) use event::{Kind, Seen};
 
 const USAGE: u8 = 2;
 
