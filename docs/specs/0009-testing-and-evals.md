@@ -196,7 +196,7 @@ Added with the slice that needs them:
 | `sandbox` | creates `liatrio-labs/mw-sandbox-<run id>`, runs `sandbox_apply` (`--ignored`) against it, deletes it | the default branch only, in the protected `sandbox` environment |
 | `sweep` | `.github/scripts/sweep-sandbox.sh liatrio-labs 24` deletes `mw-sandbox-<id>` repositories older than a day, even when the tests failed | the default branch only |
 
-The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and an identifier.
+The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and a run id (digits), so `mw-sandbox-production` is never touched.
 
 Not built yet, because what they test does not exist: the re-record check (there is no command that re-records a cassette), the end-to-end run in a throwaway repository (it needs the run-time slices), the small eval corpus (it needs the harness, slice 36), and the report of how old the sandbox credentials are.
 

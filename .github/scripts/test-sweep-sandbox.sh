@@ -12,6 +12,8 @@ iso() { date -u -d "$1 hours ago" +%Y-%m-%dT%H:%M:%SZ; }
 cat >"$work/repos.json" <<JSON
 [
   {"name": "mw-sandbox-100", "createdAt": "$(iso 30)"},
+  {"name": "mw-sandbox-101", "createdAt": "$(iso 25)"},
+  {"name": "mw-sandbox-production", "createdAt": "$(iso 400)"},
   {"name": "mw-sandbox-101-b", "createdAt": "$(iso 25)"},
   {"name": "mw-sandbox-102", "createdAt": "$(iso 2)"},
   {"name": "mw-sandbox-notes.old", "createdAt": "$(iso 90)"},
@@ -43,13 +45,13 @@ grep -q "would delete acme/mw-sandbox-100 " "$work/dry.out" || fail "dry run doe
 
 "$here/sweep-sandbox.sh" acme 24 >"$work/real.out"
 sort "$STUB_DELETED" >"$work/deleted.sorted"
-printf '%s\n' acme/mw-sandbox-100 acme/mw-sandbox-101-b >"$work/expected"
+printf '%s\n' acme/mw-sandbox-100 acme/mw-sandbox-101 >"$work/expected"
 diff "$work/expected" "$work/deleted.sorted" || fail "deleted the wrong repositories"
 grep -q "sweep: 2 older than 24h, 1 newer and kept" "$work/real.out" || fail "wrong summary: $(cat "$work/real.out")"
 
 : >"$STUB_DELETED"
 "$here/sweep-sandbox.sh" acme 1 >/dev/null
-[[ "$(wc -l <"$STUB_DELETED")" -eq 3 ]] || fail "a shorter limit should delete all three sandboxes"
+[[ "$(wc -l <"$STUB_DELETED")" -eq 3 ]] || fail "a shorter limit should delete all three run-id sandboxes"
 
 if "$here/sweep-sandbox.sh" acme "24; rm -rf /" 2>/dev/null; then
   fail "a limit that is not a number was accepted"

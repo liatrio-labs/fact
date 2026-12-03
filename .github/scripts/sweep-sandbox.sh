@@ -4,8 +4,9 @@
 #
 #   sweep-sandbox.sh <org> [max-age-hours]
 #
-# DRY_RUN=1 lists what would be deleted. Only names that are exactly `mw-sandbox-` and an
-# identifier are touched, so a repository that merely starts with the prefix is left alone.
+# DRY_RUN=1 lists what would be deleted. Only names that are exactly `mw-sandbox-` and a run id
+# (digits, as `nightly.yml` names them) are touched, so a repository that merely starts with the
+# prefix, such as `mw-sandbox-production`, is left alone.
 set -euo pipefail
 
 org="${1:?usage: sweep-sandbox.sh <org> [max-age-hours]}"
@@ -25,7 +26,7 @@ kept=0
 repositories="$(gh repo list "$org" --limit 1000 --json name,createdAt)"
 while IFS=$'\t' read -r name created; do
   [[ -n "$name" ]] || continue
-  if [[ ! "$name" =~ ^mw-sandbox-[0-9A-Za-z]+(-[0-9A-Za-z]+)*$ ]]; then
+  if [[ ! "$name" =~ ^mw-sandbox-[0-9]+$ ]]; then
     continue
   fi
   age=$((now - $(date -u -d "$created" +%s)))
