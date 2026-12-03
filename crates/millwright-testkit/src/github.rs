@@ -21,9 +21,13 @@ use crate::app::AppStore;
 use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
+mod permissions;
+mod pulls;
+
 pub use crate::app::FakeConversion;
 pub use crate::issues::FakeComment;
 pub use crate::secrets::FakeOrgSecret;
+pub use pulls::{FakeCheckRun, FakePullState, FakeReview};
 
 const API: &str = "https://api.github.com";
 const INVENTORY_REF: &str = "refs/mw/inventory";
@@ -58,12 +62,20 @@ pub struct FakePull {
     pub base: String,
     /// The description.
     pub body: String,
-    /// `open` or `closed`.
-    pub state: String,
-    /// Whether it was merged.
-    pub merged: bool,
-    /// The reviews, oldest first, as the login of the reviewer and the state in capitals.
-    pub reviews: Vec<(String, String)>,
+    /// The login that opened it.
+    pub author: String,
+    /// True for a draft.
+    pub draft: bool,
+    /// Where it stands.
+    pub state: FakePullState,
+    /// The commit at the head of its branch.
+    pub sha: String,
+    /// Its labels.
+    pub labels: Vec<String>,
+    /// Its reviews, oldest first.
+    pub reviews: Vec<FakeReview>,
+    /// The check runs of its head commit.
+    pub checks: Vec<FakeCheckRun>,
 }
 
 type Race = Box<dyn FnMut(&FakeGitHub) + Send>;
@@ -349,6 +361,12 @@ impl FakeGitHub {
         }));
     }
 
+    /// The permissions of each installation token that the app minted, oldest first.
+    #[must_use]
+    pub fn minted_tokens(&self) -> Vec<BTreeMap<String, String>> {
+        self.lock().app.minted()
+    }
+
     /// Whether the app is installed on the repository.
     #[must_use]
     pub fn app_installed(&self) -> bool {
@@ -409,26 +427,22 @@ impl FakeGitHub {
     pub fn put_pull(&self, number: u64, head: &str, body: &str) {
         let mut state = self.lock();
         state.pulls.retain(|pull| pull.number != number);
+        let author = state.issues.factory().to_owned();
+        let sha = state.sha();
         state.pulls.push(FakePull {
             number,
             title: format!("pull {number}"),
             head: head.to_owned(),
             base: "main".to_owned(),
             body: body.to_owned(),
-            state: "open".to_owned(),
-            merged: false,
+            author,
+            draft: false,
+            state: FakePullState::Open,
+            sha,
+            labels: Vec::new(),
             reviews: Vec::new(),
+            checks: Vec::new(),
         });
-    }
-
-    /// Closes a pull request, merged or not.
-    pub fn close_pull(&self, number: u64, merged: bool) {
-        for pull in &mut self.lock().pulls {
-            if pull.number == number {
-                "closed".clone_into(&mut pull.state);
-                pull.merged = merged;
-            }
-        }
     }
 
     /// A review of a pull request, with its state in capitals: `APPROVED`, `CHANGES_REQUESTED`,
@@ -436,7 +450,11 @@ impl FakeGitHub {
     pub fn put_review(&self, number: u64, login: &str, review: &str) {
         for pull in &mut self.lock().pulls {
             if pull.number == number {
-                pull.reviews.push((login.to_owned(), review.to_owned()));
+                pull.reviews.push(FakeReview {
+                    login: login.to_owned(),
+                    state: review.to_owned(),
+                    body: String::new(),
+                });
             }
         }
     }
@@ -679,11 +697,17 @@ impl FakeGitHub {
             .get("authorization")
             .map_or("", String::as_str);
         let repository = format!("{}/{}", self.owner, self.repo);
-        if let Some(response) = state
-            .app
-            .route(request.method, path, authorization, &repository)
+        if let Some(response) =
+            state
+                .app
+                .route(request.method, path, authorization, &repository, &body)
         {
             return response;
+        }
+        if let Some(grant) = state.app.grant_of(authorization)
+            && let Some(denied) = permissions::denied(&state, &grant, request.method, path)
+        {
+            return denied;
         }
         if request.method == Method::Get
             && let Some(rest) = path.strip_prefix("/repos/")
@@ -877,6 +901,14 @@ fn route(
     body: &Value,
     (owner, repo): (&str, &str),
 ) -> HttpResponse {
+    if let Some(response) = pulls::route(state, method, rest, query, body) {
+        return response;
+    }
+    if method == Method::Post
+        && let Some(response) = pulls::label(state, rest, body)
+    {
+        return response;
+    }
     match (method, rest) {
         (Method::Get, "") => {
             let write = !state.read_only;
@@ -911,9 +943,6 @@ fn route(
             pull_files(state, other, query)
         }
         (Method::Get, "/pulls") => open_pulls(state, query),
-        (Method::Get, other) if other.starts_with("/pulls/") => {
-            one_pull(state, &other["/pulls/".len()..])
-        }
         (Method::Post, other)
             if other.starts_with("/actions/workflows/") && other.ends_with("/dispatches") =>
         {
@@ -1032,39 +1061,6 @@ fn file_contents(state: &State, path: &str) -> HttpResponse {
     }
 }
 
-fn one_pull(state: &State, tail: &str) -> HttpResponse {
-    let (number, reviews) = match tail.strip_suffix("/reviews") {
-        Some(number) => (number, true),
-        None => (tail, false),
-    };
-    let Some(pull) = number
-        .parse::<u64>()
-        .ok()
-        .and_then(|number| state.pulls.iter().find(|pull| pull.number == number))
-    else {
-        return not_found();
-    };
-    if reviews {
-        let listed: Vec<Value> = pull
-            .reviews
-            .iter()
-            .map(|(login, review)| json!({ "user": { "login": login }, "state": review }))
-            .collect();
-        return reply(200, &Value::Array(listed));
-    }
-    reply(
-        200,
-        &json!({
-            "number": pull.number,
-            "state": pull.state,
-            "merged": pull.merged,
-            "body": pull.body,
-            "head": { "ref": pull.head },
-            "base": { "ref": pull.base },
-        }),
-    )
-}
-
 fn open_pulls(state: &State, query: &str) -> HttpResponse {
     let wanted = query
         .split('&')
@@ -1074,13 +1070,9 @@ fn open_pulls(state: &State, query: &str) -> HttpResponse {
     let listed: Vec<Value> = state
         .pulls
         .iter()
+        .filter(|pull| pull.state == FakePullState::Open)
         .filter(|pull| wanted.as_deref().is_none_or(|branch| pull.head == branch))
-        .map(|pull| {
-            json!({
-                "number": pull.number,
-                "html_url": format!("https://github.example/pull/{}", pull.number),
-            })
-        })
+        .map(pulls::pull_json)
         .collect();
     reply(200, &Value::Array(listed))
 }
@@ -1215,23 +1207,7 @@ fn git_read(state: &mut State, rest: &str) -> HttpResponse {
 
 fn git_write(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
     match (method, rest) {
-        (Method::Post, "/pulls") => {
-            let number = u64::try_from(state.pulls.len()).unwrap_or(0) + 1;
-            state.pulls.push(FakePull {
-                number,
-                title: text(body, "title").unwrap_or_default(),
-                head: text(body, "head").unwrap_or_default(),
-                base: text(body, "base").unwrap_or_default(),
-                body: text(body, "body").unwrap_or_default(),
-                state: "open".to_owned(),
-                merged: false,
-                reviews: Vec::new(),
-            });
-            reply(
-                201,
-                &json!({ "number": number, "html_url": format!("https://github.example/pull/{number}") }),
-            )
-        }
+        (Method::Post, "/pulls") => pulls::create(state, body),
         (Method::Post, "/git/blobs") => {
             let sha = state.sha();
             state

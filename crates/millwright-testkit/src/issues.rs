@@ -55,6 +55,16 @@ impl Default for IssueStore {
 }
 
 impl IssueStore {
+    /// The login of the factory identity.
+    pub(crate) fn factory(&self) -> &str {
+        &self.factory
+    }
+
+    /// True when issue `number` exists.
+    pub(crate) fn has(&self, number: u64) -> bool {
+        self.issues.contains_key(&number)
+    }
+
     pub(crate) fn put_issue(&mut self, number: u64, title: &str, pull: bool) {
         self.issues.insert(
             number,
