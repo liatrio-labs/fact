@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-evals"
-version = "0.0.24"
+version = "0.0.25"
 dependencies = [
  "clap",
  "millwright-config",
