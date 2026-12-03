@@ -14,6 +14,11 @@ const PREPARE_MINUTES: u32 = 5;
 const FINISH_MINUTES: u32 = 10;
 const AGENT_EXTRA_MINUTES: u32 = 5;
 
+/// The `GITHUB_TOKEN` scopes of every generated job. The setup action verifies the release
+/// attestation, which needs `attestations: read` when the release repository is private. The
+/// scope is read only, so it is safe on public repositories too.
+const READ_ONLY_TOKEN: [(&str, &str); 2] = [("attestations", "read"), ("contents", "read")];
+
 /// A string that is safe to put into a workflow.
 struct Value<'a>(&'a str);
 
@@ -185,7 +190,9 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     text.push_str("      event: { description: \"Event name\", required: true, type: string }\n\n");
     text.push_str("permissions: {}\n\njobs:\n  resolve:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 5\n    permissions: { contents: read }\n");
+    text.push_str(
+        "    timeout-minutes: 5\n    permissions: { attestations: read, contents: read }\n",
+    );
     text.push_str("    outputs:\n      item: ${{ steps.r.outputs.item }}\n    steps:\n");
     setup(&mut text, spec);
     text.push_str("      - id: r\n        run: mw run signal --resolve\n");
@@ -198,7 +205,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     );
     text.push_str("      cancel-in-progress: false\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 10\n    permissions: { contents: read }\n    steps:\n");
+    text.push_str("    timeout-minutes: 10\n    permissions: { attestations: read, contents: read }\n    steps:\n");
     setup(&mut text, spec);
     text.push_str("      - run: mw run signal --item \"$MW_ITEM\"\n        env:\n");
     text.push_str("          MW_ITEM: ${{ needs.resolve.outputs.item }}\n");
@@ -209,8 +216,8 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
         path: ".github/workflows/mw-signal.yml".to_owned(),
         text,
         jobs: vec![
-            job("resolve", JobKind::Resolve, &[("contents", "read")]),
-            job("handle", JobKind::Handle, &[("contents", "read")]),
+            job("resolve", JobKind::Resolve, &READ_ONLY_TOKEN),
+            job("handle", JobKind::Handle, &READ_ONLY_TOKEN),
         ],
     })
 }
@@ -292,7 +299,7 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     let _ = writeln!(text, "  group: mw-{factory}-reconcile");
     text.push_str("  cancel-in-progress: false\n\njobs:\n  reconcile:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 10\n    permissions: { contents: read }\n    steps:\n");
+    text.push_str("    timeout-minutes: 10\n    permissions: { attestations: read, contents: read }\n    steps:\n");
     setup(&mut text, spec);
     text.push_str("      - run: mw reconcile\n");
     app_env(&mut text, "        ");
@@ -300,11 +307,7 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
         name: "mw-reconcile".to_owned(),
         path: ".github/workflows/mw-reconcile.yml".to_owned(),
         text,
-        jobs: vec![job(
-            "reconcile",
-            JobKind::Reconcile,
-            &[("contents", "read")],
-        )],
+        jobs: vec![job("reconcile", JobKind::Reconcile, &READ_ONLY_TOKEN)],
     }))
 }
 
@@ -384,7 +387,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let _ = writeln!(text, "  prepare:\n    if: {}", yaml_if(&condition));
     let _ = writeln!(text, "    runs-on: {runner}");
     let _ = writeln!(text, "    timeout-minutes: {PREPARE_MINUTES}");
-    text.push_str("    permissions: { contents: read }\n");
+    text.push_str("    permissions: { attestations: read, contents: read }\n");
     text.push_str("    outputs:\n      next: ${{ steps.mw.outputs.next }}\n    steps:\n");
     setup(&mut text, spec);
     let _ = writeln!(
@@ -399,7 +402,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     text.push_str("    if: always() && needs.prepare.outputs.next != ''\n");
     let _ = writeln!(text, "    runs-on: {runner}");
     let _ = writeln!(text, "    timeout-minutes: {FINISH_MINUTES}");
-    text.push_str("    permissions: { contents: read }\n    steps:\n");
+    text.push_str("    permissions: { attestations: read, contents: read }\n    steps:\n");
     setup(&mut text, spec);
     let _ = writeln!(text, "      - uses: {}", pins::DOWNLOAD_ARTIFACT.uses());
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
@@ -412,9 +415,9 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         path: format!(".github/workflows/mw-stage-{id}.yml"),
         text,
         jobs: vec![
-            job("prepare", JobKind::Prepare, &[("contents", "read")]),
-            job("agent", JobKind::Agent, &[("contents", "read")]),
-            job("finish", JobKind::Finish, &[("contents", "read")]),
+            job("prepare", JobKind::Prepare, &READ_ONLY_TOKEN),
+            job("agent", JobKind::Agent, &READ_ONLY_TOKEN),
+            job("finish", JobKind::Finish, &READ_ONLY_TOKEN),
         ],
     })
 }
@@ -444,7 +447,7 @@ fn agent_job(
         "    timeout-minutes: {}                      # limits.timeout + {AGENT_EXTRA_MINUTES}m",
         timeout + AGENT_EXTRA_MINUTES
     );
-    text.push_str("    permissions: { contents: read }\n    steps:\n");
+    text.push_str("    permissions: { attestations: read, contents: read }\n    steps:\n");
     let _ = writeln!(text, "      - uses: {}", pins::CHECKOUT.uses());
     text.push_str("        with: { persist-credentials: false }\n");
     setup(text, spec);

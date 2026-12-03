@@ -125,7 +125,7 @@ fn every_valid_fixture_generates_the_same_bytes() {
 }
 
 #[test]
-fn no_generated_job_holds_more_than_read_access_to_contents() {
+fn no_generated_job_holds_more_than_read_access() {
     for (name, source) in fixtures().expect("the fixtures are listed") {
         let directory = generate(&name, &source).expect("the workflows are generated");
         for (file, body) in workflow_files(&directory).expect("the workflows are read") {
@@ -134,7 +134,10 @@ fn no_generated_job_holds_more_than_read_access_to_contents() {
                 "{name}/{file}: the workflow does not start from no permissions"
             );
             for line in body.lines().filter(|line| line.contains("permissions:")) {
-                let allowed = ["permissions: {}", "permissions: { contents: read }"];
+                let allowed = [
+                    "permissions: {}",
+                    "permissions: { attestations: read, contents: read }",
+                ];
                 assert!(
                     allowed.contains(&line.trim()),
                     "{name}/{file}: broader permissions: {line}"

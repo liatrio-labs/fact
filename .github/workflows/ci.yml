@@ -101,14 +101,15 @@ jobs:
       - name: Run actionlint
         run: actionlint .github/workflows/*.yml
       - name: Run zizmor
-        run: zizmor .github/workflows/
+        run: zizmor .github/workflows/ setup/
       - name: Validate cliff.toml
         run: git-cliff --config cliff.toml --unreleased -o /dev/null
       - name: Test the sandbox sweeper
         run: .github/scripts/test-sweep-sandbox.sh
-      - name: Test the installer and the Homebrew formula generator
+      - name: Test the installer, setup action, and Homebrew formula generator
         run: |
           install/test-install.sh
+          setup/test-setup.sh
           install/homebrew/test-formula.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:

@@ -133,6 +133,43 @@ fn no_job_has_more_than_its_stage_allows() {
 }
 
 #[test]
+fn every_job_can_read_attestations_for_the_setup_action() {
+    let stages = [stage("coder")];
+    let workflows = generate(&spec(), &stages).expect("generates");
+    for workflow in &workflows {
+        let granted = workflow
+            .text
+            .lines()
+            .filter(|line| line.trim() == "permissions: { attestations: read, contents: read }")
+            .count();
+        assert_eq!(granted, workflow.jobs.len(), "{}", workflow.name);
+        for job in &workflow.jobs {
+            assert_eq!(
+                job.token.get("attestations").map(String::as_str),
+                Some("read"),
+                "{} {}",
+                workflow.name,
+                job.id
+            );
+        }
+    }
+}
+
+#[test]
+fn write_access_to_attestations_is_reported() {
+    let stages = [stage("coder")];
+    let mut workflows = generate(&spec(), &stages).expect("generates");
+    workflows[0].jobs[0]
+        .token
+        .insert("attestations".to_owned(), "write".to_owned());
+    let found = excess(&workflows, &stages);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope, "attestations");
+    assert_eq!(found[0].has, "write");
+    assert_eq!(found[0].allowed, "read");
+}
+
+#[test]
 fn a_job_with_broader_permissions_than_its_stage_is_reported() {
     let stages = [stage("coder")];
     let mut workflows = generate(&spec(), &stages).expect("generates");
