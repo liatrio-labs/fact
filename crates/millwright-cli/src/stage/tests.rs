@@ -50,6 +50,8 @@ struct StageTransport {
     issue_bodies: Mutex<BTreeMap<u64, String>>,
     pulls_json: Mutex<Vec<Json>>,
     check_runs_json: Mutex<Json>,
+    reviews: Mutex<Vec<(u64, Json)>>,
+    installation_perms: Mutex<Option<Json>>,
 }
 
 impl StageTransport {
@@ -61,6 +63,8 @@ impl StageTransport {
             issue_bodies: Mutex::new(BTreeMap::new()),
             pulls_json: Mutex::new(Vec::new()),
             check_runs_json: Mutex::new(json!({ "check_runs": [] })),
+            reviews: Mutex::new(Vec::new()),
+            installation_perms: Mutex::new(None),
         }
     }
 
@@ -78,22 +82,40 @@ impl StageTransport {
     fn set_check_runs(&self, runs: Json) {
         *self.check_runs_json.lock().expect("lock") = runs;
     }
+
+    fn set_installation_perms(&self, perms: Json) {
+        *self.installation_perms.lock().expect("lock") = Some(perms);
+    }
+
+    fn default_installation_perms() -> Json {
+        json!({
+            "metadata": "read",
+            "contents": "write",
+            "issues": "write",
+            "pull_requests": "write",
+            "checks": "read",
+            "organization_projects": "write",
+            "actions": "write"
+        })
+    }
+
+    fn effective_installation_perms(&self) -> Json {
+        self.installation_perms
+            .lock()
+            .expect("lock")
+            .clone()
+            .unwrap_or_else(Self::default_installation_perms)
+    }
+
     fn intercept(&self, method: Method, path: &str, body: Option<&str>) -> Option<HttpResponse> {
         if method == Method::Get && path == "/repos/acme/web/installation" {
+            let perms = self.effective_installation_perms();
             return Some(HttpResponse {
                 status: 200,
                 headers: BTreeMap::new(),
                 body: json!({
                     "id": 99,
-                    "permissions": {
-                        "metadata": "read",
-                        "contents": "write",
-                        "issues": "write",
-                        "pull_requests": "write",
-                        "checks": "read",
-                        "organization_projects": "write",
-                        "actions": "write"
-                    }
+                    "permissions": perms,
                 })
                 .to_string(),
             });
@@ -103,10 +125,20 @@ impl StageTransport {
                 .and_then(|b| serde_json::from_str(b).ok())
                 .unwrap_or(Json::Null);
             let mut perms = BTreeMap::new();
+            let mut granted = BTreeMap::new();
+            let inst_perms = self.effective_installation_perms();
             if let Some(map) = parsed.get("permissions").and_then(Json::as_object) {
                 for (k, v) in map {
                     if let Some(level) = v.as_str() {
                         perms.insert(k.clone(), level.to_owned());
+                        if let Some(inst_level) = inst_perms.get(k).and_then(Json::as_str) {
+                            let effective = if level == "write" && inst_level == "write" {
+                                "write"
+                            } else {
+                                "read"
+                            };
+                            granted.insert(k.clone(), effective.to_owned());
+                        }
                     }
                 }
             }
@@ -114,8 +146,12 @@ impl StageTransport {
             return Some(HttpResponse {
                 status: 201,
                 headers: BTreeMap::new(),
-                body: json!({ "token": fake_token(), "expires_at": "2026-12-03T06:00:00Z" })
-                    .to_string(),
+                body: json!({
+                    "token": fake_token(),
+                    "expires_at": "2026-12-03T06:00:00Z",
+                    "permissions": granted,
+                })
+                .to_string(),
             });
         }
         if method == Method::Post && path == "/graphql" {
@@ -137,6 +173,24 @@ impl StageTransport {
                     body: Json::Array(pulls.clone()).to_string(),
                 });
             }
+        }
+        if method == Method::Post
+            && let Some(rest) = path.strip_prefix("/repos/acme/web/pulls/")
+            && let Some(num_str) = rest.strip_suffix("/reviews")
+            && let Ok(number) = num_str.parse::<u64>()
+        {
+            let parsed: Json = body
+                .and_then(|b| serde_json::from_str(b).ok())
+                .unwrap_or(Json::Null);
+            self.reviews
+                .lock()
+                .expect("lock")
+                .push((number, parsed.clone()));
+            return Some(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: json!({ "id": 101, "state": parsed["event"] }).to_string(),
+            });
         }
         None
     }
@@ -895,4 +949,211 @@ fn summary_snapshot_renders_deterministic_markdown() {
         note: Some("Next stage: `reviewer`"),
     });
     insta::assert_snapshot!("stage_step_summary", md);
+}
+
+fn reviewer_stage_md(outputs_block: &str) -> String {
+    format!(
+        "---\ndescription: Review PR.\ntrigger: intake\nprovider: claude-code-action\n\
+         limits:\n  timeout: 15m\noutputs:\n{outputs_block}\n\
+         approval:\n  after:\n    wait-for: pr-merged\n---\nReview {{{{ item.key }}}}.\n"
+    )
+}
+
+fn pr_12_json() -> Json {
+    json!({
+        "number": 12,
+        "html_url": "https://github.example/pull/12",
+        "body": "<!-- mw:item 7 -->",
+        "head": { "ref": "mw/7-add-a-thing", "sha": "abc123" },
+        "base": { "ref": "main" }
+    })
+}
+
+#[test]
+fn collect_then_finish_preserves_writes_and_review_changes_requested() {
+    let reviewer =
+        reviewer_stage_md("  open-pr: { max: 1 }\n  comment: { max: 1 }\n  review: { max: 1 }");
+    let fixer = "---\ndescription: Fix review.\ntrigger: reviewer.changes-requested\n\
+                 provider: claude-code-action\nlimits:\n  timeout: 15m\n\
+                 approval:\n  after:\n    wait-for: pr-merged\n---\nFix.\n";
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("reviewer.md", &reviewer),
+        ("fixer.md", fixer),
+    ]);
+    let fake = tasks::repository();
+    let pem = fake.register_app(
+        4242,
+        "acme-web-factory",
+        &[
+            ("contents", "write"),
+            ("issues", "write"),
+            ("pull_requests", "write"),
+        ],
+    );
+    tasks::seed(
+        &fake,
+        &tasks::at("reviewer", Status::Running, Some(RunPhase::Agent)),
+    );
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_pulls(vec![pr_12_json()]);
+    let raw_output = json!({
+        "outcome": "done",
+        "summary": "Found missing error handling",
+        "cost_usd": 0.35,
+        "writes": [
+            { "kind": "open-pr", "title": "Valid PR", "body": "Follow-up fix", "files": [{ "path": "good.txt", "text": "yes" }] },
+            { "kind": "open-pr", "branch": "wrong-prefix", "title": "Rejected", "files": [{ "path": "bad.txt", "text": "no" }] },
+            { "kind": "comment", "body": "Please handle timeouts cleanly." },
+            { "kind": "review", "verdict": "request-changes", "body": "Needs timeout handling." }
+        ]
+    });
+    let collect_deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("MW_AGENT_CONCLUSION", "success".to_owned()),
+            ("MW_AGENT_OUTPUT", raw_output.to_string()),
+        ],
+        1_796_172_000,
+    );
+    let collected = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "reviewer", "--item", "7", "--phase", "collect",
+        ],
+        &collect_deps,
+    );
+    assert_eq!(collected.code, 0, "{}", collected.err);
+    assert!(root.join(".mw/result/raw.json").exists());
+
+    let finish_deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("MW_APP_ID", "4242".to_owned()),
+            ("MW_APP_PRIVATE_KEY", pem),
+        ],
+        1_796_172_010,
+    );
+    let finished = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "reviewer", "--item", "7", "--phase", "finish",
+        ],
+        &finish_deps,
+    );
+    assert_eq!(finished.code, 0, "{}", finished.err);
+    let doc: Json = serde_json::from_str(&finished.out).expect("json");
+    assert_eq!(doc["outcome"], "reviewer.changes-requested");
+
+    assert_eq!(fake.pulls().len(), 1);
+    assert_eq!(fake.pulls()[0].title, "Valid PR");
+    assert!(
+        fake.issue_comments(7)
+            .iter()
+            .any(|c| c.body.contains("Please handle timeouts cleanly."))
+    );
+    let reviews = transport.reviews.lock().expect("lock");
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].0, 12);
+    assert_eq!(reviews[0].1["event"], "REQUEST_CHANGES");
+    assert_eq!(reviews[0].1["body"], "Needs timeout handling.");
+}
+
+#[test]
+fn finish_rejects_write_when_app_token_lacks_grant() {
+    let reviewer = r"---
+description: Review PR.
+trigger: intake
+provider: claude-code-action
+limits:
+  timeout: 15m
+outputs:
+  review: { max: 1 }
+---
+Review.
+";
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("reviewer.md", reviewer),
+    ]);
+    let fake = tasks::repository();
+    let pem = fake.register_app(4242, "acme-web-factory", &[("issues", "write")]);
+    let rec = tasks::at("reviewer", Status::Running, Some(RunPhase::Agent));
+    tasks::seed(&fake, &rec);
+
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_installation_perms(json!({
+        "metadata": "read",
+        "issues": "write"
+    }));
+    transport.set_pulls(vec![json!({
+        "number": 12,
+        "html_url": "https://github.example/pull/12",
+        "body": "<!-- mw:item 7 -->",
+        "head": { "ref": "mw/7-add-a-thing", "sha": "abc123" },
+        "base": { "ref": "main" }
+    })]);
+
+    fs::create_dir_all(root.join(".mw/result")).expect("dir");
+    fs::write(
+        root.join(".mw/result/raw.json"),
+        json!({
+            "outcome": "done",
+            "writes": [{ "kind": "review", "verdict": "approve", "body": "LGTM" }]
+        })
+        .to_string(),
+    )
+    .expect("write raw");
+    fs::write(
+        root.join(".mw/result/result.json"),
+        json!({ "outcome": "done", "writes": [] }).to_string(),
+    )
+    .expect("write result");
+
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("MW_APP_ID", "4242".to_owned()),
+            ("MW_APP_PRIVATE_KEY", pem),
+        ],
+        1_796_172_000,
+    );
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "reviewer", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    assert!(transport.reviews.lock().expect("lock").is_empty());
+
+    let client = millwright_adapters::github::GitHubClient::with_transport(
+        millwright_adapters::secret::SecretString::new(fake_token()),
+        transport,
+    );
+    let adapter = millwright_adapters::issues::GitHubIssues::new(client, "acme", "web", tasks::BOT);
+    let saved =
+        millwright_adapters::http::block_on(millwright_adapters::CoordinationProvider::record(
+            &adapter,
+            &millwright_adapters::RunCx::factory(),
+            &millwright_adapters::TaskId::new("7"),
+        ))
+        .expect("runtime")
+        .expect("record")
+        .expect("some");
+    let review_write = saved.stages["reviewer"]
+        .writes
+        .iter()
+        .find(|w| w.kind == "review")
+        .expect("review write recorded");
+    assert!(!review_write.applied);
+    assert!(
+        review_write
+            .rejected
+            .as_deref()
+            .is_some_and(|r| r.contains("pull_requests:write")),
+        "{review_write:?}"
+    );
 }

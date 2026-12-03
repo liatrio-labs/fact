@@ -20,20 +20,27 @@ use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::Method;
 use millwright_adapters::issues::GitHubIssues;
+use millwright_adapters::outputs::{Grant, Landing, apply as apply_outputs_step};
 use millwright_adapters::pull::{self, FileChange};
-use millwright_adapters::secret::{SecretString, scrub_secrets};
+use millwright_adapters::secret::SecretString;
 use millwright_adapters::{
-    CoordinationProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus, TaskId,
+    Capability, CapabilityLevel, CapabilitySet, Check, CoordinationProvider, Event, NewPullRequest,
+    PrRef, Provider, ProviderError, ProviderKind, PullRequest, RawEvent, RepositoryProvider,
+    Review, RunCx, Stage, StageMarker, StageStatus, TaskId, Verdict,
 };
 use millwright_config::grammar::{Amount, parse_duration};
 use millwright_config::graph::{Graph, State as EdgeState};
 use millwright_config::identity::IdentityKind;
 use millwright_config::inherit::{EffectiveAgent, Plain, Setting, Value};
-use millwright_config::plan::{AgentShape, FactoryShape, Write as AllowedWrite};
+use millwright_config::plan::{AgentShape, FactoryShape};
 use millwright_config::policy::RepoName;
 use millwright_config::{Resolved, frontmatter};
 use millwright_diag::{Diagnostic, codes};
 use millwright_run::limits::RunLimits;
+use millwright_run::outputs::{
+    Item as OutputItem, Policy as OutputPolicy, check as check_outputs, parse as parse_result_doc,
+    slug as output_slug,
+};
 use millwright_run::record::{TaskRecord, WriteRecord};
 use millwright_run::stage::{
     AgentDecision, AgentResult, FinishDecision, FinishDisposition, NextJob, PrepareDecision,
@@ -59,6 +66,7 @@ const OFFLINE: u8 = 7;
 
 const INTENT_PATH: &str = ".mw/result/intent.json";
 const RESULT_PATH: &str = ".mw/result/result.json";
+const RAW_RESULT_PATH: &str = ".mw/result/raw.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct IntentFile {
@@ -85,21 +93,17 @@ struct RawOutput {
 struct ProposedWrite {
     kind: String,
     #[serde(default)]
-    body: Option<String>,
+    branch: Option<String>,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
-    branch: Option<String>,
-    #[serde(default)]
-    base: Option<String>,
-    #[serde(default)]
-    pr: Option<u64>,
-    #[serde(default)]
-    event: Option<String>,
-    #[serde(default)]
-    labels: Vec<String>,
-    #[serde(default)]
     files: Vec<ProposedFile>,
+}
+
+struct OpenPrFiles {
+    branch: Option<String>,
+    title: Option<String>,
+    files: Vec<FileChange>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -320,6 +324,7 @@ struct StageEnv<'a> {
     adapter: &'a GitHubIssues,
     login: &'a str,
     config: &'a StageConfig<'a>,
+    grant: Grant,
     now: u64,
 }
 
@@ -339,7 +344,7 @@ fn run_phase_with_factory<O: Write, E: Write>(
             return code;
         }
     };
-    if ctx.deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true") || minted_token.is_some() {
+    if !ctx.global.json && ctx.deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true") {
         mask_stage_secrets(
             ctx.phase,
             ctx.agent_shape,
@@ -387,11 +392,13 @@ fn run_phase_with_factory<O: Write, E: Write>(
         limits,
         routes: &routes,
     };
+    let grant = grant_from_token(minted_token.as_ref());
     let env = StageEnv {
         client: &client,
         adapter: &adapter,
         login: &login,
         config: &stage_config,
+        grant,
         now,
     };
 
@@ -645,6 +652,20 @@ fn resolve_fallback_token(deps: &AuthDeps) -> String {
     resolve_github_token(deps.env.as_ref(), deps.store.as_ref(), deps.gh.as_ref())
         .map(|resolved| resolved.token.expose().to_owned())
         .unwrap_or_default()
+}
+
+fn grant_from_token(minted: Option<&MintedToken>) -> Grant {
+    match minted {
+        Some(token) => {
+            let entries: Vec<String> = token
+                .permissions
+                .iter()
+                .map(|(scope, level)| format!("{scope}:{level}"))
+                .collect();
+            Grant::new(entries.iter().map(String::as_str))
+        }
+        None => Grant::new(["issues:write", "contents:write", "pull_requests:write"]),
+    }
 }
 
 struct PrepareOutcome {
@@ -1133,10 +1154,15 @@ fn run_collect<O: Write, E: Write>(
         .directory
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    if !args.run.dry_run
-        && let Ok(text) = serde_json::to_string_pretty(&result)
-    {
-        let _ = write_local_file(root.join(RESULT_PATH), &text);
+    if !args.run.dry_run {
+        if let Ok(text) = serde_json::to_string_pretty(&result) {
+            let _ = write_local_file(root.join(RESULT_PATH), &text);
+        }
+        if result.failure_reason.is_none() && !raw_output.trim().is_empty() {
+            let _ = write_local_file(root.join(RAW_RESULT_PATH), &raw_output);
+        } else {
+            let _ = fs::remove_file(root.join(RAW_RESULT_PATH));
+        }
     }
     let intent_item = fs::read_to_string(root.join(INTENT_PATH))
         .ok()
@@ -1231,31 +1257,31 @@ fn normalize_agent_result(conclusion: &str, raw_output: &str) -> AgentResult {
                     failure_reason: None,
                 };
             }
-            match serde_json::from_str::<RawOutput>(raw_output) {
-                Ok(parsed) => {
-                    let outcome = parsed.outcome.unwrap_or_else(|| "done".to_owned());
-                    let writes = parsed
+            match parse_result_doc(raw_output) {
+                Ok(doc) => {
+                    let raw_meta: Option<RawOutput> = serde_json::from_str(raw_output).ok();
+                    let writes = doc
                         .writes
                         .into_iter()
                         .map(|w| WriteRecord {
                             kind: w.kind,
-                            id: w.pr.map(|n| format!("#{n}")),
+                            id: None,
                             applied: false,
                             staged: false,
                             rejected: None,
                         })
                         .collect();
                     AgentResult {
-                        outcome,
-                        summary: parsed.summary,
+                        outcome: doc.outcome,
+                        summary: doc.summary,
                         writes,
-                        cost_usd: parsed.cost_usd,
+                        cost_usd: raw_meta.and_then(|r| r.cost_usd),
                         failure_reason: None,
                     }
                 }
-                Err(_) => AgentResult {
+                Err(err) => AgentResult {
                     outcome: "failed".to_owned(),
-                    summary: Some("agent output was not valid JSON".to_owned()),
+                    summary: Some(err.to_string()),
                     writes: Vec::new(),
                     cost_usd: None,
                     failure_reason: Some("invalid_output".to_owned()),
@@ -1345,10 +1371,10 @@ async fn finish_agent_result(
 ) -> Result<FinishPhaseOutcome, StageError> {
     let root = workspace_root(ctx.found, ctx.global);
     let result_text = fs::read_to_string(root.join(RESULT_PATH)).ok();
-    let raw_output: Option<RawOutput> = result_text
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok());
-    let agent_result: AgentResult = result_text
+    let raw_text = fs::read_to_string(root.join(RAW_RESULT_PATH))
+        .ok()
+        .or_else(|| result_text.clone());
+    let mut agent_result: AgentResult = result_text
         .as_deref()
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_else(|| AgentResult {
@@ -1359,7 +1385,19 @@ async fn finish_agent_result(
             failure_reason: Some("interrupted".to_owned()),
         });
 
+    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let (checked_opt, raw_files) = prepare_checked_outputs(
+        ctx.agent_shape,
+        ctx.item,
+        &item_meta.title,
+        raw_text.as_deref(),
+        &mut agent_result,
+    );
+
     if ctx.args.run.dry_run {
+        let preview_writes = checked_opt
+            .as_ref()
+            .map_or_else(|| agent_result.writes.clone(), |c| c.records(&[]));
         let md = summary::render(&summary::SummaryInput {
             factory: ctx.shape.name.as_deref().unwrap_or("factory"),
             stage: &ctx.args.id,
@@ -1370,7 +1408,7 @@ async fn finish_agent_result(
             outcome: Some(&agent_result.outcome),
             summary: agent_result.summary.as_deref(),
             cost_usd: agent_result.cost_usd,
-            writes: &agent_result.writes,
+            writes: &preview_writes,
             note: None,
         });
         return Ok(FinishPhaseOutcome {
@@ -1399,17 +1437,20 @@ async fn finish_agent_result(
         .await;
     }
 
-    let proposed = raw_output.map(|r| r.writes).unwrap_or_default();
-    let applied_writes = apply_outputs(
-        ctx,
-        env.client,
-        env.adapter,
-        cx,
-        task_id,
-        &after_outputs_rec,
-        &proposed,
-    )
-    .await;
+    let applied_writes = match checked_opt {
+        Some(checked) => {
+            apply_checked_outputs(
+                ctx,
+                env,
+                &item_meta,
+                &after_outputs_rec,
+                &checked,
+                raw_files,
+            )
+            .await
+        }
+        None => Vec::new(),
+    };
     let after_hooks_rec = begin_hooks_after(&after_outputs_rec, applied_writes.clone(), env.now)
         .map_err(|err| StageError::Runtime(err.to_string()))?;
     env.adapter
@@ -1420,11 +1461,75 @@ async fn finish_agent_result(
         env,
         cx,
         task_id,
+        item_meta,
         &after_hooks_rec,
         &agent_result,
         &applied_writes,
     )
     .await
+}
+
+fn prepare_checked_outputs(
+    agent_shape: &AgentShape,
+    item: u64,
+    title: &str,
+    raw_text: Option<&str>,
+    agent_result: &mut AgentResult,
+) -> (Option<millwright_run::outputs::Checked>, Vec<OpenPrFiles>) {
+    if agent_result.failure_reason.is_some() {
+        return (None, Vec::new());
+    }
+    let Some(text) = raw_text else {
+        return (None, Vec::new());
+    };
+    let doc = match parse_result_doc(text) {
+        Ok(doc) => doc,
+        Err(err) => {
+            "failed".clone_into(&mut agent_result.outcome);
+            agent_result.summary = Some(err.to_string());
+            agent_result.failure_reason = Some("invalid_output".to_owned());
+            return (None, Vec::new());
+        }
+    };
+    let raw_files = serde_json::from_str::<RawOutput>(text)
+        .map(|raw| {
+            raw.writes
+                .into_iter()
+                .filter(|w| w.kind == "open-pr")
+                .map(|w| OpenPrFiles {
+                    branch: w.branch,
+                    title: w.title,
+                    files: w
+                        .files
+                        .into_iter()
+                        .map(|f| FileChange {
+                            path: f.path,
+                            text: f.text,
+                        })
+                        .collect(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let item_key = item.to_string();
+    let slug = output_slug(title);
+    let checked = check_outputs(
+        &OutputPolicy::from_agent(agent_shape),
+        &doc,
+        &OutputItem {
+            key: &item_key,
+            slug: &slug,
+        },
+    );
+    agent_result.outcome.clone_from(&checked.outcome);
+    if checked.summary.is_some() {
+        agent_result.summary.clone_from(&checked.summary);
+    }
+    if let Some(reason) = &checked.failure {
+        agent_result.summary = Some(reason.clone());
+        agent_result.failure_reason = Some("invalid_output".to_owned());
+    }
+    (Some(checked), raw_files)
 }
 
 async fn finish_limit_stop(
@@ -1479,17 +1584,21 @@ async fn finish_limit_stop(
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "after-hooks receive already fetched item metadata to avoid a duplicate read"
+)]
 async fn finish_after_hooks(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
     cx: &RunCx,
     task_id: &TaskId,
+    item_meta: ItemMeta,
     after_hooks_rec: &TaskRecord,
     agent_result: &AgentResult,
     applied_writes: &[WriteRecord],
 ) -> Result<FinishPhaseOutcome, StageError> {
     let steps = hooks::parse(ctx.effective, "after");
-    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let branch = branch_for_task(ctx.item, &item_meta.title, after_hooks_rec);
     let default_branch = item_meta.default_branch.clone();
     let pr_var = fetch_pr_var(env.client, ctx.repo, ctx.item, &branch).await;
@@ -1742,336 +1851,246 @@ fn render_finish_summary(
     })
 }
 
-async fn apply_outputs(
+async fn apply_checked_outputs(
     ctx: &PhaseRunArgs<'_>,
-    client: &GitHubClient,
-    adapter: &GitHubIssues,
-    cx: &RunCx,
-    task_id: &TaskId,
+    env: &StageEnv<'_>,
+    item_meta: &ItemMeta,
     record: &TaskRecord,
-    proposed: &[ProposedWrite],
+    checked: &millwright_run::outputs::Checked,
+    open_pr_files: Vec<OpenPrFiles>,
 ) -> Vec<WriteRecord> {
-    if ctx.agent_shape.writes.is_empty() {
-        return proposed
+    let branch = branch_for_task(ctx.item, &item_meta.title, record);
+    let pr_ref = fetch_pr_var(env.client, ctx.repo, ctx.item, &branch)
+        .await
+        .map(|pr| PrRef::new(format!("#{}", pr.number)));
+    let repo_adapter = StageRepo::new(env.client, ctx.repo.owner(), ctx.repo.name(), open_pr_files);
+    let task_id = TaskId::new(ctx.item.to_string());
+    let identity = RunCx::factory();
+    let landing = Landing {
+        coordination: env.adapter,
+        repository: Some(&repo_adapter),
+        task: &task_id,
+        base: &item_meta.default_branch,
+        pull: pr_ref.as_ref(),
+        identity: &identity,
+        grant: &env.grant,
+    };
+    apply_outputs_step(&landing, checked).await.records
+}
+
+struct StageRepo<'a> {
+    client: &'a GitHubClient,
+    owner: &'a str,
+    repo: &'a str,
+    open_pr_files: std::sync::Mutex<Vec<OpenPrFiles>>,
+    capabilities: CapabilitySet,
+}
+
+impl<'a> StageRepo<'a> {
+    fn new(
+        client: &'a GitHubClient,
+        owner: &'a str,
+        repo: &'a str,
+        files: Vec<OpenPrFiles>,
+    ) -> Self {
+        let caps = Capability::for_kind(ProviderKind::Repository).map(|c| {
+            let level = match c {
+                Capability::PrOpen | Capability::PrReview => CapabilityLevel::Native,
+                _ => CapabilityLevel::Unsupported,
+            };
+            (c, level)
+        });
+        Self {
+            client,
+            owner,
+            repo,
+            open_pr_files: std::sync::Mutex::new(files),
+            capabilities: CapabilitySet::new(ProviderKind::Repository, caps).unwrap_or_else(|_| {
+                CapabilitySet::uniform(ProviderKind::Repository, CapabilityLevel::Unsupported)
+            }),
+        }
+    }
+
+    fn take_files(&self, pr: &NewPullRequest) -> Vec<FileChange> {
+        let Ok(mut entries) = self.open_pr_files.lock() else {
+            return Vec::new();
+        };
+        let pos = entries
             .iter()
-            .map(|w| WriteRecord {
-                kind: w.kind.clone(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some(
-                    "outputs is not configured (missing outputs means no writes)".to_owned(),
-                ),
+            .position(|entry| {
+                let branch_ok = entry
+                    .branch
+                    .as_deref()
+                    .is_none_or(|branch| branch == pr.branch);
+                let title_ok = entry
+                    .title
+                    .as_deref()
+                    .is_some_and(|title| title.trim() == pr.title);
+                branch_ok && title_ok
             })
-            .collect();
+            .or_else(|| {
+                entries.iter().position(|entry| {
+                    entry
+                        .branch
+                        .as_deref()
+                        .is_none_or(|branch| branch == pr.branch)
+                })
+            });
+        pos.map_or_else(Vec::new, |idx| entries.remove(idx).files)
     }
 
-    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut records = Vec::with_capacity(proposed.len());
-    for write in proposed {
-        if write.kind == "merge" {
-            records.push(WriteRecord {
-                kind: write.kind.clone(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some("agents cannot merge pull requests; a human merges".to_owned()),
-            });
-            continue;
+    async fn add_pr_labels(&self, number: u64, labels: &[String]) -> Result<(), ProviderError> {
+        if labels.is_empty() {
+            return Ok(());
         }
-        let Some(rule) = ctx.agent_shape.writes.iter().find(|r| r.kind == write.kind) else {
-            records.push(WriteRecord {
-                kind: write.kind.clone(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some(format!("`outputs` does not allow `{}`", write.kind)),
-            });
-            continue;
-        };
-        let used = counts.entry(write.kind.clone()).or_insert(0);
-        *used += 1;
-        if let Ok(limit) = rule.max.parse::<usize>()
-            && *used > limit
-        {
-            records.push(WriteRecord {
-                kind: write.kind.clone(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some(format!("exceeds `outputs.{}.max` ({limit})", write.kind)),
-            });
-            continue;
-        }
-        if rule.staged {
-            records.push(WriteRecord {
-                kind: write.kind.clone(),
-                id: None,
-                applied: false,
-                staged: true,
-                rejected: None,
-            });
-            continue;
-        }
-        records
-            .push(execute_one_write(ctx, client, adapter, cx, task_id, record, write, rule).await);
-    }
-    records
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "write execution needs tracker context, record, proposal, and allowlist rule"
-)]
-async fn execute_one_write(
-    ctx: &PhaseRunArgs<'_>,
-    client: &GitHubClient,
-    adapter: &GitHubIssues,
-    cx: &RunCx,
-    task_id: &TaskId,
-    record: &TaskRecord,
-    write: &ProposedWrite,
-    rule: &AllowedWrite,
-) -> WriteRecord {
-    match write.kind.as_str() {
-        "comment" => {
-            let body = write.body.as_deref().unwrap_or_default();
-            if body.trim().is_empty() {
-                return WriteRecord {
-                    kind: "comment".to_owned(),
-                    id: None,
-                    applied: false,
-                    staged: false,
-                    rejected: Some("empty comment body".to_owned()),
-                };
-            }
-            let safe = scrub_secrets(body);
-            match adapter.reply(cx, task_id, &safe).await {
-                Ok(()) => WriteRecord {
-                    kind: "comment".to_owned(),
-                    id: None,
-                    applied: true,
-                    staged: false,
-                    rejected: None,
-                },
-                Err(err) => WriteRecord {
-                    kind: "comment".to_owned(),
-                    id: None,
-                    applied: false,
-                    staged: false,
-                    rejected: Some(err.to_string()),
-                },
-            }
-        }
-        "add-labels" => {
-            let disallowed: Vec<&str> = write
-                .labels
-                .iter()
-                .filter(|label| !rule.labels.is_empty() && !rule.labels.contains(label))
-                .map(String::as_str)
-                .collect();
-            if !disallowed.is_empty() {
-                return WriteRecord {
-                    kind: "add-labels".to_owned(),
-                    id: None,
-                    applied: false,
-                    staged: false,
-                    rejected: Some(format!(
-                        "label(s) not in allowlist: {}",
-                        disallowed.join(", ")
-                    )),
-                };
-            }
-            let payload = json!({ "labels": write.labels }).to_string();
-            match client
-                .request(
-                    Method::Post,
-                    &format!(
-                        "/repos/{}/{}/issues/{}/labels",
-                        ctx.repo.owner(),
-                        ctx.repo.name(),
-                        ctx.item
-                    ),
-                    Some(payload),
-                )
-                .await
-            {
-                Ok(_) => WriteRecord {
-                    kind: "add-labels".to_owned(),
-                    id: Some(write.labels.join(",")),
-                    applied: true,
-                    staged: false,
-                    rejected: None,
-                },
-                Err(err) => WriteRecord {
-                    kind: "add-labels".to_owned(),
-                    id: None,
-                    applied: false,
-                    staged: false,
-                    rejected: Some(err.to_string()),
-                },
-            }
-        }
-        "open-pr" => apply_open_pr(ctx, client, record, write, rule).await,
-        "review" => apply_review(ctx, client, write).await,
-        other => WriteRecord {
-            kind: other.to_owned(),
-            id: None,
-            applied: false,
-            staged: false,
-            rejected: Some(format!("unsupported write kind `{other}`")),
-        },
-    }
-}
-
-async fn apply_open_pr(
-    ctx: &PhaseRunArgs<'_>,
-    client: &GitHubClient,
-    record: &TaskRecord,
-    write: &ProposedWrite,
-    rule: &AllowedWrite,
-) -> WriteRecord {
-    let title = write
-        .title
-        .clone()
-        .unwrap_or_else(|| format!("mw: {} (#{})", ctx.args.id, ctx.item));
-    let mut body = write.body.clone().unwrap_or_default();
-    let marker = format!("<!-- mw:item {} -->", ctx.item);
-    if !body.contains(&marker) {
-        if !body.is_empty() {
-            body.push_str("\n\n");
-        }
-        body.push_str(&marker);
-    }
-    let branch = write
-        .branch
-        .clone()
-        .unwrap_or_else(|| branch_for_task(ctx.item, &title, record));
-    if write.files.is_empty() {
-        let base = match &write.base {
-            Some(base) => base.clone(),
-            None => client
-                .repository(ctx.repo.owner(), ctx.repo.name())
-                .await
-                .map_or_else(|_| "main".to_owned(), |r| r.default_branch),
-        };
-        let payload = json!({
-            "title": title,
-            "body": body,
-            "head": branch,
-            "base": base,
-            "draft": rule.draft,
-        })
-        .to_string();
-        match client
+        let payload = json!({ "labels": labels }).to_string();
+        self.client
             .request(
                 Method::Post,
-                &format!("/repos/{}/{}/pulls", ctx.repo.owner(), ctx.repo.name()),
+                &format!("/repos/{}/{}/issues/{number}/labels", self.owner, self.repo),
                 Some(payload),
             )
             .await
-        {
-            Ok(resp) => {
-                let pr_num = serde_json::from_str::<Json>(&resp.body)
-                    .ok()
-                    .and_then(|v| v.get("number").and_then(Json::as_u64));
-                WriteRecord {
-                    kind: "open-pr".to_owned(),
-                    id: pr_num.map(|n| format!("#{n}")),
-                    applied: true,
-                    staged: false,
-                    rejected: None,
-                }
-            }
-            Err(err) => WriteRecord {
-                kind: "open-pr".to_owned(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some(err.to_string()),
-            },
-        }
-    } else {
-        let files: Vec<FileChange> = write
-            .files
-            .iter()
-            .map(|f| FileChange {
-                path: f.path.clone(),
-                text: f.text.clone(),
-            })
-            .collect();
-        match pull::open(
-            client,
-            ctx.repo.owner(),
-            ctx.repo.name(),
-            &branch,
-            &files,
-            &title,
-            &body,
-        )
-        .await
-        {
-            Ok(opened) => WriteRecord {
-                kind: "open-pr".to_owned(),
-                id: Some(format!("#{}", opened.number)),
-                applied: true,
-                staged: false,
-                rejected: None,
-            },
-            Err(err) => WriteRecord {
-                kind: "open-pr".to_owned(),
-                id: None,
-                applied: false,
-                staged: false,
-                rejected: Some(err.to_string()),
-            },
-        }
+            .map_err(|err| ProviderError::Failed {
+                reason: err.to_string(),
+            })?;
+        Ok(())
     }
 }
 
-async fn apply_review(
-    ctx: &PhaseRunArgs<'_>,
-    client: &GitHubClient,
-    write: &ProposedWrite,
-) -> WriteRecord {
-    let Some(pr_num) = write.pr else {
-        return WriteRecord {
-            kind: "review".to_owned(),
-            id: None,
-            applied: false,
-            staged: false,
-            rejected: Some("review write missing `pr` number".to_owned()),
+impl Provider for StageRepo<'_> {
+    fn id(&self) -> &'static str {
+        "github-stage-outputs"
+    }
+
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Repository
+    }
+
+    fn capabilities(&self) -> &CapabilitySet {
+        &self.capabilities
+    }
+}
+
+impl RepositoryProvider for StageRepo<'_> {
+    fn create_branch(
+        &self,
+        _cx: &RunCx,
+        _name: &str,
+        _from: &str,
+    ) -> impl std::future::Future<Output = Result<(), ProviderError>> {
+        std::future::ready(Err(ProviderError::Unsupported {
+            provider: self.id().to_owned(),
+            capability: Capability::BranchCreate,
+        }))
+    }
+
+    async fn open_pr(&self, _cx: &RunCx, pr: &NewPullRequest) -> Result<PrRef, ProviderError> {
+        let files = self.take_files(pr);
+        if files.is_empty() {
+            let payload = json!({
+                "title": pr.title,
+                "body": pr.body,
+                "head": pr.branch,
+                "base": pr.base,
+                "draft": pr.draft,
+            })
+            .to_string();
+            let resp = self
+                .client
+                .request(
+                    Method::Post,
+                    &format!("/repos/{}/{}/pulls", self.owner, self.repo),
+                    Some(payload),
+                )
+                .await
+                .map_err(|err| ProviderError::Failed {
+                    reason: err.to_string(),
+                })?;
+            let Some(number) = serde_json::from_str::<Json>(&resp.body)
+                .ok()
+                .and_then(|v| v.get("number").and_then(Json::as_u64))
+                .filter(|n| *n > 0)
+            else {
+                return Err(ProviderError::Failed {
+                    reason: "GitHub pull request response missing number".to_owned(),
+                });
+            };
+            self.add_pr_labels(number, &pr.labels).await?;
+            Ok(PrRef::new(format!("#{number}")))
+        } else {
+            let opened = pull::open(
+                self.client,
+                self.owner,
+                self.repo,
+                &pr.branch,
+                &files,
+                &pr.title,
+                &pr.body,
+            )
+            .await
+            .map_err(|err| ProviderError::Failed {
+                reason: err.to_string(),
+            })?;
+            self.add_pr_labels(opened.number, &pr.labels).await?;
+            Ok(PrRef::new(format!("#{}", opened.number)))
+        }
+    }
+
+    fn pr(
+        &self,
+        _cx: &RunCx,
+        _pr: &PrRef,
+    ) -> impl std::future::Future<Output = Result<PullRequest, ProviderError>> {
+        std::future::ready(Err(ProviderError::Unsupported {
+            provider: self.id().to_owned(),
+            capability: Capability::PrRead,
+        }))
+    }
+
+    async fn review(&self, _cx: &RunCx, pr: &PrRef, review: &Review) -> Result<(), ProviderError> {
+        let number = pr
+            .as_str()
+            .trim_start_matches('#')
+            .parse::<u64>()
+            .map_err(|_| ProviderError::NotFound {
+                what: format!("pull request `{}`", pr.as_str()),
+            })?;
+        let event = match review.verdict {
+            Verdict::Approve => "APPROVE",
+            Verdict::RequestChanges => "REQUEST_CHANGES",
+            Verdict::Comment => "COMMENT",
         };
-    };
-    let event = write.event.as_deref().unwrap_or("COMMENT");
-    let body = scrub_secrets(write.body.as_deref().unwrap_or_default());
-    let payload = json!({ "event": event, "body": body }).to_string();
-    match client
-        .request(
-            Method::Post,
-            &format!(
-                "/repos/{}/{}/pulls/{pr_num}/reviews",
-                ctx.repo.owner(),
-                ctx.repo.name()
-            ),
-            Some(payload),
-        )
-        .await
-    {
-        Ok(_) => WriteRecord {
-            kind: "review".to_owned(),
-            id: Some(format!("#{pr_num}")),
-            applied: true,
-            staged: false,
-            rejected: None,
-        },
-        Err(err) => WriteRecord {
-            kind: "review".to_owned(),
-            id: None,
-            applied: false,
-            staged: false,
-            rejected: Some(err.to_string()),
-        },
+        let payload = json!({ "event": event, "body": review.body }).to_string();
+        self.client
+            .request(
+                Method::Post,
+                &format!("/repos/{}/{}/pulls/{number}/reviews", self.owner, self.repo),
+                Some(payload),
+            )
+            .await
+            .map_err(|err| ProviderError::Failed {
+                reason: err.to_string(),
+            })?;
+        Ok(())
+    }
+
+    fn checks(
+        &self,
+        _cx: &RunCx,
+        _pr: &PrRef,
+    ) -> impl std::future::Future<Output = Result<Vec<Check>, ProviderError>> {
+        std::future::ready(Err(ProviderError::Unsupported {
+            provider: self.id().to_owned(),
+            capability: Capability::ChecksRead,
+        }))
+    }
+
+    fn interpret(&self, _raw: &RawEvent) -> Result<Option<Event>, ProviderError> {
+        Err(ProviderError::Unsupported {
+            provider: self.id().to_owned(),
+            capability: Capability::EventsPush,
+        })
     }
 }
 
