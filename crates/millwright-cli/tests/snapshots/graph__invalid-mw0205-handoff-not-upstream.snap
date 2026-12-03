@@ -90,7 +90,7 @@ error[MW0205]: `handoffs.coder` is not defined in the prompt of `planner`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.20",
+  "mw_version": "0.0.21",
   "directory": ".millwright/agents",
   "stages": [
     {

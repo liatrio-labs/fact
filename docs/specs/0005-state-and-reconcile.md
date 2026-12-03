@@ -161,6 +161,8 @@ stateDiagram-v2
     closed --> [*]
 ```
 
+The status machine is `millwright_run::next_status` (crates/millwright-run). Its tests read the diagram above and the one below from this file and fail when the code and the diagram disagree on an edge, so change both together.
+
 ### Stage phases
 
 Within one stage, the task record tracks the phase, so a stage can span several jobs and survive restarts:
@@ -173,7 +175,8 @@ stateDiagram-v2
     approval_before --> [*]: rejected -> outcome rejected
     hooks_before --> agent: all hooks passed, cooldown over
     hooks_before --> [*]: a hook failed -> outcome failed
-    agent --> outputs: agent result recorded (or limit hit -> failed)
+    agent --> outputs: agent result recorded
+    agent --> [*]: a limit was hit -> outcome failed
     outputs --> hooks_after: allowed writes applied, staged writes recorded
     hooks_after --> approval_after: success-like result and approval.after set
     hooks_after --> [*]: otherwise -> agent outcome
