@@ -1,0 +1,149 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+1 agents in .millwright/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.millwright/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.millwright/agents/coder.md:3:1, agent file)
+    trigger = intake  (.millwright/agents/coder.md:4:1, agent file)
+    context = [ci-logs]  (.millwright/agents/coder.md:5:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot provide
+ --> .millwright/agents/coder.md:5:1
+  |
+5 | context: [ci-logs]
+  | ^^^^^^^
+  |
+  = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`
+
+$ mw graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+--- stderr
+error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot provide
+ --> .millwright/agents/coder.md:5:1
+  |
+5 | context: [ci-logs]
+  | ^^^^^^^
+  |
+  = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`
+
+$ mw graph --format dot --settings  (exit 3)
+digraph millwright {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot provide
+ --> .millwright/agents/coder.md:5:1
+  |
+5 | context: [ci-logs]
+  | ^^^^^^^
+  |
+  = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`
+
+$ mw graph --format json --settings  (exit 3)
+{
+  "schema": "mw.graph/v1",
+  "mw_version": "0.0.23",
+  "directory": ".millwright/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".millwright/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".millwright/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".millwright/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".millwright/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "context",
+          "value": "[ci-logs]",
+          "origin": ".millwright/agents/coder.md:5:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot provide
+ --> .millwright/agents/coder.md:5:1
+  |
+5 | context: [ci-logs]
+  | ^^^^^^^
+  |
+  = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`

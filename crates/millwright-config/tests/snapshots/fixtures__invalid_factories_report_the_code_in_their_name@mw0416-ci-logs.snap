@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot provide
+ --> .millwright/agents/coder.md:5:1
+  |
+5 | context: [ci-logs]
+  | ^^^^^^^
+  |
+  = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`
