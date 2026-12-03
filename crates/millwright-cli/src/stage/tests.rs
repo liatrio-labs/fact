@@ -2184,3 +2184,47 @@ fn a_policy_that_apply_ignored_is_not_checked_at_run_time() {
     let (doc, _) = prepare_under_policy("2usd", "ignored = true\n");
     assert_eq!(doc["next"], "agent");
 }
+
+fn prepare_under_lock(coder_digest: &str) -> (Json, FakeGitHub) {
+    let lock = format!(
+        "lock_version = 1\nformat_version = 1\n\n[mw]\nversion = \"0.0.29\"\n\n[files]\n\"coder.md\" = \"{coder_digest}\"\n\n[graph]\ndigest = \"sha256:0\"\n"
+    );
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+        ("millwright.lock", &lock),
+    ]);
+    let fake = tasks::repository();
+    seed_coder_running(&fake);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    (serde_json::from_str(&res.out).expect("json"), fake)
+}
+
+#[test]
+fn a_stage_whose_files_differ_from_the_lock_fails_with_reason_lock_stale() {
+    let (doc, fake) = prepare_under_lock("sha256:0000");
+    assert_eq!(doc["next"], "");
+    assert_eq!(doc["status"], "failed");
+    let record = tasks::record_of(&fake).expect("record");
+    let summary = record.stages["coder"].summary.clone().unwrap_or_default();
+    assert!(summary.starts_with("lock-stale: "), "{summary}");
+    assert!(summary.contains("coder.md"), "{summary}");
+    assert!(summary.contains("mw apply"), "{summary}");
+}
+
+#[test]
+fn a_stage_whose_files_match_the_lock_runs() {
+    let digest = millwright_adapters::actions::text_digest(default_coder_md());
+    let (doc, _) = prepare_under_lock(&digest);
+    assert_eq!(doc["next"], "agent");
+    assert_eq!(doc["status"], "running");
+}

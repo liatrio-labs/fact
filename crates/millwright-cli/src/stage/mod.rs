@@ -5,6 +5,7 @@ mod admit;
 mod automation;
 mod cursor;
 mod hooks;
+mod lock;
 mod policy;
 mod prompt;
 mod summary;
@@ -904,7 +905,7 @@ async fn prepare_before_hooks(
     let steps = hooks::parse(ctx.effective, "before");
     let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let branch = branch_for_task(ctx.item, &item_meta.title, &intent);
-    let admitted = match policy::recheck(ctx, env) {
+    let admitted = match lock::recheck(ctx).and_then(|()| policy::recheck(ctx, env)) {
         Ok(()) => {
             admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
         }
