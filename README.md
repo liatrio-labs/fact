@@ -178,7 +178,12 @@ acme/web · factory acme-web · mw 0.1.0
 
 ## Install
 
-The installers work now. Homebrew and crates.io are planned (slice 37).
+```bash
+# macOS and Linux
+brew install liatrio-labs/tap/millwright
+```
+
+Without Homebrew:
 
 ```bash
 # Linux and macOS: downloads the release, checks the checksum and the attestation, installs to ~/.local/bin
@@ -190,20 +195,9 @@ curl -LsSf https://raw.githubusercontent.com/liatrio-labs/millwright/main/instal
 irm https://raw.githubusercontent.com/liatrio-labs/millwright/main/install/install.ps1 | iex
 ```
 
-Both read `MW_VERSION` (a release tag; the default is the latest), `MW_INSTALL_DIR`, `MW_REQUIRE_ATTESTATION=1` (fail instead of skipping the attestation check when `gh` is not installed), and `MW_SKIP_ATTESTATION=1`. With `gh` installed and `GH_TOKEN` set, the files are downloaded through `gh release download`, which also works while the repository is private. The checksum is always checked and nothing is installed when a check fails.
+Both scripts read `MW_VERSION` (a release tag; the default is the latest), `MW_INSTALL_DIR`, `MW_REQUIRE_ATTESTATION=1` (fail instead of skipping the attestation check when `gh` is not installed), and `MW_SKIP_ATTESTATION=1`. The checksum is always checked and nothing is installed when a check fails.
 
-Planned:
-
-```bash
-# Homebrew (install/homebrew/formula.sh writes the formula; the tap repository is not created yet)
-brew install liatrio-labs/tap/millwright
-
-# From crates.io (the binary is `mw`; the crate is millwright-cli because `millwright` and `mw` are taken)
-cargo install millwright-cli
-
-# Prebuilt binary through cargo-binstall (uses the release's binstall metadata)
-cargo binstall millwright-cli
-```
+Planned: `cargo install millwright-cli` and `cargo binstall millwright-cli` once the crates are on crates.io. The binary is `mw`; the crate is `millwright-cli` because `millwright` and `mw` are taken.
 
 Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub artifact attestation). Verify a download with `gh attestation verify <file> --repo liatrio-labs/millwright`. The installers and the setup action (`liatrio-labs/millwright/setup`) check the checksum, and the setup action also verifies the attestation and fails if it cannot ([0007](docs/specs/0007-security.md#supply-chain-of-mw-itself)).
 
