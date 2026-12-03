@@ -6,9 +6,9 @@ use std::process::Command;
 
 use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::Method;
-use millwright_adapters::issues::GitHubIssues;
+use millwright_adapters::issues::{DEFAULT_STATUS_FIELD, GitHubIssues, ProjectTarget};
 use millwright_adapters::secret::scrub_secrets;
-use millwright_adapters::{RunCx, TaskId};
+use millwright_adapters::{CoordinationProvider, HookAction as AdapterHook, RunCx, TaskId};
 use millwright_config::factory::FACTORY_FILE;
 use millwright_config::frontmatter;
 use millwright_config::inherit::{EffectiveAgent, Plain, Setting, Value};
@@ -19,13 +19,6 @@ use serde_json::{Value as Json, json};
 use crate::auth::AuthDeps;
 use crate::stage::prompt::{self, TemplateVars};
 use crate::validate::Discovered;
-
-/// `_factory.md` `coordination.project` settings needed by `set-status`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProjectTarget {
-    pub(crate) owner: String,
-    pub(crate) number: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HookStep {
@@ -152,7 +145,6 @@ pub(crate) struct HookCx<'a> {
     pub(crate) stage_id: &'a str,
     pub(crate) workdir: &'a Path,
     pub(crate) deps: &'a AuthDeps,
-    pub(crate) project: Option<&'a ProjectTarget>,
     pub(crate) vars: &'a TemplateVars<'a>,
 }
 
@@ -521,130 +513,14 @@ async fn post_comment(cx: &HookCx<'_>, template: &str) -> Result<(), String> {
 }
 
 async fn set_status(cx: &HookCx<'_>, status_name: &str) -> Result<(), String> {
-    let Some(project) = cx.project else {
-        return Err(
-            "hook `set-status` requires `coordination.project` in `_factory.md`".to_owned(),
-        );
-    };
-    let (project_id, field_id, option_id, item_id) =
-        resolve_project_ids(cx, project, status_name).await?;
-    let update_mutation = r"mutation($projectId:ID!,$itemId:ID!,$fieldId:ID!,$optionId:String!){updateProjectV2ItemFieldValue(input:{projectId:$projectId,itemId:$itemId,fieldId:$fieldId,value:{singleSelectOptionId:$optionId}}){projectV2Item{id}}}";
-    let update_payload = json!({
-        "query": update_mutation,
-        "variables": {
-            "projectId": project_id,
-            "itemId": item_id,
-            "fieldId": field_id,
-            "optionId": option_id,
-        }
-    })
-    .to_string();
-    cx.client
-        .request(Method::Post, "/graphql", Some(update_payload))
+    cx.adapter
+        .hook(
+            &RunCx::factory(),
+            &TaskId::new(cx.item.to_string()),
+            &AdapterHook::SetStatus(status_name.to_owned()),
+        )
         .await
-        .map(|_| ())
         .map_err(|err| err.to_string())
-}
-
-async fn resolve_project_ids(
-    cx: &HookCx<'_>,
-    project: &ProjectTarget,
-    status_name: &str,
-) -> Result<(String, String, String, String), String> {
-    let lookup_query = r#"query($owner:String!,$number:Int!,$repoOwner:String!,$repoName:String!,$issueNumber:Int!){organization(login:$owner){projectV2(number:$number){id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}}} user(login:$owner){projectV2(number:$number){id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}}} repository(owner:$repoOwner,name:$repoName){issueOrPullRequest(number:$issueNumber){... on Issue{id projectItems(first:20){nodes{id project{id}}}} ... on PullRequest{id projectItems(first:20){nodes{id project{id}}}}}}}"#;
-    let payload = json!({
-        "query": lookup_query,
-        "variables": {
-            "owner": project.owner,
-            "number": project.number,
-            "repoOwner": cx.owner,
-            "repoName": cx.repo,
-            "issueNumber": cx.item,
-        }
-    })
-    .to_string();
-    let response = cx
-        .client
-        .request(Method::Post, "/graphql", Some(payload))
-        .await
-        .map_err(|err| err.to_string())?;
-    let data: Json = serde_json::from_str(&response.body).map_err(|err| err.to_string())?;
-    let project_node = data
-        .pointer("/data/organization/projectV2")
-        .filter(|v| !v.is_null())
-        .or_else(|| {
-            data.pointer("/data/user/projectV2")
-                .filter(|v| !v.is_null())
-        })
-        .ok_or_else(|| format!("project {}/#{} not found", project.owner, project.number))?;
-    let project_id = project_node
-        .get("id")
-        .and_then(Json::as_str)
-        .ok_or_else(|| "project id missing".to_owned())?
-        .to_owned();
-    let field_id = project_node
-        .pointer("/field/id")
-        .and_then(Json::as_str)
-        .ok_or_else(|| "project `Status` field missing".to_owned())?
-        .to_owned();
-    let option_id = project_node
-        .pointer("/field/options")
-        .and_then(Json::as_array)
-        .and_then(|opts| {
-            opts.iter().find(|opt| {
-                opt.get("name")
-                    .and_then(Json::as_str)
-                    .is_some_and(|n| n.eq_ignore_ascii_case(status_name))
-            })
-        })
-        .and_then(|opt| opt.get("id"))
-        .and_then(Json::as_str)
-        .ok_or_else(|| format!("project `Status` option `{status_name}` not found"))?
-        .to_owned();
-    let item_id = ensure_project_item(cx, &data, &project_id).await?;
-    Ok((project_id, field_id, option_id, item_id))
-}
-
-async fn ensure_project_item(
-    cx: &HookCx<'_>,
-    data: &Json,
-    project_id: &str,
-) -> Result<String, String> {
-    let issue_node = data.pointer("/data/repository/issueOrPullRequest");
-    if let Some(existing) = issue_node
-        .and_then(|n| n.pointer("/projectItems/nodes"))
-        .and_then(Json::as_array)
-        .and_then(|nodes| {
-            nodes
-                .iter()
-                .find(|node| node.pointer("/project/id").and_then(Json::as_str) == Some(project_id))
-        })
-        .and_then(|node| node.get("id"))
-        .and_then(Json::as_str)
-    {
-        return Ok(existing.to_owned());
-    }
-    let content_id = issue_node
-        .and_then(|n| n.get("id"))
-        .and_then(Json::as_str)
-        .ok_or_else(|| format!("could not attach #{} to project", cx.item))?;
-    let add_mutation = r"mutation($projectId:ID!,$contentId:ID!){addProjectV2ItemById(input:{projectId:$projectId,contentId:$contentId}){item{id}}}";
-    let add_payload = json!({
-        "query": add_mutation,
-        "variables": { "projectId": project_id, "contentId": content_id }
-    })
-    .to_string();
-    let added = cx
-        .client
-        .request(Method::Post, "/graphql", Some(add_payload))
-        .await
-        .map_err(|err| err.to_string())?;
-    let added_json: Json = serde_json::from_str(&added.body).map_err(|err| err.to_string())?;
-    added_json
-        .pointer("/data/addProjectV2ItemById/item/id")
-        .and_then(Json::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| format!("could not attach #{} to project", cx.item))
 }
 
 fn encode_segment(segment: &str) -> String {
@@ -704,5 +580,13 @@ pub(crate) fn project_target(found: &Discovered) -> Option<ProjectTarget> {
             Node::Other(Json::Number(num)) => num.as_u64(),
             _ => None,
         })?;
-    Some(ProjectTarget { owner, number })
+    let field = project
+        .iter()
+        .find(|entry| entry.key.value == "status-field")
+        .and_then(|entry| match &entry.value.value {
+            Node::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .unwrap_or(DEFAULT_STATUS_FIELD);
+    Some(ProjectTarget::new(&owner, number).with_field(field))
 }

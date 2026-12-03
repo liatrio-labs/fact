@@ -1032,3 +1032,52 @@ fn a_result_comment_before_the_run_marker_was_set_changes_nothing() {
     let document: Value = serde_json::from_str(done.out.trim()).expect("one JSON document");
     assert_eq!(document["retriggered"], false, "{document}");
 }
+
+#[test]
+fn a_command_that_a_stage_names_starts_that_stage_for_an_approver() {
+    let fake = repository();
+    seed(
+        &fake,
+        &at("planner", Status::Waiting, Some(Phase::ApprovalAfter)),
+    );
+    let done = signal_in(
+        "command-stage",
+        &[],
+        &fake,
+        "issue_comment",
+        &comment("/mw triage", "alice"),
+        &[],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("record");
+    assert_eq!(
+        (record.stage.as_str(), record.status, record.phase),
+        ("triage", Status::Running, None)
+    );
+    assert!(fake.issue_labels(7).contains("mw:stage:triage"));
+    assert!(!fake.issue_labels(7).contains("mw:stage:planner"));
+}
+
+#[test]
+fn a_command_that_no_stage_names_is_only_reported() {
+    let fake = repository();
+    seed(
+        &fake,
+        &at("planner", Status::Waiting, Some(Phase::ApprovalAfter)),
+    );
+    let done = signal_in(
+        "command-stage",
+        &[],
+        &fake,
+        "issue_comment",
+        &comment("/mw polish", "alice"),
+        &[],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        record_of(&fake).map(|r| r.stage),
+        Some("planner".to_owned())
+    );
+}

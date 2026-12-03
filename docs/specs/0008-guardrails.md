@@ -181,7 +181,7 @@ The label underlines the key and its value. When the value is a built-in default
 
 - `mw plan` shows a "Policy" section with the policy name, digest, applied waivers, and any warnings or violations. `mw apply` refuses to apply a factory with policy errors unless `--ignore-policy` is passed; that flag is printed in the plan output and recorded in the lock, and the required check still fails.
 - `millwright.lock` records the policy's location and digest in a `[policy]` table. `mw plan` reports when the policy changed since the last apply.
-- `mw run` re-evaluates the policy recorded in the lock before each stage and fails the stage with reason `policy` on a violation. This catches a factory that was changed without `apply`; it is defense in depth, not enforcement.
+- `mw run` re-evaluates the policy recorded in the lock before each stage and fails the stage with reason `policy` on a violation. This catches a factory that was changed without `apply`; it is defense in depth, not enforcement. The re-check runs in the `prepare` job, before `hooks.before` and the factory limits. It skips a lock with no `[policy]` table, one that records `ignored`, and a policy it cannot read: the token of a job reaches only the factory repository, so a policy in another repository is read from the cache or not at all. The summary of the stage starts with `policy:` and names each broken rule.
 
 Error codes `MW0500` to `MW0509` are reserved for policy:
 
@@ -230,7 +230,7 @@ v0.1 does:
 - Support `mw validate --policy <repo>//<path>[@ref]` and `--ignore-policy`, which is how the platform-owned required workflow calls mw.
 - Re-check the policy in `mw run`.
 
-Slice 22 builds the file format, the evaluation, `mw validate` (layer 8), the `[policy]` lock table, the `Policy` section and flags in `mw plan`, and policy refusal and `--ignore-policy` lock recording in `mw apply`. The run-time re-check comes with the slices that build `mw run`.
+Slice 22 builds the file format, the evaluation, `mw validate` (layer 8), the `[policy]` lock table, the `Policy` section and flags in `mw plan`, and policy refusal and `--ignore-policy` lock recording in `mw apply`. The run-time re-check is part of `mw run stage` (slice 24).
 
 v0.1 does not:
 

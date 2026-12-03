@@ -212,6 +212,8 @@ pub struct AgentShape {
     /// Whether the stage runs in Cursor automation mode: `provider: cursor` with
     /// `adapter.mode: automation`.
     pub automation: bool,
+    /// The words of its `{ command: \"/mw <word>\" }` triggers, without the `/mw`.
+    pub commands: Vec<String>,
 }
 
 impl AgentShape {
@@ -287,6 +289,18 @@ impl FactoryShape {
     pub fn agent(&self, id: &str) -> Option<&AgentShape> {
         self.agents.iter().find(|agent| agent.id == id)
     }
+}
+
+/// The words of the command triggers of the stage `id`: `triage` for `command /mw triage`.
+fn command_words(graph: &Graph, id: &str) -> Vec<String> {
+    graph.vertex(id).map_or_else(Vec::new, |vertex| {
+        vertex
+            .starts
+            .iter()
+            .filter_map(|start| start.strip_prefix("command /mw "))
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// A change to one authority key of one agent.
@@ -375,6 +389,7 @@ pub fn shape(
             .iter()
             .map(|agent| {
                 let mut shape = agent_shape(agent);
+                shape.commands = command_words(graph, &agent.id);
                 shape.on_rejected = routes(graph, &agent.id, "rejected");
                 shape.on_changes_requested = routes(graph, &agent.id, "changes-requested");
                 shape
@@ -711,6 +726,7 @@ pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         gate_before: gate_shape(agent, "before"),
         gate_after: gate_shape(agent, "after"),
         on_rejected: false,
+        commands: Vec::new(),
         on_changes_requested: false,
         automation: text_at(agent, &["provider"]) == Some("cursor")
             && text_at(agent, &["adapter", "mode"]) == Some("automation"),

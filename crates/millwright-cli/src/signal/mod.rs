@@ -256,6 +256,17 @@ async fn handle(
     let item = format!("{}#{}", facts.repository, id.as_str());
     let choice = choose_target(facts, id, &incoming).await?;
     let agent = record.as_ref().and_then(|r| facts.shape.agent(&r.stage));
+    let starts: Vec<(&str, &str)> = facts
+        .shape
+        .agents
+        .iter()
+        .flat_map(|agent| {
+            agent
+                .commands
+                .iter()
+                .map(|word| (word.as_str(), agent.id.as_str()))
+        })
+        .collect();
     let context = Context {
         factory: facts.shape.name.as_deref().unwrap_or("factory"),
         item: &item,
@@ -267,6 +278,7 @@ async fn handle(
         changes_routes: agent.is_some_and(|a| a.on_changes_requested),
         now: facts.now,
         target: choice.as_target(),
+        starts: &starts,
     };
     let decision = decide(record.as_ref(), &incoming, &context);
     let mut outcome = Outcome {

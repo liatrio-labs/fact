@@ -2092,3 +2092,61 @@ fn writes_beyond_outputs_pause_the_task() {
     assert!(reason.contains("add-labels"), "{reason}");
     assert!(reason.contains("comment"), "{reason}");
 }
+
+fn policy_file(cap: &str) -> String {
+    format!(
+        "---\nversion: 1\nname: acme-baseline\nrules:\n  - id: budget-cap\n    field: agent.limits.budget\n    at-most: {cap}\n---\nKeep the budget under the cap.\n"
+    )
+}
+
+fn lock_with_policy(extra: &str) -> String {
+    format!(
+        "lock_version = 1\nformat_version = 1\n\n[mw]\nversion = \"0.0.29\"\n\n[files]\n\n[graph]\ndigest = \"sha256:0\"\n\n[policy]\nsource = \"policy.md\"\n{extra}"
+    )
+}
+
+fn prepare_under_policy(cap: &str, lock_extra: &str) -> (Json, FakeGitHub) {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+        ("millwright.lock", &lock_with_policy(lock_extra)),
+    ]);
+    fs::write(root.join("policy.md"), policy_file(cap)).expect("write policy");
+    let fake = tasks::repository();
+    seed_coder_running(&fake);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(transport, &[], 1_796_172_000);
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    (serde_json::from_str(&res.out).expect("json"), fake)
+}
+
+#[test]
+fn a_stage_that_breaks_the_recorded_policy_fails_with_reason_policy_before_any_agent_starts() {
+    let (doc, fake) = prepare_under_policy("2usd", "");
+    assert_eq!(doc["next"], "");
+    assert_eq!(doc["status"], "failed");
+    let record = tasks::record_of(&fake).expect("record");
+    let summary = record.stages["coder"].summary.clone().unwrap_or_default();
+    assert!(summary.starts_with("policy: "), "{summary}");
+    assert!(summary.contains("budget-cap"), "{summary}");
+}
+
+#[test]
+fn a_stage_that_meets_the_recorded_policy_runs() {
+    let (doc, _) = prepare_under_policy("3usd", "");
+    assert_eq!(doc["next"], "agent");
+    assert_eq!(doc["status"], "running");
+}
+
+#[test]
+fn a_policy_that_apply_ignored_is_not_checked_at_run_time() {
+    let (doc, _) = prepare_under_policy("2usd", "ignored = true\n");
+    assert_eq!(doc["next"], "agent");
+}
