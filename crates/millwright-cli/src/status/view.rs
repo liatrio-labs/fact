@@ -84,7 +84,19 @@ pub(super) fn detail(entry: &Entry, shape: &FactoryShape, now: u64) -> String {
             }
         }
         Status::Waiting => parts.push(waiting(record, shape)),
-        Status::Failed => parts.push(format!("{}: {}", record.stage, failure(record))),
+        Status::Failed => {
+            parts.push(format!("{}: {}", record.stage, failure(record)));
+            if let Some(cost) = current
+                .and_then(|stage| stage.cost_usd)
+                .filter(|cost| cost.is_finite())
+                .or_else(|| {
+                    (record.cost_usd_today.is_finite() && record.cost_usd_today > 0.0)
+                        .then_some(record.cost_usd_today)
+                })
+            {
+                parts.push(format!("${cost:.2}"));
+            }
+        }
         Status::Queued => parts.push("waits for room or the cooldown".to_owned()),
         Status::Paused => parts.push(
             record
@@ -291,6 +303,9 @@ pub(super) fn render_item(
                 lines.push(format!("{pad}{}", clip(&facts, room)));
             }
             lines.push(format!("{pad}{}", clip(&may_write(agent), room)));
+            if entry.status == Status::Failed {
+                lines.push(format!("{pad}retry: mw retry {}", entry.id));
+            }
         } else if reached {
             let facts = past_facts(record, &agent.id);
             if !facts.is_empty() {
@@ -309,6 +324,14 @@ fn current_facts(entry: &Entry, record: &TaskRecord, shape: &FactoryShape, now: 
             .flatten()
         {
             parts.push(format!("approved by @{}", approval.by));
+        }
+        if entry.status == Status::Failed {
+            if let Some(run) = &stage.run {
+                parts.push(format!("run {run}"));
+            }
+            if record.attempt > 1 {
+                parts.push(format!("attempt {}", record.attempt));
+            }
         }
     }
     let rest = detail(entry, shape, now);
