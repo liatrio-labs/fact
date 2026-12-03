@@ -62,9 +62,9 @@ pub(super) fn check(facts: &Facts<'_>) -> Result<Drift, Skipped> {
     let Some(repo) = RepoName::parse(&facts.repository) else {
         return Err(format!("`{}` is not owner/name", facts.repository));
     };
-    let local = workflows::prepare(facts.found, facts.shape, repo.name())
+    let local = workflows::prepare(facts.found, facts.shape, &repo)
         .map_err(|_| "the generated files could not be prepared".to_owned())?;
-    let remote = plan::read_remote(facts.client, &repo, true, None, false)
+    let remote = plan::read_remote(facts.client, &repo, true, None, false, &facts.shape.repos)
         .map_err(|(diagnostic, _)| diagnostic.summary().to_owned())?;
     let computed = Computed::new(facts.shape, &remote, &local, &[], true);
     let changes = computed.plan.changes.len();
