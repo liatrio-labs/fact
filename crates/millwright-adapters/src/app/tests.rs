@@ -630,8 +630,22 @@ fn mask_lines_and_github_output_entry_handle_multiline_safely() {
         masks,
         "::add-mask::single\n::add-mask::line1\n::add-mask::line2\n"
     );
-    assert_eq!(github_output_entry("next", "agent"), "next=agent\n");
-    let multi = github_output_entry("prompt", "hello\nMW_EOF_0\nworld");
+    assert_eq!(
+        github_output_entry("next", "agent").as_deref(),
+        Some("next=agent\n")
+    );
+    let multi = github_output_entry("prompt", "hello\nMW_EOF_0\nworld").expect("no token");
     assert!(multi.starts_with("prompt<<MW_EOF_1\n"));
     assert!(multi.ends_with("\nMW_EOF_1\n"));
+}
+
+#[test]
+fn a_token_shaped_value_never_becomes_a_github_output_entry() {
+    let user_token = format!("gho_{}", "a1B2".repeat(9));
+    let app_token = format!("ghs_{}", "Z9y8".repeat(9));
+    assert_eq!(github_output_entry("token", &user_token), None);
+    assert_eq!(
+        github_output_entry("prompt", &format!("line one\nuse {app_token}\n")),
+        None
+    );
 }

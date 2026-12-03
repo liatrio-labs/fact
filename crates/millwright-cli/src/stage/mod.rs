@@ -24,7 +24,6 @@ use millwright_adapters::app::{
     MintError, MintedToken, StageJob, github_output_entry, mask_lines, mint_installation_token,
     stage_permissions,
 };
-use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::Method;
 use millwright_adapters::issues::GitHubIssues;
@@ -419,7 +418,7 @@ fn run_phase_with_factory<O: Write, E: Write>(
 
     match ctx.phase {
         Phase::Prepare => run_prepare_phase(ctx, &env, output),
-        Phase::Agent => run_agent_phase(ctx, &env, minted_token.as_ref(), output),
+        Phase::Agent => run_agent_phase(ctx, &env, output),
         Phase::Collect => run_collect(ctx.args, ctx.global, ctx.deps, output),
         Phase::Finish => run_finish_phase(ctx, &env, output),
     }
@@ -450,14 +449,9 @@ fn run_prepare_phase<O: Write, E: Write>(
 fn run_agent_phase<O: Write, E: Write>(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
-    minted: Option<&MintedToken>,
     output: &mut Output<O, E>,
 ) -> u8 {
-    let token_value = minted.map_or_else(
-        || resolve_fallback_token(ctx.deps),
-        |t| t.token.expose().to_owned(),
-    );
-    let outcome = match task::run_async(execute_agent(ctx, env, &token_value), output) {
+    let outcome = match task::run_async(execute_agent(ctx, env), output) {
         Ok(Ok(out)) => out,
         Ok(Err(error)) => return fail_stage(&error, output),
         Err(code) => return code,
@@ -553,7 +547,7 @@ fn acquire_client<O: Write, E: Write>(
 
         let scope_set = scopes_for_job(job, ctx.agent_shape, ctx.graph);
         let scope_refs: Vec<&str> = scope_set.iter().map(String::as_str).collect();
-        let reads_ci = reads_ci_logs(ctx.effective);
+        let reads_ci = ctx.agent_shape.agent.contains("actions:read");
         let permissions = stage_permissions(job, &scope_refs, reads_ci);
         let now = task::now(ctx.deps);
         let minted = task::run_async(
@@ -620,22 +614,6 @@ fn scopes_for_job(job: StageJob, agent_shape: &AgentShape, graph: &Graph) -> BTr
     set
 }
 
-fn reads_ci_logs(effective: &EffectiveAgent) -> bool {
-    let from_context = effective.get("context").is_some_and(|context| {
-        matches!(
-            &context.value,
-            Value::Plain(Plain::List(items))
-                if items.iter().any(|item| matches!(item, Plain::Text(s) if s == "ci-logs"))
-        )
-    });
-    let from_hooks = ["before", "after"].into_iter().any(|phase| {
-        hooks::parse(effective, phase).iter().any(
-            |step| matches!(&step.action, hooks::HookAction::Check(name) if name == "ci-green"),
-        )
-    });
-    from_context || from_hooks
-}
-
 fn mask_stage_secrets<O: Write, E: Write>(
     phase: Phase,
     agent_shape: &AgentShape,
@@ -661,12 +639,6 @@ fn mask_stage_secrets<O: Write, E: Write>(
             }
         }
     }
-}
-
-fn resolve_fallback_token(deps: &AuthDeps) -> String {
-    resolve_github_token(deps.env.as_ref(), deps.store.as_ref(), deps.gh.as_ref())
-        .map(|resolved| resolved.token.expose().to_owned())
-        .unwrap_or_default()
 }
 
 fn grant_from_token(minted: Option<&MintedToken>) -> Grant {
@@ -1112,7 +1084,6 @@ struct AgentPhaseOutcome {
 async fn execute_agent(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
-    token: &str,
 ) -> Result<AgentPhaseOutcome, StageError> {
     let cx = RunCx::factory();
     let task_id = TaskId::new(ctx.item.to_string());
@@ -1187,7 +1158,6 @@ async fn execute_agent(
         &record,
         &branch,
         &rendered_prompt,
-        token,
         &claude_args,
     );
 
@@ -1323,14 +1293,12 @@ fn write_agent_outputs(
     record: &TaskRecord,
     branch: &str,
     rendered_prompt: &str,
-    token: &str,
     claude_args: &str,
 ) {
     if ctx.args.run.dry_run {
         return;
     }
     write_github_output(ctx.deps, "prompt", rendered_prompt);
-    write_github_output(ctx.deps, "token", token);
     write_github_output(ctx.deps, "allowed_bots", login);
     write_github_output(ctx.deps, "claude_args", claude_args);
 
@@ -2745,8 +2713,10 @@ fn write_github_output(deps: &AuthDeps, name: &str, value: &str) {
     let Some(path) = deps.env.var("GITHUB_OUTPUT") else {
         return;
     };
+    let Some(entry) = github_output_entry(name, value) else {
+        return;
+    };
     if let Ok(mut file) = fs::OpenOptions::new().append(true).create(true).open(path) {
-        let entry = github_output_entry(name, value);
         let _ = file.write_all(entry.as_bytes());
     }
 }

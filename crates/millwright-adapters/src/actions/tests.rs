@@ -31,6 +31,7 @@ fn stage(id: &str) -> Stage {
         label: Some(format!("mw:stage:{id}")),
         prepare: BTreeSet::from(["issues:write".to_owned()]),
         finish: BTreeSet::from(["issues:write".to_owned(), "contents:write".to_owned()]),
+        agent: BTreeSet::new(),
     }
 }
 
@@ -505,4 +506,87 @@ fn an_unreadable_target_is_blocked_whether_or_not_forwarding_is_wanted() {
         assert_eq!(plan.changes[0].action, Action::Blocked);
         assert!(plan.changes[0].why[0].contains("acme/api cannot be read: no access"));
     }
+}
+
+/// The `uses:` of each step that has an id, in one workflow.
+fn step_uses(text: &str) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(id) = line.strip_prefix("- id: ") {
+            current = Some(id.trim().to_owned());
+        } else if line.starts_with("- ") {
+            current = None;
+        } else if let (Some(id), Some(uses)) = (&current, line.strip_prefix("uses: ")) {
+            found.insert(id.clone(), uses.to_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn no_generated_step_passes_a_token_through_a_step_output() {
+    let mut reader = stage("reviewer");
+    reader.agent = BTreeSet::from(["actions:read".to_owned(), "checks:read".to_owned()]);
+    let stages = [stage("planner"), stage("coder"), reader];
+    for job_token in [false, true] {
+        let spec = FactorySpec {
+            job_token,
+            ..spec()
+        };
+        for workflow in generate(&spec, &stages).expect("generates") {
+            let text = &workflow.text;
+            assert!(
+                !text.contains("GITHUB_OUTPUT"),
+                "{} writes to GITHUB_OUTPUT",
+                workflow.path
+            );
+            let uses = step_uses(text);
+            for (at, _) in text.match_indices(".outputs.token") {
+                let id = text[..at]
+                    .rsplit("steps.")
+                    .next()
+                    .expect("a step reference");
+                let action = uses.get(id).map_or("", String::as_str);
+                assert!(
+                    action.starts_with("actions/create-github-app-token@"),
+                    "{} reads a token from step `{id}`, which is not the app token action",
+                    workflow.path
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_agent_token_is_minted_read_only_and_reads_ci_only_when_asked() {
+    let mut reader = stage("reviewer");
+    reader.agent = BTreeSet::from(["actions:read".to_owned(), "checks:read".to_owned()]);
+    let workflows = generate(&spec(), &[stage("coder"), reader]).expect("generates");
+    let token_step = |id: &str| {
+        let text = &workflows
+            .iter()
+            .find(|w| w.path.ends_with(&format!("mw-stage-{id}.yml")))
+            .expect("the stage workflow")
+            .text;
+        let start = text.find("- id: agent-token").expect("a token step");
+        let end = text[start..].find("- id: agent\n").expect("the agent step") + start;
+        text[start..end].to_owned()
+    };
+    for id in ["coder", "reviewer"] {
+        let step = token_step(id);
+        let permissions: Vec<&str> = step
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("permission-"))
+            .collect();
+        assert!(
+            permissions.iter().all(|line| line.ends_with(": read")),
+            "{step}"
+        );
+    }
+    assert!(!token_step("coder").contains("permission-actions"));
+    assert!(token_step("reviewer").contains("permission-actions: read"));
+    assert!(token_step("reviewer").contains("permission-checks: read"));
 }

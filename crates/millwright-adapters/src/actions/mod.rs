@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 use crate::plan::{Action, Address, Change, FieldChange, Reason};
 
 pub use pins::{
-    ALL as PINS, CHECKOUT, CLAUDE_CODE_ACTION, DOWNLOAD_ARTIFACT, Pin, SETUP, UPLOAD_ARTIFACT,
+    ALL as PINS, CHECKOUT, CLAUDE_CODE_ACTION, CREATE_GITHUB_APP_TOKEN, DOWNLOAD_ARTIFACT, Pin,
+    SETUP, UPLOAD_ARTIFACT,
 };
 
 /// The adapter id in an address.
@@ -105,6 +106,9 @@ pub struct Stage {
     pub prepare: BTreeSet<String>,
     /// What the finish job needs to write, as `scope:level`.
     pub finish: BTreeSet<String>,
+    /// What the agent's read-only token reads besides contents, issues, and pull requests, as
+    /// `scope:read`.
+    pub agent: BTreeSet<String>,
 }
 
 /// Which job of a workflow.

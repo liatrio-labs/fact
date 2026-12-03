@@ -721,7 +721,61 @@ Implement {{ item.key }}: {{ item.title }}.
     assert!(outputs.contains("--model claude-sonnet-4-6"), "{outputs}");
     assert!(outputs.contains("--max-turns 12"), "{outputs}");
     assert!(outputs.contains("--max-budget-usd 3.50"), "{outputs}");
+    assert!(
+        millwright_diag::find_tokens(&outputs).is_empty(),
+        "the step outputs hold a token-shaped value"
+    );
     assert!(root.join(".mw/result/intent.json").exists());
+}
+
+#[test]
+fn a_local_agent_run_writes_no_token_to_github_output() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    let fake = tasks::repository();
+    let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    rec.current_mut().branch = Some("mw/7-add-a-thing".to_owned());
+    tasks::seed(&fake, &rec);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let gh_out = root.join("gh_out.txt");
+    let user_token = format!("gho_{}", "a1B2".repeat(9));
+    assert!(
+        !millwright_diag::find_tokens(&user_token).is_empty(),
+        "the test token is token-shaped"
+    );
+    let deps = deps_with_env(
+        transport,
+        &[
+            ("GITHUB_OUTPUT", gh_out.display().to_string()),
+            ("GH_TOKEN", user_token.clone()),
+        ],
+        1_796_172_000,
+    );
+
+    let res = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "agent"],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    let outputs = fs::read_to_string(&gh_out).expect("outputs");
+    assert!(outputs.contains("prompt"), "the prompt output is written");
+    assert!(
+        !outputs.contains(&user_token),
+        "the caller's token is in the step outputs"
+    );
+    assert!(
+        !outputs
+            .lines()
+            .any(|line| line.starts_with("token=") || line.starts_with("token<<")),
+        "a token output is written"
+    );
+    assert!(
+        millwright_diag::find_tokens(&outputs).is_empty(),
+        "the step outputs hold a token-shaped value"
+    );
 }
 
 #[test]

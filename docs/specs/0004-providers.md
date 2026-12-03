@@ -347,12 +347,20 @@ jobs:
         env:
           MW_APP_ID: ${{ vars.MW_APP_ID }}
           MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
+      - id: agent-token
+        uses: actions/create-github-app-token@<sha> # v3.4.0
+        with:
+          app-id: ${{ vars.MW_APP_ID }}
+          private-key: ${{ secrets.MW_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read   # plus actions and checks read when the agent reads CI logs
       - id: agent
         uses: anthropics/claude-code-action@<sha> # v1
         timeout-minutes: 45                  # limits.timeout
         with:
           prompt: ${{ steps.mw.outputs.prompt }}
-          github_token: ${{ steps.mw.outputs.token }}   # read-only installation token
+          github_token: ${{ steps.agent-token.outputs.token }}   # read-only installation token
           allowed_bots: ${{ steps.mw.outputs.allowed_bots }}
           claude_args: ${{ steps.mw.outputs.claude_args }}  # --model, --max-turns, --max-budget-usd, --allowedTools, --json-schema
           anthropic_api_key: ${{ secrets.MW_ANTHROPIC_API_KEY }}
@@ -386,6 +394,7 @@ jobs:
 Notes on that file:
 
 - `permissions: {}` at the top and `attestations: read` plus `contents: read` on jobs: the job's own `GITHUB_TOKEN` is not used for writes. `attestations: read` is there for the setup step, which verifies the release attestation (it is needed when the release repository is private and does nothing on a public one). mw mints a short-lived installation token for the factory app in each job, scoped to this repository and to the permissions that job needs (installation tokens accept a `permissions` subset and a `repositories` list). Writes made with that token trigger the next workflow, which writes made with `GITHUB_TOKEN` would not.
+- No credential passes through a step output. Step outputs are not masked, can show in logs, and outlive the step, so `mw` never writes a token to `$GITHUB_OUTPUT` (it refuses any token-shaped value there). The agent step gets its read-only token from `actions/create-github-app-token`, which masks it and revokes it when the job ends. With `job-token: true` it uses the job's own `GITHUB_TOKEN`.
 - `concurrency` serializes all work on one task across all mw workflows, without cancelling (`serialize.per_task: native`). This is the lock that makes read-modify-write of task state safe. See [0005](0005-state-and-reconcile.md#concurrency).
 - The `agent` job checks out the repository without persisted credentials, so the agent can commit locally but not push. `--phase collect` writes the result document and, for `open-pr`, the agent's commits as a git bundle. The `finish` job verifies the bundle (base commit, size, no factory paths), pushes it to the `mw/` branch, and opens the pull request.
 - The setup action lives in the millwright repository (`liatrio-labs/millwright/setup`). It downloads the exact `mw` release in the lockfile, checks its SHA-256 against the lock, and verifies the release's Sigstore signature (a GitHub artifact attestation) with `gh attestation verify`, before `mw` runs. A failed check stops the job. See [0007](0007-security.md#supply-chain-of-mw-itself). For local installs, release artifacts carry `cargo binstall` metadata, so `cargo binstall millwright-cli` fetches the same signed binaries.
