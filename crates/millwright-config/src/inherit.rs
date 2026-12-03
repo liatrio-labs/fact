@@ -224,6 +224,28 @@ impl EffectiveAgent {
         self.settings.iter().find(|setting| setting.key == key)
     }
 
+    /// Walks a nested setting path and returns a scalar value as text.
+    #[must_use]
+    pub fn setting_scalar(&self, path: &[&str]) -> Option<String> {
+        let mut settings = self.settings.as_slice();
+        let (&last, prefix) = path.split_last()?;
+        for key in prefix {
+            let Setting {
+                value: Value::Map(inner),
+                ..
+            } = settings.iter().find(|setting| setting.key == *key)?
+            else {
+                return None;
+            };
+            settings = inner;
+        }
+        match &settings.iter().find(|setting| setting.key == last)?.value {
+            Value::Plain(Plain::Text(text) | Plain::Number(text)) => Some(text.clone()),
+            Value::Plain(Plain::Bool(flag)) => Some(flag.to_string()),
+            _ => None,
+        }
+    }
+
     /// The leaf settings, flattened in order, each with its value and origin as text.
     #[must_use]
     pub fn rows(&self) -> Vec<Row> {

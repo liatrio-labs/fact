@@ -22,6 +22,7 @@ pub mod outputs;
 pub mod parse;
 pub mod plan;
 pub mod policy;
+pub mod prompt;
 pub mod references;
 pub mod schema;
 mod semantics;
