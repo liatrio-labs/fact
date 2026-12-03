@@ -2,7 +2,7 @@
 source: crates/millwright-config/src/plan.rs
 expression: "permissions_of(&[(\"solo.md\", &reads)])"
 ---
-actions: read
+actions: write
 checks: read
 contents: read
 issues: write

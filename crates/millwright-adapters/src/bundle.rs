@@ -89,7 +89,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, BundleError> {
         return Err(BundleError::Git(format!(
             "git {}: {}",
             args.first().copied().unwrap_or_default(),
-            err.trim()
+            millwright_diag::redact(err.trim())
         )));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

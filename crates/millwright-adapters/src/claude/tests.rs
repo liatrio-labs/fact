@@ -47,6 +47,22 @@ fn a_file_that_sets_nothing_gets_only_the_schema() {
 }
 
 #[test]
+fn model_inherit_names_no_model() {
+    let schema = json!({});
+    let none: Vec<String> = Vec::new();
+    let made = inputs(&Plan {
+        model: "inherit",
+        tools: &none,
+        max_turns: None,
+        budget_cents: None,
+        schema: &schema,
+        factory_login: "a[bot]",
+    })
+    .expect("inputs");
+    assert_eq!(made.claude_args, "--json-schema '{}'");
+}
+
+#[test]
 fn a_single_quote_in_the_schema_survives_the_shell_split() {
     let schema = json!({ "description": "it's" });
     let none: Vec<String> = Vec::new();

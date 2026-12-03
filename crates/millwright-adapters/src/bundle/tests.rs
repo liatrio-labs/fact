@@ -289,3 +289,13 @@ fn branch_names_with_surprises_are_refused() {
     }
     assert!(valid_branch("mw/7-add-a-thing"));
 }
+
+#[test]
+fn git_errors_do_not_carry_tokens_from_the_remote_url() {
+    let repo = scratch("redact");
+    run(&repo, &["init", "-q"]);
+    let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let remote = format!("https://x-access-token:{token}@127.0.0.1:9/none.git");
+    let error = git(&repo, &["ls-remote", &remote]).expect_err("the remote is unreachable");
+    assert!(!error.to_string().contains(&token), "{error}");
+}

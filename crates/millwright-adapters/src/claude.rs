@@ -66,7 +66,7 @@ pub fn inputs(plan: &Plan<'_>) -> Result<Inputs, ProviderError> {
         });
     }
     let mut args = Vec::new();
-    if !plan.model.is_empty() {
+    if !plan.model.is_empty() && !plan.model.eq_ignore_ascii_case("inherit") {
         args.push(format!("--model {}", quote(plan.model)));
     }
     if !plan.tools.is_empty() {

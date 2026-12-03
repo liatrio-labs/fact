@@ -380,6 +380,9 @@ fn app_permissions(
         if reads_ci_logs(agent) {
             needs.require("actions", "read");
         }
+        if text_at(agent, &["provider"]) == Some("claude-code-action") {
+            needs.require("actions", "write");
+        }
     }
     needs.levels()
 }
@@ -1465,6 +1468,12 @@ mod tests {
                 ("reviewer.md", REVIEWER),
             ])
         );
+    }
+
+    #[test]
+    fn the_claude_provider_needs_actions_write_to_read_and_cancel_runs() {
+        let text = permissions_of(&[("solo.md", SOLO)]);
+        assert!(text.contains("actions: write"), "{text}");
     }
 
     #[test]
