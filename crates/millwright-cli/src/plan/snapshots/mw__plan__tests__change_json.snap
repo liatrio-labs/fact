@@ -227,6 +227,18 @@ expression: versionless(&out)
       "why": [
         ".github/workflows/mw-reconcile.yml"
       ]
+    },
+    {
+      "action": "blocked",
+      "address": "github-actions.app.acme-web-factory",
+      "fields": [],
+      "help": [
+        "create it: mw app create"
+      ],
+      "reason": "blocked",
+      "why": [
+        "the factory app is not set up"
+      ]
     }
   ],
   "diagnostics": [],
@@ -255,7 +267,7 @@ expression: versionless(&out)
   "schema": "mw.plan/v1",
   "summary": {
     "adopt": 0,
-    "blocked": 0,
+    "blocked": 1,
     "create": 8,
     "delete": 1,
     "manual": 0,

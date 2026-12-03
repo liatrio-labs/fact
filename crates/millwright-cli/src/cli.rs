@@ -377,6 +377,7 @@ const APP_CREATE_EXAMPLES: &str = "\
 Examples:
   mw app create
   mw app create --headless
+  mw app create --html app.html
   mw app create --shared --org acme";
 
 const APP_SHOW_EXAMPLES: &str = "\
@@ -790,9 +791,17 @@ pub(crate) struct AppCreateArgs {
     #[arg(long, requires = "org")]
     pub(crate) shared: bool,
 
-    /// The organization that owns a shared app.
+    /// The organization that owns the app. A shared app needs one.
     #[arg(long, value_name = "ORG")]
     pub(crate) org: Option<String>,
+
+    /// Write the page for `--headless` to this file, for a machine that cannot reach the site.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) html: Option<PathBuf>,
+
+    /// Also save the private key to this file, readable by you only.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) save_key: Option<PathBuf>,
 }
 
 /// Subcommands of `mw auth`.

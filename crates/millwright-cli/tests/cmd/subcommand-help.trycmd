@@ -1153,7 +1153,13 @@ Options:
           Create one org-wide app that several factories share
 
       --org <ORG>
-          The organization that owns a shared app
+          The organization that owns the app. A shared app needs one
+
+      --html <PATH>
+          Write the page for `--headless` to this file, for a machine that cannot reach the site
+
+      --save-key <PATH>
+          Also save the private key to this file, readable by you only
 
   -h, --help
           Print help (see a summary with '-h')
@@ -1208,6 +1214,7 @@ Global options:
 Examples:
   mw app create
   mw app create --headless
+  mw app create --html app.html
   mw app create --shared --org acme
 
 ```

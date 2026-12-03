@@ -11,6 +11,10 @@ Authority changes (review these first)
 
 mw will make these changes to acme/web:
 
+  Variables and secrets
+  ! blocked  app acme-web-factory   (the factory app is not set up)
+               create it: mw app create
+
   Labels
   ~ update   label mw:stage:reviewer
                color  "000000" → "fbca04"
@@ -34,5 +38,6 @@ mw will make these changes to acme/web:
     2 labels exist that mw did not create. `--verbose` lists them.
 
 Plan: 8 to create, 2 to change, 1 to delete.
+Blocked: the factory GitHub App is not set up.
 
-Next: mw apply
+Next: mw app create && mw apply

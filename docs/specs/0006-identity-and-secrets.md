@@ -121,6 +121,8 @@ At run time each stage mints a token with only what that stage needs. The plan s
 
 ### Creating the app: manifest flow
 
+Built in slice 20: `mw app create` runs this flow, and `mw plan` and `mw apply` report a missing app as a blocked step that names `mw app create`; they do not create it. The static page is `site/app/index.html`; publishing `site/` to GitHub Pages and a recorded run against a real GitHub App are not part of this slice, because they need a real app. The tests use a fake of GitHub that checks the JWT that mw signs with the key it was given.
+
 `mw apply` (or `mw app create`) uses GitHub's [app manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
 
 1. mw builds the manifest: name (`identities.github.name`, at most 34 characters), `url` (the repository), `hook_attributes: { active: false }`, `default_permissions` (computed), `default_events: []`, `public: false`, and `redirect_url` pointing at a one-shot local server on `127.0.0.1:<random port>`.

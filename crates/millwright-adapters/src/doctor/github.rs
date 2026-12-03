@@ -529,6 +529,7 @@ mod tests {
             visibility: Some("private".to_owned()),
             archived: false,
             permissions: role,
+            owner: None,
         }
     }
 

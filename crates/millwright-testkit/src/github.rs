@@ -15,8 +15,10 @@ use millwright_adapters::http::{
 };
 use serde_json::{Value, json};
 
+use crate::app::AppStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
+pub use crate::app::FakeConversion;
 pub use crate::secrets::FakeOrgSecret;
 
 const API: &str = "https://api.github.com";
@@ -77,8 +79,10 @@ struct State {
     triggers: Vec<Trigger>,
     requests: Vec<String>,
     read_only: bool,
+    org_owner: bool,
     pulls: Vec<FakePull>,
     secrets: Store,
+    app: AppStore,
 }
 
 impl State {
@@ -217,6 +221,13 @@ impl FakeGitHub {
             .unwrap_or_default()
     }
 
+    /// Sets up the factory app as `mw app create` leaves it: the id variable and the key secret.
+    /// The key is a placeholder, so nothing can ask GitHub about the app with it.
+    pub fn set_up_app(&self) {
+        self.put_variable("MW_APP_ID", "4242");
+        self.put_secret("MW_APP_PRIVATE_KEY", "a key");
+    }
+
     /// Adds a repository secret, as if a person had set it.
     pub fn put_secret(&self, name: &str, value: &str) {
         self.lock()
@@ -262,9 +273,66 @@ impl FakeGitHub {
         REPOSITORY_ID
     }
 
+    /// Creates the app of the fake with a new key, as if a person had set it up, and returns the
+    /// key as PEM. It is not installed until [`install_app`](Self::install_app).
+    #[must_use]
+    pub fn register_app(&self, id: u64, slug: &str, permissions: &[(&str, &str)]) -> String {
+        let permissions = permissions
+            .iter()
+            .map(|(scope, level)| ((*scope).to_owned(), (*level).to_owned()))
+            .collect();
+        self.lock().app.register(id, slug, permissions)
+    }
+
+    /// Installs the app on the repository with these permissions, or removes the installation
+    /// when `permissions` is `None`.
+    pub fn install_app(&self, permissions: Option<&[(&str, &str)]>) {
+        self.lock().app.install(permissions.map(|held| {
+            held.iter()
+                .map(|(scope, level)| ((*scope).to_owned(), (*level).to_owned()))
+                .collect()
+        }));
+    }
+
+    /// Whether the app is installed on the repository.
+    #[must_use]
+    pub fn app_installed(&self) -> bool {
+        self.lock().app.is_installed()
+    }
+
+    /// The permissions of the app, if it exists.
+    #[must_use]
+    pub fn app_permissions(&self) -> Option<BTreeMap<String, String>> {
+        self.lock().app.app_permissions()
+    }
+
+    /// Makes GitHub accept `code` once, and create an app as described by `conversion`.
+    pub fn expect_manifest_code(&self, code: &str, conversion: FakeConversion) {
+        self.lock().app.expect_code(code, conversion);
+    }
+
+    /// An Actions variable of the repository.
+    #[must_use]
+    pub fn variable(&self, name: &str) -> Option<String> {
+        self.lock().app.variables.get(name).cloned()
+    }
+
+    /// Sets an Actions variable, as if a person had.
+    pub fn put_variable(&self, name: &str, value: &str) {
+        self.lock()
+            .app
+            .variables
+            .insert(name.to_owned(), value.to_owned());
+    }
+
     /// Makes reading secret names fail with `403`, as it does for a credential without access.
     pub fn forbid_secret_names(&self, forbidden: bool) {
         self.lock().secrets.forbidden = forbidden;
+    }
+
+    /// Makes the owner of the repository an organization (the default is a user).
+    pub fn set_org_owner(&self, org: bool) {
+        self.lock().org_owner = org;
     }
 
     /// Makes the credential read-only (triage access) or lets it write again.
@@ -348,6 +416,17 @@ impl FakeGitHub {
         state.requests.push(format!("{} {path}", request.method));
         if path == "/user" {
             return reply(200, &json!({ "id": 1, "login": "alice", "name": "Alice" }));
+        }
+        let authorization = request
+            .headers
+            .get("authorization")
+            .map_or("", String::as_str);
+        let repository = format!("{}/{}", self.owner, self.repo);
+        if let Some(response) = state
+            .app
+            .route(request.method, path, authorization, &repository)
+        {
+            return response;
         }
         let write = !matches!(request.method, Method::Get);
         if write {
@@ -447,6 +526,10 @@ fn route(
                     "private": true,
                     "visibility": "private",
                     "archived": false,
+                    "owner": {
+                        "login": owner,
+                        "type": if state.org_owner { "Organization" } else { "User" }
+                    },
                     "permissions": {
                         "admin": write, "maintain": write, "push": write, "triage": true, "pull": true
                     }
@@ -460,6 +543,11 @@ fn route(
         }
         (Method::Get, other) if other.starts_with("/contents/") => not_found(),
         (Method::Get, "/pulls") => open_pulls(state, query),
+        (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
+            state
+                .app
+                .variables(method, &other["/actions/variables".len()..], body)
+        }
         (_, other) if other.starts_with("/actions/") => state
             .secrets
             .repository(method, &other["/actions".len()..], query, body)

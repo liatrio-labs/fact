@@ -18,6 +18,8 @@ mw will make these changes to acme/web:
 
   Variables and secrets
   ! missing  secret MW_ANTHROPIC_API_KEY   set it: mw secrets set MW_ANTHROPIC_API_KEY
+  ! blocked  app acme-web-factory          (the factory app is not set up)
+               create it: mw app create
 
   Labels
   ? adopt    label factory             exists, not created by mw
@@ -42,7 +44,8 @@ mw will make these changes to acme/web:
 
 Plan: 15 to create, 0 to change, 0 to delete, 1 to adopt.
 Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
+Blocked: the factory GitHub App is not set up.
 Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or
   set coordination.intake.label.
 
-Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply
+Next: mw app create && mw secrets set MW_ANTHROPIC_API_KEY && mw apply

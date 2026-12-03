@@ -1,0 +1,9 @@
+---
+source: crates/millwright-config/src/plan.rs
+expression: "permissions_of(&[(\"solo.md\", &reads)])"
+---
+actions: read
+checks: read
+contents: read
+issues: write
+metadata: read
