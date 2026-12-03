@@ -114,11 +114,21 @@ expression: pretty
       "rule": "MW-S010",
       "status": "warn",
       "summary": ".github/CODEOWNERS does not cover .github/workflows (MW-S010)"
+    },
+    {
+      "fix": [],
+      "id": "app",
+      "notes": [
+        "GitHub was not asked: MW_APP_PRIVATE_KEY is not in the environment"
+      ],
+      "rule": null,
+      "status": "ok",
+      "summary": "app millwright-factory (id 912345) is set and its key is stored"
     }
   ],
   "failures": 1,
   "mw_version": "[version]",
-  "ok": 4,
+  "ok": 5,
   "repository": "acme/web",
   "schema": "mw.doctor/v1",
   "skipped": 2,

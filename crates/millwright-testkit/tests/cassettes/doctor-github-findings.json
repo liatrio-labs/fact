@@ -133,6 +133,36 @@
         "status": 200,
         "body": "{\"total_count\":0,\"variables\":[]}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/variables/MW_APP_ID"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"name\":\"MW_APP_ID\",\"value\":\"912345\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":2,\"secrets\":[{\"name\":\"MW_ANTHROPIC_API_KEY\",\"created_at\":\"2026-01-02T03:04:05Z\",\"updated_at\":\"2026-01-02T03:04:05Z\"},{\"name\":\"MW_APP_PRIVATE_KEY\",\"created_at\":\"2026-01-02T03:04:05Z\",\"updated_at\":\"2026-01-02T03:04:05Z\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
     }
   ]
 }

@@ -17,5 +17,7 @@ expression: out
   ok    push ruleset: not needed, no agent pushes with its own GitHub identity
   warn  cannot read the CODEOWNERS file: GitHub answered 403: Resource not accessible by integration
         fix: run `mw doctor` with a credential that has the admin role on the repository
+  warn  the variable MW_APP_ID could not be read: GitHub API returned 403 on GET /repos/acme/web/actions/variables/MW_APP_ID: Resource not accessible by integration
+        fix: use a credential that can read the repository's Actions variables
 
-4 warnings, 0 failures.
+5 warnings, 0 failures.

@@ -30,6 +30,7 @@ use crate::output::Output;
 use crate::policy::home_repo;
 use crate::validate;
 
+mod app;
 mod local;
 
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
@@ -120,7 +121,13 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     let (remote, exit) = if global.offline {
         (offline_checks(&needs), 0)
     } else {
-        github_checks(global, deps, repo.as_ref(), &needs, output)
+        github_checks(
+            global,
+            deps,
+            repo.as_ref(),
+            (&needs, resolved.shape.as_ref()),
+            output,
+        )
     };
     checks.extend(remote);
     let exit = exit_code(&checks, exit);
@@ -164,7 +171,10 @@ fn github_checks<O: Write, E: Write>(
     global: &GlobalArgs,
     deps: &AuthDeps,
     repo: Option<&RepoName>,
-    needs: &FactoryNeeds,
+    (needs, shape): (
+        &FactoryNeeds,
+        Option<&millwright_config::plan::FactoryShape>,
+    ),
     output: &mut Output<O, E>,
 ) -> (Vec<Check>, u8) {
     let resolved =
@@ -206,7 +216,12 @@ fn github_checks<O: Write, E: Write>(
             }
         }));
     }
-    let outcome = read_github(&client, repo, resolved.source.label(), needs);
+    let mut outcome = read_github(&client, repo, resolved.source.label(), needs);
+    if outcome.1 == 0
+        && let Some(shape) = shape
+    {
+        outcome.0.extend(app::checks(&client, repo, shape, deps));
+    }
     if let Ok(guard) = traces.lock() {
         for line in guard.iter() {
             output.hint(line);
