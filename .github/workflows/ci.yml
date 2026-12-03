@@ -53,6 +53,20 @@ jobs:
       # `+1.89` overrides rust-toolchain.toml, which pins `stable`.
       - run: cargo +1.89 check --workspace --all-targets --locked
 
+  package:
+    name: crates.io dry run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # Builds each crate that a crates.io upload of millwright-cli needs from its own tarball, on a
+      # copy of the repository. It uploads nothing and leaves `publish = false` in place.
+      - run: .github/scripts/package-dry-run.sh
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
