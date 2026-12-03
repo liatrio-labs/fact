@@ -448,6 +448,156 @@ fn scrub_headers(headers: &BTreeMap<String, String>) -> BTreeMap<String, String>
         .collect()
 }
 
+/// One JSON or status shape divergence between a baseline cassette and a newly recorded cassette.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapeDivergence {
+    /// HTTP method of the compared exchange.
+    pub method: String,
+    /// Canonical endpoint path (with owner/repo normalized).
+    pub path: String,
+    /// Description of the structural difference.
+    pub detail: String,
+}
+
+impl std::fmt::Display for ShapeDivergence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}: {}", self.method, self.path, self.detail)
+    }
+}
+
+/// Replace `/repos/{owner}/{repo}` in `path` with `/repos/{owner}/{repo}` so baseline and sandbox
+/// cassettes can be compared across repository names.
+#[must_use]
+pub fn normalize_repo_path(path: &str, owner: &str, repo: &str) -> String {
+    let prefix = format!("/repos/{owner}/{repo}");
+    if let Some(rest) = path.strip_prefix(&prefix)
+        && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+    {
+        return format!("/repos/{{owner}}/{{repo}}{rest}");
+    }
+    path.to_owned()
+}
+
+/// Compare response shapes of `recorded` against `baseline` for every matching endpoint.
+///
+/// Missing keys, type changes, unexpected 5xx statuses, and malformed JSON when baseline expected
+/// JSON are reported as [`ShapeDivergence`] entries. Extra fields added by an API remain valid.
+#[must_use]
+pub fn compare_cassette_shapes(
+    baseline: &Cassette,
+    baseline_repo: (&str, &str),
+    recorded: &Cassette,
+    recorded_repo: (&str, &str),
+) -> Vec<ShapeDivergence> {
+    let mut diffs = Vec::new();
+    for live in &recorded.exchanges {
+        let live_path = normalize_repo_path(&live.request.path, recorded_repo.0, recorded_repo.1);
+        let Some(base) = baseline.exchanges.iter().find(|entry| {
+            entry
+                .request
+                .method
+                .eq_ignore_ascii_case(&live.request.method)
+                && normalize_repo_path(&entry.request.path, baseline_repo.0, baseline_repo.1)
+                    == live_path
+        }) else {
+            continue;
+        };
+
+        if live.response.status >= 500 {
+            diffs.push(ShapeDivergence {
+                method: live.request.method.clone(),
+                path: live_path,
+                detail: format!(
+                    "live endpoint returned server error {}",
+                    live.response.status
+                ),
+            });
+            continue;
+        }
+
+        let base_ok = (200..300).contains(&base.response.status);
+        let live_ok = (200..300).contains(&live.response.status);
+        if !(base_ok && live_ok) {
+            continue;
+        }
+
+        let Ok(base_json) = serde_json::from_str::<serde_json::Value>(&base.response.body) else {
+            continue;
+        };
+        let Ok(live_json) = serde_json::from_str::<serde_json::Value>(&live.response.body) else {
+            diffs.push(ShapeDivergence {
+                method: live.request.method.clone(),
+                path: live_path,
+                detail: "live response body is not valid JSON".to_owned(),
+            });
+            continue;
+        };
+
+        let mut reasons = Vec::new();
+        check_json_shape(&base_json, &live_json, "$", &mut reasons);
+        for detail in reasons {
+            diffs.push(ShapeDivergence {
+                method: live.request.method.clone(),
+                path: live_path.clone(),
+                detail,
+            });
+        }
+    }
+    diffs
+}
+
+fn check_json_shape(
+    base: &serde_json::Value,
+    live: &serde_json::Value,
+    path: &str,
+    diffs: &mut Vec<String>,
+) {
+    use serde_json::Value;
+
+    match (base, live) {
+        (Value::Object(base_map), Value::Object(live_map)) => {
+            for (key, base_val) in base_map {
+                let child_path = format!("{path}.{key}");
+                let Some(live_val) = live_map.get(key) else {
+                    diffs.push(format!("missing key `{child_path}`"));
+                    continue;
+                };
+                check_json_shape(base_val, live_val, &child_path, diffs);
+            }
+        }
+        (Value::Array(base_items), Value::Array(live_items)) => {
+            if let (Some(first_base), Some(first_live)) = (base_items.first(), live_items.first()) {
+                check_json_shape(first_base, first_live, &format!("{path}[0]"), diffs);
+            }
+        }
+        // Nullable scalars (e.g. GitHub `label.description` or `user.name`) may legitimately be
+        // `null` in one response and a scalar in another, without indicating a schema break.
+        (Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null, Value::Null)
+        | (Value::Null, Value::String(_) | Value::Number(_) | Value::Bool(_))
+        | (Value::String(_), Value::String(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::Bool(_), Value::Bool(_)) => {}
+        (expected, actual) => {
+            diffs.push(format!(
+                "type mismatch at `{path}`: expected {}, got {}",
+                json_kind(expected),
+                json_kind(actual)
+            ));
+        }
+    }
+}
+
+const fn json_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,6 +726,103 @@ mod tests {
         assert!(
             matches!(leak_err, CassetteError::LeakedSecret { .. }),
             "{leak_err}"
+        );
+    }
+
+    fn get_exchange(path: &str, status: u16, body: &str) -> Exchange {
+        Exchange {
+            request: RecordedRequest {
+                method: "GET".to_owned(),
+                path: path.to_owned(),
+                headers: BTreeMap::new(),
+                body: None,
+            },
+            response: RecordedResponse {
+                status,
+                headers: BTreeMap::new(),
+                body: body.to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn shape_comparison_allows_extra_fields_and_catches_missing_keys_or_type_changes() {
+        let baseline = Cassette::new(vec![
+            get_exchange(
+                "/repos/acme/web",
+                200,
+                r#"{"id":1,"full_name":"acme/web","permissions":{"admin":true,"push":true}}"#,
+            ),
+            get_exchange(
+                "/repos/acme/web/labels?per_page=100&page=1",
+                200,
+                r#"[{"name":"bug","color":"d73a4a","description":"Broken"}]"#,
+            ),
+        ]);
+
+        let compatible = Cassette::new(vec![
+            get_exchange(
+                "/repos/liatrio-labs/mw-sandbox-42",
+                200,
+                r#"{"id":999,"full_name":"liatrio-labs/mw-sandbox-42","permissions":{"admin":true,"push":true,"pull":true},"extra_field":123}"#,
+            ),
+            get_exchange(
+                "/repos/liatrio-labs/mw-sandbox-42/labels?per_page=100&page=1",
+                200,
+                r#"[{"name":"enhancement","color":"a2eeef","description":null}]"#,
+            ),
+        ]);
+
+        let ok = compare_cassette_shapes(
+            &baseline,
+            ("acme", "web"),
+            &compatible,
+            ("liatrio-labs", "mw-sandbox-42"),
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+
+        let incompatible = Cassette::new(vec![
+            get_exchange(
+                "/repos/liatrio-labs/mw-sandbox-42",
+                200,
+                r#"{"id":"wrong-type","permissions":{"admin":true}}"#,
+            ),
+            get_exchange(
+                "/repos/liatrio-labs/mw-sandbox-42/labels?per_page=100&page=1",
+                200,
+                r#"[{"name":"bug","description":"Broken"}]"#,
+            ),
+        ]);
+
+        let diffs = compare_cassette_shapes(
+            &baseline,
+            ("acme", "web"),
+            &incompatible,
+            ("liatrio-labs", "mw-sandbox-42"),
+        );
+        assert!(
+            diffs
+                .iter()
+                .any(|d| d.detail.contains("type mismatch at `$.id`")),
+            "{diffs:?}"
+        );
+        assert!(
+            diffs
+                .iter()
+                .any(|d| d.detail.contains("missing key `$.full_name`")),
+            "{diffs:?}"
+        );
+        assert!(
+            diffs
+                .iter()
+                .any(|d| d.detail.contains("missing key `$.permissions.push`")),
+            "{diffs:?}"
+        );
+        assert!(
+            diffs
+                .iter()
+                .any(|d| d.detail.contains("missing key `$[0].color`")),
+            "{diffs:?}"
         );
     }
 }
