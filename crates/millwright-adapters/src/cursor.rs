@@ -238,23 +238,29 @@ pub enum ResultError {
     Invalid(String),
 }
 
-/// Reads the result document from the end of the agent's last message.
+/// Reads the result document from the end of the agent's last message. A fence is a line that
+/// starts with three backticks, so backticks inside a JSON string do not end the block.
 ///
 /// # Errors
 ///
 /// The message does not end with a fenced block, or the block is not JSON.
 pub fn extract_result(message: &str) -> Result<Value, ResultError> {
-    let trimmed = message.trim_end();
-    let body = trimmed.strip_suffix("```").ok_or(ResultError::Missing)?;
-    let start = body.rfind("```").ok_or(ResultError::Missing)?;
-    let block = &body[start + 3..];
-    let block = block.split_once('\n').map_or(block, |(info, rest)| {
-        if info.trim().is_empty() || info.trim().eq_ignore_ascii_case("json") {
-            rest
-        } else {
-            block
-        }
-    });
+    let lines: Vec<&str> = message.trim_end().lines().collect();
+    let Some((last, before)) = lines.split_last() else {
+        return Err(ResultError::Missing);
+    };
+    if last.trim() != "```" {
+        return Err(ResultError::Missing);
+    }
+    let open = before
+        .iter()
+        .rposition(|line| line.trim_start().starts_with("```"))
+        .ok_or(ResultError::Missing)?;
+    let info = before[open].trim_start().trim_start_matches('`').trim();
+    if !info.is_empty() && !info.eq_ignore_ascii_case("json") {
+        return Err(ResultError::Missing);
+    }
+    let block = before[open + 1..].join("\n");
     serde_json::from_str(block.trim()).map_err(|error| ResultError::Invalid(error.to_string()))
 }
 
@@ -306,7 +312,6 @@ struct Ledger {
 }
 
 /// The agent traits over Cursor cloud agents, for one repository.
-#[derive(Debug)]
 pub struct CursorAgents {
     client: CursorClient,
     repo_url: String,
@@ -315,6 +320,17 @@ pub struct CursorAgents {
     result_schema: Option<Value>,
     capabilities: CapabilitySet,
     ledger: Mutex<Ledger>,
+}
+
+impl std::fmt::Debug for CursorAgents {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CursorAgents")
+            .field("client", &self.client)
+            .field("repo_url", &self.repo_url)
+            .field("model", &self.model)
+            .field("mcp_servers", &self.mcp_servers.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl CursorAgents {

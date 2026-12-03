@@ -116,3 +116,43 @@ fn the_declared_table_matches_the_spec() {
         CapabilityLevel::Emulated
     );
 }
+
+#[test]
+fn backticks_inside_a_json_string_do_not_end_the_block() {
+    let message =
+        "Done.\n```json\n{\n  \"comment\": \"see ```rust\\nfn a() {}\\n``` here\"\n}\n```\n";
+    let found = extract_result(message).expect("a result");
+    assert_eq!(found["comment"], "see ```rust\nfn a() {}\n``` here");
+}
+
+#[test]
+fn a_block_that_opens_inline_with_the_json_has_no_result() {
+    assert_eq!(
+        extract_result("{\"a\":\"```\"}```"),
+        Err(ResultError::Missing)
+    );
+}
+
+#[test]
+fn debug_output_keeps_mcp_credentials_out() {
+    use std::sync::Arc;
+    struct Never;
+    impl std::fmt::Debug for Never {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Never")
+        }
+    }
+    impl HttpTransport for Never {
+        fn send(
+            &self,
+            _: HttpRequest,
+        ) -> crate::http::BoxFuture<'_, Result<crate::http::HttpResponse, TransportError>> {
+            Box::pin(async { Err(TransportError::Timeout) })
+        }
+    }
+    let secret = "very-secret-header-value";
+    let client = CursorClient::with_transport(SecretString::new("key"), Arc::new(Never));
+    let agents = CursorAgents::new(client, "https://github.com/acme/web")
+        .with_mcp_servers(vec![json!({ "headers": { "Authorization": secret } })]);
+    assert!(!format!("{agents:?}").contains(secret));
+}
