@@ -20,6 +20,7 @@ mod policy;
 mod schema;
 mod secrets;
 mod signal;
+mod stage;
 mod status;
 mod task;
 #[cfg(test)]
