@@ -5,6 +5,7 @@ mod admit;
 mod automation;
 mod cursor;
 mod hooks;
+mod policy;
 mod prompt;
 mod summary;
 #[cfg(test)]
@@ -209,6 +210,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
                 graph,
                 agent_shape,
                 effective,
+                facts: resolved.facts.as_ref(),
                 repo: &repo,
                 item,
             },
@@ -240,6 +242,7 @@ struct PhaseRunArgs<'a> {
     graph: &'a Graph,
     agent_shape: &'a AgentShape,
     effective: &'a EffectiveAgent,
+    facts: Option<&'a millwright_config::policy::Facts>,
     repo: &'a RepoName,
     item: u64,
 }
@@ -377,6 +380,10 @@ fn run_phase_with_factory<O: Write, E: Write>(
     .with_prefix(&ctx.shape.label_prefix)
     .with_intake_label(&ctx.shape.intake_label)
     .with_flow(flow);
+    let adapter = match hooks::project_target(ctx.found) {
+        Some(project) => adapter.with_project(project),
+        None => adapter,
+    };
 
     let now = task::now(ctx.deps);
     let limits = parse_run_limits(ctx.effective);
@@ -897,17 +904,21 @@ async fn prepare_before_hooks(
     let steps = hooks::parse(ctx.effective, "before");
     let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let branch = branch_for_task(ctx.item, &item_meta.title, &intent);
-    let hook_out =
-        match admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
-        {
-            Err(summary) => hooks::HookRunOutcome {
-                passed: false,
-                failure_summary: Some(summary),
-                executed: 0,
-                masks: Vec::new(),
-            },
-            Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
-        };
+    let admitted = match policy::recheck(ctx, env) {
+        Ok(()) => {
+            admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
+        }
+        Err(summary) => Err(summary),
+    };
+    let hook_out = match admitted {
+        Err(summary) => hooks::HookRunOutcome {
+            passed: false,
+            failure_summary: Some(summary),
+            executed: 0,
+            masks: Vec::new(),
+        },
+        Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
+    };
     let (mut after_hooks, next) = complete_before_hooks(
         &intent,
         hook_out.passed,
@@ -1013,7 +1024,6 @@ async fn run_before_hook_steps(
         review: None,
     };
     let workdir = workspace_root(ctx.found, ctx.global);
-    let project = hooks::project_target(ctx.found);
     let hook_cx = hooks::HookCx {
         client: env.client,
         adapter: env.adapter,
@@ -1024,7 +1034,6 @@ async fn run_before_hook_steps(
         stage_id: &ctx.args.id,
         workdir: &workdir,
         deps: ctx.deps,
-        project: project.as_ref(),
         vars: &vars,
     };
     hooks::execute(steps, None, &hook_cx).await
@@ -1961,7 +1970,6 @@ async fn finish_after_hooks(
         review: None,
     };
     let workdir = workspace_root(ctx.found, ctx.global);
-    let project = hooks::project_target(ctx.found);
     let hook_cx = hooks::HookCx {
         client: env.client,
         adapter: env.adapter,
@@ -1972,7 +1980,6 @@ async fn finish_after_hooks(
         stage_id: &ctx.args.id,
         workdir: &workdir,
         deps: ctx.deps,
-        project: project.as_ref(),
         vars: &vars,
     };
     let hook_out = hooks::execute(&steps, Some(&agent_result.outcome), &hook_cx).await;

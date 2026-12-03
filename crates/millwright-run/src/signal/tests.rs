@@ -26,6 +26,7 @@ fn cx(gate: Option<&Gate>) -> Context<'_> {
         changes_routes: false,
         now: 1_796_000_000,
         target: Target::Home,
+        starts: &[("triage", "planner")],
     }
 }
 
@@ -758,4 +759,99 @@ fn an_automation_result_retriggers_only_a_task_that_waits_for_it() {
     let decision = decide(Some(&record), &Incoming::AutomationResult, &cx(None));
     assert!(decision.retrigger);
     assert!(decision.record.is_none());
+}
+
+#[test]
+fn a_command_that_a_stage_names_moves_a_task_waiting_after_its_stage_to_that_stage() {
+    let command_gate = gate(WaitFor::Command);
+    let record = waiting(Phase::ApprovalAfter);
+    let decision = decide(
+        Some(&record),
+        &comment(writer(), true, "/mw triage"),
+        &cx(Some(&command_gate)),
+    );
+    let next = decision.record.expect("the task moves");
+    assert_eq!(next.stage, "planner");
+    assert_eq!(next.phase, None);
+    assert_eq!(next.status, Status::Running);
+    assert_eq!(
+        next.stages["coder"]
+            .approval_after
+            .as_ref()
+            .map(|a| a.by.as_str()),
+        Some("wendy"),
+        "the command decided the gate of the stage it left"
+    );
+    assert!(decision.retrigger);
+    assert_eq!(decision.command.as_deref(), Some("triage"));
+}
+
+#[test]
+fn a_command_stage_does_not_start_before_a_gate_that_has_not_been_passed() {
+    let command_gate = gate(WaitFor::Command);
+    let before = waiting(Phase::ApprovalBefore);
+    let decision = decide(
+        Some(&before),
+        &comment(writer(), true, "/mw triage"),
+        &cx(Some(&command_gate)),
+    );
+    assert!(decision.record.is_none());
+    assert!(!decision.retrigger);
+    assert!(decision.ignored.is_some());
+
+    let mut running = waiting(Phase::Agent);
+    running.status = Status::Running;
+    let decision = decide(
+        Some(&running),
+        &comment(writer(), true, "/mw triage"),
+        &cx(None),
+    );
+    assert!(decision.record.is_none());
+}
+
+#[test]
+fn a_command_stage_needs_the_person_who_may_decide_the_gate() {
+    let command_gate = Gate {
+        wait_for: WaitFor::Command,
+        min_role: Permission::Maintain,
+    };
+    let record = waiting(Phase::ApprovalAfter);
+    let refused = decide(
+        Some(&record),
+        &comment(writer(), true, "/mw triage"),
+        &cx(Some(&command_gate)),
+    );
+    assert!(refused.record.is_none());
+    assert_eq!(refused.replies.len(), 1);
+
+    let untrusted = decide(
+        Some(&record),
+        &comment(writer(), false, "/mw triage"),
+        &cx(Some(&command_gate)),
+    );
+    assert!(untrusted.record.is_none());
+
+    let pr_gate = gate(WaitFor::PrMerged);
+    let wrong = decide(
+        Some(&record),
+        &comment(writer(), true, "/mw triage"),
+        &cx(Some(&pr_gate)),
+    );
+    assert!(
+        wrong.record.is_none(),
+        "a gate that waits for a merge is not moved by a comment"
+    );
+}
+
+#[test]
+fn a_word_that_no_stage_names_changes_nothing() {
+    let command_gate = gate(WaitFor::Command);
+    let record = waiting(Phase::ApprovalAfter);
+    let decision = decide(
+        Some(&record),
+        &comment(writer(), true, "/mw polish"),
+        &cx(Some(&command_gate)),
+    );
+    assert!(decision.record.is_none());
+    assert_eq!(decision.command.as_deref(), Some("polish"));
 }

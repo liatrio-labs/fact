@@ -246,6 +246,7 @@ fn needs_info_pauses_and_resumes_cleanly_via_signal_reply() {
         changes_routes: false,
         now: NOW + 30,
         target: Target::Home,
+        starts: &[],
     };
     let person = Person {
         login: "alice".to_owned(),

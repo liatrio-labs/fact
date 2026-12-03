@@ -204,6 +204,9 @@ pub struct Context<'a> {
     pub now: Seconds,
     /// Where a task that starts now works.
     pub target: Target<'a>,
+    /// The stages that a command starts, as pairs of the word (`triage` for `/mw triage`) and the
+    /// stage id.
+    pub starts: &'a [(&'a str, &'a str)],
 }
 
 /// What to do about an event.
@@ -384,11 +387,43 @@ fn comment(
         Command::Cancel => move_task(record, by, cx, TaskEvent::Cancel, "cancel"),
         Command::Pause => pause(record, by, cx),
         Command::Resume => resume(record, by, cx),
-        Command::Other(word) => Decision {
+        Command::Other(word) => start_by_command(record, by, cx, word),
+    }
+}
+
+/// `/mw <word>` for a stage that `{ command: "/mw <word>" }` triggers. The word is a decision of
+/// the gate that the task waits at after its stage: the person must be able to approve it, and
+/// the task moves to the named stage instead of the stages that its outcome triggers. With no
+/// such gate there is no one to say that the stage is finished, so nothing moves.
+fn start_by_command(record: &TaskRecord, by: &Person, cx: &Context<'_>, word: String) -> Decision {
+    let Some(&(_, stage)) = cx.starts.iter().find(|(known, _)| *known == word) else {
+        return Decision {
             command: Some(word),
             ..Decision::default()
-        },
+        };
+    };
+    if record.phase != Some(Phase::ApprovalAfter) {
+        return Decision::ignore(format!(
+            "`/mw {word}` starts `{stage}` only for a task that waits at the approval after its stage"
+        ));
     }
+    let mut decision = decide_gate(record, by, cx, GateMove::Approve, |wait| {
+        matches!(wait, WaitFor::Command)
+    });
+    let Some(mut next) = decision.record.take() else {
+        decision.command = Some(word);
+        return decision;
+    };
+    stage.clone_into(&mut next.stage);
+    next.phase = None;
+    next.log(
+        &format_utc(cx.now),
+        "command",
+        &format!("{} /mw {word}", by.login),
+    );
+    decision.record = Some(next);
+    decision.command = Some(word);
+    decision
 }
 
 fn reply_to_needs_info(

@@ -8,6 +8,9 @@
 
 mod drift;
 mod names;
+mod project;
+
+pub use project::{DEFAULT_STATUS_FIELD, ProjectTarget};
 
 use std::collections::BTreeSet;
 
@@ -40,14 +43,21 @@ const MAX_PAGES: usize = 50;
 const MW_WORKFLOWS: &str = ".github/workflows/mw-";
 const HANDOFF_OPEN: &str = "<!-- mw:handoff ";
 
-/// The capability table of this adapter. `status.set` needs a Projects v2 field, which is not
-/// built yet; until it is, a hook that sets a status is refused.
+/// The capability table of this adapter. `status.set` needs a project: without
+/// [`GitHubIssues::with_project`] a hook that sets a status is refused.
 #[must_use]
 pub fn capabilities() -> CapabilitySet {
+    CapabilitySet::uniform(ProviderKind::Coordination, CapabilityLevel::Native)
+}
+
+/// The capability table in token-only mode: the job's own token cannot reach Projects, so
+/// `status.set` is unsupported.
+fn token_only_capabilities() -> CapabilitySet {
     let declared = Capability::for_kind(ProviderKind::Coordination).map(|capability| {
-        let level = match capability {
-            Capability::StatusSet => CapabilityLevel::Unsupported,
-            _ => CapabilityLevel::Native,
+        let level = if capability == Capability::StatusSet {
+            CapabilityLevel::Unsupported
+        } else {
+            CapabilityLevel::Native
         };
         (capability, level)
     });
@@ -80,6 +90,7 @@ pub struct GitHubIssues {
     capabilities: CapabilitySet,
     token_only: bool,
     run: Option<String>,
+    project: Option<ProjectTarget>,
 }
 
 impl GitHubIssues {
@@ -97,6 +108,7 @@ impl GitHubIssues {
             capabilities: capabilities(),
             token_only: false,
             run: None,
+            project: None,
         }
     }
 
@@ -121,12 +133,20 @@ impl GitHubIssues {
         self
     }
 
+    /// The project whose single-select field holds the status of a task, for `status.set`.
+    #[must_use]
+    pub fn with_project(mut self, project: ProjectTarget) -> Self {
+        self.project = Some(project);
+        self
+    }
+
     /// Token-only mode: the factory's writes carry the login `github-actions[bot]`, which any
     /// workflow of the repository can use, so a record counts only when the run that wrote it
     /// was a run of an `mw-*` workflow.
     #[must_use]
     pub fn with_token_only(mut self) -> Self {
         self.token_only = true;
+        self.capabilities = token_only_capabilities();
         self
     }
 
@@ -136,6 +156,7 @@ impl GitHubIssues {
     #[must_use]
     pub fn with_actions_run(mut self, run: &str) -> Self {
         self.token_only = true;
+        self.capabilities = token_only_capabilities();
         self.run = Some(run.to_owned());
         self
     }
@@ -626,7 +647,7 @@ impl CoordinationProvider for GitHubIssues {
                 .to_owned(),
             stage: self.names.marker(&labels),
             labels,
-            status: None,
+            status: self.project_status(id).await,
             assignees,
         })
     }
@@ -806,7 +827,7 @@ impl CoordinationProvider for GitHubIssues {
                     .await?;
                 Ok(())
             }
-            HookAction::SetStatus(_) => self.require(Capability::StatusSet),
+            HookAction::SetStatus(status) => self.set_project_status(id, status).await,
         }
     }
 
@@ -899,10 +920,11 @@ mod tests {
     }
 
     #[test]
-    fn the_table_declares_status_set_unsupported_and_the_rest_native() {
+    fn the_table_declares_everything_native_and_token_only_mode_no_status_set() {
         let table = capabilities();
+        assert_eq!(table.level(Capability::StatusSet), CapabilityLevel::Native);
         assert_eq!(
-            table.level(Capability::StatusSet),
+            token_only_capabilities().level(Capability::StatusSet),
             CapabilityLevel::Unsupported
         );
         assert_eq!(table.level(Capability::TaskRecord), CapabilityLevel::Native);

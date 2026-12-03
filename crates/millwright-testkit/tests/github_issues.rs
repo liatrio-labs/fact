@@ -7,7 +7,7 @@ use std::sync::Arc;
 use millwright_adapters::GitHubClient;
 use millwright_adapters::capability::Capability;
 use millwright_adapters::http::block_on as drive;
-use millwright_adapters::issues::GitHubIssues;
+use millwright_adapters::issues::{GitHubIssues, ProjectTarget};
 use millwright_adapters::{
     Actor, Comment, CoordinationProvider, Handoff, HookAction, Permission, ProviderError, RawEvent,
     RunCx, SecretString, Stage, StageMarker, StageStatus, TaskId, TaskRecord, Trust,
@@ -38,11 +38,13 @@ fn setup() -> (FakeGitHub, GitHubIssues) {
     fake.put_role("alice", "write");
     fake.put_role("mia", "maintain");
     fake.put_role("rae", "read");
+    fake.put_project("acme", 3, "Status", &["Todo", "In review", "Done"]);
     let client =
         GitHubClient::with_transport(SecretString::new("tok_fake"), Arc::new(fake.clone()));
     (
         fake.clone(),
-        GitHubIssues::new(client, "acme", "web", FACTORY),
+        GitHubIssues::new(client, "acme", "web", FACTORY)
+            .with_project(ProjectTarget::new("acme", 3)),
     )
 }
 
@@ -275,15 +277,80 @@ fn only_people_with_write_access_are_trusted_commenters() {
     );
 }
 
-#[test]
-fn setting_a_status_is_refused_until_projects_are_built() {
-    let (fake, issues) = setup();
-    let before = fake.requests().len();
-    let refused = run(issues.hook(
+fn set_status(issues: &GitHubIssues, name: &str) -> Result<(), ProviderError> {
+    run(issues.hook(
         &RunCx::factory(),
         &task(),
-        &HookAction::SetStatus("Done".into()),
+        &HookAction::SetStatus(name.to_owned()),
+    ))
+}
+
+#[test]
+fn a_status_is_set_on_the_project_and_read_back_with_the_task() {
+    let (fake, issues) = setup();
+    set_status(&issues, "in review").expect("sets the status, in any case");
+    assert_eq!(fake.project_status(7).as_deref(), Some("In review"));
+    let read = run(issues.task(&RunCx::factory(), &task())).expect("task");
+    assert_eq!(read.status.as_deref(), Some("In review"));
+}
+
+#[test]
+fn a_task_that_is_not_on_the_project_is_added_once() {
+    let (fake, issues) = setup();
+    assert_eq!(fake.project_items(7), 0);
+    set_status(&issues, "Todo").expect("adds and sets");
+    set_status(&issues, "Done").expect("moves");
+    set_status(&issues, "Done").expect("a repeat is safe");
+    assert_eq!(fake.project_items(7), 1);
+    assert_eq!(fake.project_status(7).as_deref(), Some("Done"));
+}
+
+#[test]
+fn a_status_that_the_field_does_not_have_is_not_found() {
+    let (fake, issues) = setup();
+    let missing = set_status(&issues, "Blocked");
+    assert!(
+        matches!(missing, Err(ProviderError::NotFound { .. })),
+        "{missing:?}"
+    );
+    assert_eq!(fake.project_items(7), 0, "nothing was added");
+}
+
+#[test]
+fn another_field_name_is_used_when_the_project_names_it() {
+    let (fake, issues) = setup();
+    fake.put_project("acme", 4, "Stage", &["Build", "Ship"]);
+    let issues = issues.with_project(ProjectTarget::new("acme", 4).with_field("Stage"));
+    set_status(&issues, "ship").expect("sets");
+    assert_eq!(fake.project_status(7).as_deref(), Some("Ship"));
+    let wrong = issues.with_project(ProjectTarget::new("acme", 4).with_field("Status"));
+    assert!(matches!(
+        set_status(&wrong, "Ship"),
+        Err(ProviderError::NotFound { .. })
     ));
+}
+
+#[test]
+fn setting_a_status_without_a_project_is_refused_and_calls_nothing() {
+    let (fake, issues) = setup();
+    let client =
+        GitHubClient::with_transport(SecretString::new("tok_fake"), Arc::new(fake.clone()));
+    let bare = GitHubIssues::new(client, "acme", "web", FACTORY);
+    let before = fake.requests().len();
+    let refused = set_status(&bare, "Done");
+    assert!(
+        matches!(refused, Err(ProviderError::Refused { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(fake.requests().len(), before);
+    drop(issues);
+}
+
+#[test]
+fn token_only_mode_cannot_set_a_status() {
+    let (fake, issues) = token_only(None);
+    let before = fake.requests().len();
+    let refused = set_status(&issues, "Done");
     assert!(matches!(
         refused,
         Err(ProviderError::Unsupported {
@@ -291,11 +358,7 @@ fn setting_a_status_is_refused_until_projects_are_built() {
             ..
         })
     ));
-    assert_eq!(
-        fake.requests().len(),
-        before,
-        "a refused hook does not call GitHub"
-    );
+    assert_eq!(fake.requests().len(), before);
 }
 
 #[test]
