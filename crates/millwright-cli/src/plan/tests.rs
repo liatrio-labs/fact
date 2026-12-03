@@ -553,3 +553,195 @@ mod secrets {
         assert!(!out.contains("missing"), "{out}");
     }
 }
+
+mod policy {
+    use std::fs;
+    use std::path::Path;
+
+    use millwright_config::lock::Lock;
+
+    use super::*;
+
+    const POLICY_WITH_WAIVER: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 5usd
+waivers:
+  - rule: budget-cap
+    repo: acme/web
+    agent: coder
+    reason: \"Migration task needs extra budget.\"
+    expires: 2027-01-01
+---
+";
+
+    const STRICT_POLICY: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 5usd
+---
+";
+
+    fn against(directory: &str, github: &FakeGitHub, args: &[&str]) -> (u8, String, String) {
+        let transport = Arc::new(github.clone()) as Arc<dyn HttpTransport>;
+        plan_in(
+            directory,
+            args,
+            &crate::testing::deps(true, Some(transport)),
+        )
+    }
+
+    fn apply_yes(directory: &str, github: &FakeGitHub, args: &[&str]) -> u8 {
+        let mut line = vec![
+            "mw",
+            "--directory",
+            directory,
+            "--repo",
+            "acme/web",
+            "--yes",
+            "apply",
+        ];
+        line.extend_from_slice(args);
+        let cli = Cli::try_parse_from(&line).expect("apply parses");
+        let Command::Apply(apply_args) = &cli.command else {
+            panic!("not apply");
+        };
+        let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+        let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+        let mut prompter = crate::apply::LivePrompter::new(&cli.global);
+        let transport = Arc::new(github.clone()) as Arc<dyn HttpTransport>;
+        crate::apply::run_with_deps(
+            apply_args,
+            &cli.global,
+            &crate::testing::deps(true, Some(transport)),
+            &mut prompter,
+            &mut output,
+        )
+    }
+
+    #[test]
+    fn org_policy_and_waivers_appear_in_human_markdown_and_json() {
+        let github = repo();
+        github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+        github.put_remote_file(
+            "acme/.github",
+            "millwright/policy.md",
+            None,
+            POLICY_WITH_WAIVER,
+            "3f2a91c000000000000000000000000000000000",
+        );
+        let directory = factory_path("factory");
+
+        let (code, out, err) = against(&directory, &github, &[]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(out.contains("Policy\n"), "{out}");
+        assert!(out.contains("  name     acme-baseline\n"), "{out}");
+        assert!(
+            out.contains("  source   acme/.github/millwright/policy.md (3f2a91c)\n"),
+            "{out}"
+        );
+        assert!(out.contains("  digest   sha256:"), "{out}");
+        assert!(
+            out.contains(
+                "  waiver   budget-cap on acme/web (coder): Migration task needs extra budget."
+            ),
+            "{out}"
+        );
+        assert!(out.contains("expires 2027-01-01"), "{out}");
+        insta::assert_snapshot!("policy_human", out);
+
+        let (code, md, err) = against(&directory, &github, &["--format", "markdown"]);
+        assert_eq!(code, 0, "{md}{err}");
+        assert!(md.contains("### Policy\n"), "{md}");
+        assert!(md.contains("name     acme-baseline"), "{md}");
+        insta::assert_snapshot!("policy_markdown", md);
+
+        let (code, json_out, err) = against(&directory, &github, &["--format", "json"]);
+        assert_eq!(code, 0, "{json_out}{err}");
+        let doc: serde_json::Value = serde_json::from_str(&json_out).expect("json");
+        assert_eq!(doc["policy"]["status"], "applied");
+        assert_eq!(doc["policy"]["name"], "acme-baseline");
+        assert_eq!(doc["policy"]["waivers"][0]["rule"], "budget-cap");
+    }
+
+    #[test]
+    fn policy_violation_shows_in_plan_and_exits_three_unless_ignored() {
+        let github = repo();
+        github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+        github.put_remote_file(
+            "acme/.github",
+            "millwright/policy.md",
+            None,
+            STRICT_POLICY,
+            "3f2a91c000000000000000000000000000000000",
+        );
+        let directory = factory_path("factory");
+
+        let (code, out, err) = against(&directory, &github, &[]);
+        assert_eq!(code, 3, "{out}{err}");
+        assert!(out.contains("error    MW0500:"), "{out}");
+        assert!(
+            out.contains("Blocked: org policy violations must be fixed before `mw apply`."),
+            "{out}"
+        );
+        assert!(err.contains("MW0500"), "{err}");
+        insta::assert_snapshot!("policy_violation_human", out);
+
+        let (code, out, err) = against(&directory, &github, &["--ignore-policy"]);
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(
+            out.contains("  ignored  --ignore-policy is set; the required check still applies"),
+            "{out}"
+        );
+        assert!(!err.contains("MW0500"), "{err}");
+    }
+
+    #[test]
+    fn policy_digest_change_since_last_apply_is_reported_in_plan() {
+        let github = repo();
+        github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+        github.put_remote_file(
+            "acme/.github",
+            "millwright/policy.md",
+            None,
+            POLICY_WITH_WAIVER,
+            "1111111000000000000000000000000000000000",
+        );
+        let directory = factory_path("factory");
+        assert_eq!(apply_yes(&directory, &github, &[]), 0);
+
+        let updated_policy = format!("{POLICY_WITH_WAIVER}Updated note.\n");
+        github.put_remote_file(
+            "acme/.github",
+            "millwright/policy.md",
+            None,
+            &updated_policy,
+            "2222222000000000000000000000000000000000",
+        );
+
+        let (code, out, err) = against(&directory, &github, &["--exit-code"]);
+        assert_eq!(code, 8, "{out}{err}");
+        assert!(
+            out.contains("  changed  org policy changed since the last apply\n"),
+            "{out}"
+        );
+        assert!(out.contains("the org policy changed"), "{out}");
+
+        let lock_text =
+            fs::read_to_string(Path::new(&directory).join(".millwright/agents/millwright.lock"))
+                .expect("lock");
+        let parsed = Lock::parse(&lock_text).expect("valid lock");
+        assert_eq!(
+            parsed.policy.as_ref().and_then(|p| p.commit.as_deref()),
+            Some("1111111000000000000000000000000000000000")
+        );
+    }
+}

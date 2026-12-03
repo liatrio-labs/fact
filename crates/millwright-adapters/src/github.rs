@@ -5,9 +5,12 @@
 //! before any error leaves the adapter boundary.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use millwright_diag::{Diagnostic, Location, codes};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -443,6 +446,32 @@ pub struct RateLimitBucket {
     pub used: u32,
 }
 
+/// A UTF-8 file read from GitHub together with the latest commit SHA on that path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFile {
+    /// Decoded UTF-8 contents.
+    pub text: String,
+    /// Commit SHA on the requested ref (or blob SHA if GitHub returned no commits).
+    pub commit: String,
+}
+
+#[derive(Deserialize)]
+struct RawFileContent {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    sha: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    encoding: String,
+}
+
+#[derive(Deserialize)]
+struct CommitSummary {
+    sha: String,
+}
+
 /// Thin typed GitHub REST client with retries, rate-limit tracking, and strict redaction.
 pub struct GitHubClient {
     api_base_url: String,
@@ -767,6 +796,69 @@ impl GitHubClient {
         self.get_json(&format!("/repos/{owner}/{repo}")).await
     }
 
+    /// Read one UTF-8 file from `owner/repo` at `path` (and optional `reference`), together with
+    /// the latest commit SHA touching that path. Returns `Ok(None)` when missing (`404`).
+    pub async fn read_file_with_commit(
+        &self,
+        owner: &str,
+        repo: &str,
+        path: &str,
+        reference: Option<&str>,
+    ) -> Result<Option<RemoteFile>, GitHubError> {
+        let mut contents_path = format!("/repos/{owner}/{repo}/contents/{}", encode_path(path));
+        if let Some(ref_name) = reference {
+            let _ = write!(contents_path, "?ref={}", encode_query(ref_name));
+        }
+        let response = match self.request(Method::Get, &contents_path, None).await {
+            Ok(response) => response,
+            Err(error) if error.status() == Some(404) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let raw: RawFileContent = decode_json(Method::Get, &contents_path, &response.body)?;
+        if !raw.kind.is_empty() && raw.kind != "file" {
+            return Err(GitHubError::InvalidResponse {
+                method: Method::Get,
+                path: contents_path,
+                message: format!("expected file, found `{}`", raw.kind),
+            });
+        }
+        if raw.encoding != "base64" {
+            return Err(GitHubError::InvalidResponse {
+                method: Method::Get,
+                path: contents_path,
+                message: format!("unsupported encoding `{}`", raw.encoding),
+            });
+        }
+        let squeezed: String = raw.content.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = STANDARD
+            .decode(squeezed)
+            .map_err(|err| GitHubError::InvalidResponse {
+                method: Method::Get,
+                path: contents_path.clone(),
+                message: scrub_secrets(&err.to_string()),
+            })?;
+        let text = String::from_utf8(bytes).map_err(|err| GitHubError::InvalidResponse {
+            method: Method::Get,
+            path: contents_path,
+            message: scrub_secrets(&err.to_string()),
+        })?;
+        let mut commits_path = format!(
+            "/repos/{owner}/{repo}/commits?path={}&per_page=1",
+            encode_query(path)
+        );
+        if let Some(ref_name) = reference {
+            let _ = write!(commits_path, "&sha={}", encode_query(ref_name));
+        }
+        let commits: Vec<CommitSummary> = self.get_json(&commits_path).await?;
+        let commit = commits
+            .into_iter()
+            .next()
+            .map(|entry| entry.sha)
+            .filter(|sha| !sha.is_empty())
+            .unwrap_or(raw.sha);
+        Ok(Some(RemoteFile { text, commit }))
+    }
+
     fn record_call(&self) {
         if let Ok(mut guard) = self.stats.lock() {
             guard.calls += 1;
@@ -930,6 +1022,30 @@ fn parse_scopes_header(header: &str) -> Vec<String> {
         .filter(|scope| !scope.is_empty())
         .map(ToOwned::to_owned)
         .collect()
+}
+
+fn encode_path(value: &str) -> String {
+    encode_percent(value, true)
+}
+
+fn encode_query(value: &str) -> String {
+    encode_percent(value, false)
+}
+
+fn encode_percent(value: &str, keep_slash: bool) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        let keep = matches!(
+            byte,
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~'
+        ) || (keep_slash && byte == b'/');
+        if keep {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 pub(crate) fn decode_json<T: DeserializeOwned>(
@@ -1229,5 +1345,66 @@ mod tests {
             "{:?}",
             diag.notes()
         );
+    }
+
+    #[test]
+    fn read_file_with_commit_decodes_base64_and_returns_commit_sha() {
+        let encoded = STANDARD.encode("---\nversion: 1\nname: acme-baseline\n---\n");
+        let transport = Arc::new(QueueTransport::new(vec![
+            Ok(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: serde_json::json!({
+                    "type": "file",
+                    "sha": "blob123",
+                    "encoding": "base64",
+                    "content": encoded
+                })
+                .to_string(),
+            }),
+            Ok(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: serde_json::json!([{ "sha": "3f2a91c0d4e5b6a7980123456789abcdef012345" }])
+                    .to_string(),
+            }),
+        ]));
+        let seen = Arc::clone(&transport);
+        let client = GitHubClient::with_transport(SecretString::new("tok_test"), transport);
+        let file = block_on(client.read_file_with_commit(
+            "acme",
+            ".github",
+            "millwright/policy.md",
+            Some("v1.0"),
+        ))
+        .unwrap()
+        .unwrap()
+        .expect("file exists");
+        assert_eq!(file.text, "---\nversion: 1\nname: acme-baseline\n---\n");
+        assert_eq!(file.commit, "3f2a91c0d4e5b6a7980123456789abcdef012345");
+        let requests = seen.seen.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://api.github.com/repos/acme/.github/contents/millwright/policy.md?ref=v1.0"
+        );
+        assert_eq!(
+            requests[1].url,
+            "https://api.github.com/repos/acme/.github/commits?path=millwright%2Fpolicy.md&per_page=1&sha=v1.0"
+        );
+    }
+
+    #[test]
+    fn read_file_with_commit_returns_none_on_404() {
+        let transport = Arc::new(QueueTransport::new(vec![Ok(HttpResponse {
+            status: 404,
+            headers: BTreeMap::new(),
+            body: r#"{"message":"Not Found"}"#.to_owned(),
+        })]));
+        let client = GitHubClient::with_transport(SecretString::new("tok_test"), transport);
+        let found =
+            block_on(client.read_file_with_commit("acme", ".github", "millwright/policy.md", None))
+                .unwrap()
+                .unwrap();
+        assert_eq!(found, None);
     }
 }

@@ -19,6 +19,7 @@ use millwright_adapters::http::block_on;
 use millwright_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
 use millwright_adapters::plan::{Action, Address, Desired, labels};
 use millwright_adapters::pull::{self, FileChange};
+use millwright_config::Resolved;
 use millwright_config::plan::FactoryShape;
 use millwright_diag::{Diagnostic, codes};
 
@@ -28,12 +29,14 @@ use crate::auth::AuthDeps;
 use crate::cli::{ApplyArgs, GlobalArgs};
 use crate::lockfile;
 use crate::output::Output;
-use crate::plan::document::{PlanDocument, rfc3339};
+use crate::plan::document::{PlanDocument, PlanPolicy, rfc3339};
 use crate::plan::{self, Computed, Remote, remote_failure};
-use crate::policy::home_repo;
+use crate::policy::{self, home_repo};
+use crate::validate::Discovered;
 use crate::workflows::{self, Local};
 
 const USAGE: u8 = 2;
+const INVALID_DIRECTORY: u8 = 3;
 const AUTH_ERROR: u8 = 4;
 /// A prerequisite is missing: no network, or a step that cannot run yet.
 const BLOCKED: u8 = 7;
@@ -72,7 +75,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         let local = if args.skip_local {
             Local::none()
         } else {
-            match workflows::read(found, shape, graph, repo.name()) {
+            match workflows::prepare(found, shape, repo.name()) {
                 Ok(local) => local,
                 Err(diagnostics) => {
                     for diagnostic in &diagnostics {
@@ -97,11 +100,12 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             args,
             global,
             deps,
+            found,
+            resolved,
             repo: &repo,
             shape,
             graph,
-            findings: &resolved.report.findings,
-            local: &local,
+            local,
         };
         session.run(prompter, output)
     })
@@ -111,16 +115,17 @@ struct Session<'a> {
     args: &'a ApplyArgs,
     global: &'a GlobalArgs,
     deps: &'a AuthDeps,
+    found: &'a Discovered,
+    resolved: &'a Resolved,
     repo: &'a millwright_config::policy::RepoName,
     shape: &'a FactoryShape,
     graph: &'a millwright_config::graph::Graph,
-    findings: &'a [Diagnostic],
-    local: &'a Local,
+    local: Local,
 }
 
 impl Session<'_> {
     fn run<O: Write, E: Write>(
-        &self,
+        mut self,
         prompter: &mut dyn Prompter,
         output: &mut Output<O, E>,
     ) -> u8 {
@@ -136,6 +141,16 @@ impl Session<'_> {
                 }
             }
         };
+        let policy_client = if self.args.skip_remote {
+            None
+        } else {
+            client.as_ref().map(|client| &client.client)
+        };
+        let (policy_outcome, plan_policy) = match self.prepare_policy(policy_client, output) {
+            Ok(outcome) => outcome,
+            Err(code) => return code,
+        };
+
         let remote = match (&client, self.args.skip_remote) {
             (Some(client), false) => match self.read_remote(client, output) {
                 Ok(remote) => Some(remote),
@@ -150,10 +165,18 @@ impl Session<'_> {
         }
 
         let computed = match &remote {
-            Some(remote) => Computed::new(self.shape, remote, self.local, &self.args.target, false),
-            None => Computed::local_only(self.local, &self.args.target),
+            Some(remote) => {
+                Computed::new(self.shape, remote, &self.local, &self.args.target, false)
+            }
+            None => Computed::local_only(&self.local, &self.args.target),
         };
-        let model = computed.model(&repository, self.shape, false, self.global.verbose);
+        let model = computed.model(
+            &repository,
+            self.shape,
+            plan_policy,
+            false,
+            self.global.verbose,
+        );
         let json = self.global.json;
         if !json {
             plan::print_lines(&plan::render::human_before_apply(&model), true, output);
@@ -168,7 +191,7 @@ impl Session<'_> {
             return 0;
         }
         if let Some(path) = &self.args.plan
-            && let Some(code) = self.check_saved_plan(path, &model, output)
+            && let Some(code) = self.check_saved_plan(path, &model, &policy_outcome, output)
         {
             return code;
         }
@@ -195,27 +218,8 @@ impl Session<'_> {
             return code;
         }
         let steps = self.steps(&computed, remote.as_ref());
-        let count = steps
-            .iter()
-            .filter(|step| step.change.action != Action::Blocked)
-            .count();
-        if !self.global.yes && count > 0 {
-            if !prompter.interactive() {
-                output.diagnostic(
-                    &Diagnostic::new(&codes::MW0605, "apply needs a person to confirm")
-                        .note("there is no terminal to ask on, or prompts are turned off")
-                        .help("review the plan with `mw plan`, then run `mw apply --yes`"),
-                );
-                return USAGE;
-            }
-            let question = format!(
-                "Apply {count} {} to {repository}?",
-                if count == 1 { "change" } else { "changes" }
-            );
-            if !prompter.confirm(&question) {
-                output.hint("  Cancelled. Nothing was written.");
-                return RUNTIME;
-            }
+        if let Some(code) = self.confirm_changes(&repository, &steps, prompter, output) {
+            return code;
         }
         let steps = Self::agree_to_adoptions(steps, prompter);
         self.write(
@@ -225,6 +229,84 @@ impl Session<'_> {
             now,
             output,
         )
+    }
+
+    fn confirm_changes<O: Write, E: Write>(
+        &self,
+        repository: &str,
+        steps: &[Step],
+        prompter: &mut dyn Prompter,
+        output: &mut Output<O, E>,
+    ) -> Option<u8> {
+        let count = steps
+            .iter()
+            .filter(|step| step.change.action != Action::Blocked)
+            .count();
+        if self.global.yes || count == 0 {
+            return None;
+        }
+        if !prompter.interactive() {
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0605, "apply needs a person to confirm")
+                    .note("there is no terminal to ask on, or prompts are turned off")
+                    .help("review the plan with `mw plan`, then run `mw apply --yes`"),
+            );
+            return Some(USAGE);
+        }
+        let question = format!(
+            "Apply {count} {} to {repository}?",
+            if count == 1 { "change" } else { "changes" }
+        );
+        if !prompter.confirm(&question) {
+            output.hint("  Cancelled. Nothing was written.");
+            return Some(RUNTIME);
+        }
+        None
+    }
+
+    fn prepare_policy<O: Write, E: Write>(
+        &mut self,
+        policy_client: Option<&GitHubClient>,
+        output: &mut Output<O, E>,
+    ) -> Result<(policy::Outcome, Option<PlanPolicy>), u8> {
+        let (policy_outcome, previous_policy) = match self.resolved.facts.as_ref() {
+            Some(facts) => policy::evaluate_factory(
+                &self.found.dir,
+                facts,
+                self.args.policy.as_deref(),
+                self.args.ignore_policy,
+                self.global,
+                self.deps,
+                policy_client,
+            ),
+            None => (policy::nothing(policy::Status::Skipped), None),
+        };
+        if !self.args.ignore_policy {
+            for diagnostic in &policy_outcome.findings {
+                output.diagnostic(diagnostic);
+            }
+            if policy_outcome.has_errors() {
+                output.hint(
+                    "  Apply refused: fix the org policy errors, or pass --ignore-policy (recorded in millwright.lock; the required check still applies).",
+                );
+                return Err(INVALID_DIRECTORY);
+            }
+        }
+        if !self.args.skip_local {
+            let effective_policy_lock =
+                policy_outcome.effective_policy_lock(previous_policy.as_ref());
+            if let Err(diagnostics) =
+                self.local
+                    .attach_lock(self.found, self.graph, effective_policy_lock)
+            {
+                for diagnostic in &diagnostics {
+                    output.diagnostic(diagnostic);
+                }
+                return Err(RUNTIME);
+            }
+        }
+        let plan_policy = PlanPolicy::from_outcome(&policy_outcome, previous_policy.as_ref());
+        Ok((policy_outcome, plan_policy))
     }
 
     fn read_remote<O: Write, E: Write>(
@@ -338,6 +420,7 @@ impl Session<'_> {
         &self,
         path: &std::path::Path,
         model: &crate::plan::document::Model<'_>,
+        policy_outcome: &policy::Outcome,
         output: &mut Output<O, E>,
     ) -> Option<u8> {
         let saved: serde_json::Value = match fs::read_to_string(path)
@@ -354,17 +437,23 @@ impl Session<'_> {
                 return Some(USAGE);
             }
         };
+        let extra = if self.args.ignore_policy {
+            &[][..]
+        } else {
+            &policy_outcome.findings[..]
+        };
         let fresh = serde_json::to_value(PlanDocument::new(
             model,
             self.graph,
             self.deps.clock.now(),
-            self.findings,
+            self.resolved.report.findings.iter().chain(extra),
         ))
         .unwrap_or(serde_json::Value::Null);
         let same = [
             "schema",
             "repository",
             "graph_digest",
+            "policy",
             "changes",
             "observed",
         ]

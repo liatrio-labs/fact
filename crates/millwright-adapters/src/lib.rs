@@ -28,8 +28,8 @@ pub use auth::{
 pub use capability::{Capability, CapabilityError, CapabilityLevel, CapabilitySet, ProviderKind};
 pub use github::{
     AuthIdentity, ClientStats, DEFAULT_GITHUB_API_URL, GitHubClient, GitHubError, RateLimit,
-    RateLimitBucket, RateLimitOverview, RateLimitResources, RepoRole, RepositoryInfo, RetryPolicy,
-    TraceFn, parse_retry_after,
+    RateLimitBucket, RateLimitOverview, RateLimitResources, RemoteFile, RepoRole, RepositoryInfo,
+    RetryPolicy, TraceFn, parse_retry_after,
 };
 pub use http::{
     BoxFuture, Clock, ClockJitter, HttpRequest, HttpResponse, HttpTransport, Jitter, Method,

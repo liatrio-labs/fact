@@ -9,17 +9,18 @@ use std::time::Instant;
 
 use millwright_config::discover::{self, FACTORY_DIR};
 use millwright_config::lint::{Accepted, Context, Visibility};
-use millwright_config::policy::{Facts, Version};
+use millwright_config::policy::Facts;
 use millwright_config::{Report, SourceFile, resolve_with};
 use millwright_diag::render::JsonDiagnostic;
 use millwright_diag::{Diagnostic, Severity, code, codes, github, json};
 use serde::Serialize;
 
+use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat, VisibilityArg};
 use crate::commands;
 use crate::lockfile;
 use crate::output::Output;
-use crate::policy::{self, DiskCache, NoClient, Request, Status, Summary, World};
+use crate::policy::{self, Status, Summary};
 
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
 const INVALID_DIRECTORY: u8 = 3;
@@ -92,6 +93,15 @@ pub(crate) fn run<O: Write, E: Write>(
     global: &GlobalArgs,
     output: &mut Output<O, E>,
 ) -> u8 {
+    run_with_deps(args, global, &AuthDeps::live(), output)
+}
+
+pub(crate) fn run_with_deps<O: Write, E: Write>(
+    args: &ValidateArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
     if let Some(flag) = unsupported_flag(args) {
         return commands::not_implemented(&format!("mw validate {flag}"), output);
     }
@@ -116,7 +126,14 @@ pub(crate) fn run<O: Write, E: Write>(
         Ok(found) => {
             let resolved = resolve_with(&found.files, &lint_context(args.visibility));
             let mut report = resolved.report;
-            let outcome = layer_8(args, global, &found.dir, resolved.facts.as_ref(), output);
+            let outcome = layer_8(
+                args,
+                global,
+                deps,
+                &found.dir,
+                resolved.facts.as_ref(),
+                output,
+            );
             report.findings.extend(outcome.findings);
             if args.locked
                 && report.errors() == 0
@@ -170,6 +187,7 @@ pub(crate) fn run<O: Write, E: Write>(
 fn layer_8<O: Write, E: Write>(
     args: &ValidateArgs,
     global: &GlobalArgs,
+    deps: &AuthDeps,
     dir: &Path,
     facts: Option<&Facts>,
     output: &mut Output<O, E>,
@@ -181,23 +199,17 @@ fn layer_8<O: Write, E: Write>(
     let Some(facts) = facts else {
         return policy::nothing(Status::Skipped);
     };
-    let base = global
-        .directory
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("."));
-    let home = policy::home_repo(dir, global.repo.as_deref());
-    let request = Request::new(args.policy.as_deref(), false, home.as_ref(), &base);
-    let cache = DiskCache::from_env(|name| std::env::var(name).ok());
-    let mw = Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0));
-    let world = World {
-        offline: global.offline,
-        home: home.as_ref(),
-        today: policy::today(),
-        mw: &mw,
-        host: &NoClient,
-        cache: cache.as_ref().map(|cache| cache as &dyn policy::Cache),
-    };
-    policy::check(&request, facts, &world)
+    let client = policy::optional_client(global, deps);
+    policy::evaluate_factory(
+        dir,
+        facts,
+        args.policy.as_deref(),
+        false,
+        global,
+        deps,
+        client.as_ref(),
+    )
+    .0
 }
 
 /// The label and the agent files of the factory directory. A failure carries the label to show
@@ -440,5 +452,128 @@ mod tests {
             label(base, Path::new("/elsewhere/agents")),
             "/elsewhere/agents"
         );
+    }
+
+    mod remote_policy {
+        use std::sync::Arc;
+
+        use anstream::{AutoStream, ColorChoice};
+        use clap::Parser;
+        use millwright_adapters::http::HttpTransport;
+        use millwright_config::lock::Lock;
+        use millwright_testkit::github::FakeGitHub;
+
+        use super::*;
+        use crate::cli::{Cli, Command};
+        use crate::testing::{self, factory_path};
+
+        const COMPLIANT_POLICY: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 10usd
+---
+";
+
+        const STRICT_POLICY: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 5usd
+---
+";
+
+        fn run_validate(dir: &str, args: &[&str], deps: &AuthDeps) -> (u8, String, String) {
+            let mut line = vec!["mw", "--directory", dir, "--repo", "acme/web", "validate"];
+            line.extend_from_slice(args);
+            let cli = Cli::try_parse_from(&line).expect("validate parses");
+            let Command::Validate(validate_args) = &cli.command else {
+                panic!("not validate");
+            };
+            let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+            let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+            let code = run_with_deps(validate_args, &cli.global, deps, &mut output);
+            let (out, err) = output.into_parts();
+            (
+                code,
+                String::from_utf8(out.into_inner()).expect("utf8 stdout"),
+                String::from_utf8(err.into_inner()).expect("utf8 stderr"),
+            )
+        }
+
+        #[test]
+        fn fetches_default_org_policy_over_github_and_reports_violations() {
+            let github = FakeGitHub::new("acme", "web");
+            github.put_remote_file(
+                "acme/.github",
+                "millwright/policy.md",
+                None,
+                COMPLIANT_POLICY,
+                "1234567890abcdef1234567890abcdef12345678",
+            );
+            let dir = factory_path("factory");
+            let deps = testing::deps(
+                true,
+                Some(Arc::new(github.clone()) as Arc<dyn HttpTransport>),
+            );
+            let (code, out, err) = run_validate(&dir, &["--format", "json"], &deps);
+            assert_eq!(code, 0, "{out}{err}");
+            let doc: serde_json::Value = serde_json::from_str(&out).expect("json");
+            assert_eq!(doc["policy"]["status"], "applied");
+            assert_eq!(doc["policy"]["name"], "acme-baseline");
+            assert_eq!(
+                doc["policy"]["commit"],
+                "1234567890abcdef1234567890abcdef12345678"
+            );
+
+            github.put_remote_file(
+                "acme/.github",
+                "millwright/policy.md",
+                None,
+                STRICT_POLICY,
+                "fedcba0987654321fedcba0987654321fedcba09",
+            );
+            let (code, out, err) = run_validate(&dir, &["--format", "json"], &deps);
+            assert_eq!(code, 3, "{out}{err}");
+            let doc: serde_json::Value = serde_json::from_str(&out).expect("json");
+            assert_eq!(doc["diagnostics"][0]["code"], "MW0500");
+        }
+
+        #[test]
+        fn checks_mw_version_against_millwright_lock() {
+            let github = FakeGitHub::new("acme", "web");
+            let range = format!("={}", env!("CARGO_PKG_VERSION"));
+            let policy =
+                format!("---\nversion: 1\nname: acme-baseline\nmw-version: \"{range}\"\n---\n");
+            github.put_remote_file(
+                "acme/.github",
+                "millwright/policy.md",
+                None,
+                &policy,
+                "1234567890abcdef1234567890abcdef12345678",
+            );
+            let dir = factory_path("factory");
+            let lock = Lock {
+                mw_version: "0.0.1".to_owned(),
+                graph: "sha256:0000".to_owned(),
+                ..Lock::default()
+            };
+            std::fs::write(
+                Path::new(&dir).join(".millwright/agents/millwright.lock"),
+                lock.render(),
+            )
+            .expect("write lock");
+            let deps = testing::deps(true, Some(Arc::new(github) as Arc<dyn HttpTransport>));
+            let (code, out, err) = run_validate(&dir, &[], &deps);
+            assert_eq!(code, 3, "{out}{err}");
+            assert!(err.contains("MW0506"), "{err}");
+            assert!(err.contains("millwright.lock is 0.0.1"), "{err}");
+        }
     }
 }

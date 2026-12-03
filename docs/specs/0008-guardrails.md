@@ -230,7 +230,7 @@ v0.1 does:
 - Support `mw validate --policy <repo>//<path>[@ref]` and `--ignore-policy`, which is how the platform-owned required workflow calls mw.
 - Re-check the policy in `mw run`.
 
-Slice 22 builds the file format, the evaluation, and `mw validate`. The `[policy]` lock table, the `mw plan` section, the `mw apply` flag, and the run-time re-check come with the slices that build the lock, plan, apply, and run.
+Slice 22 builds the file format, the evaluation, `mw validate` (layer 8), the `[policy]` lock table, the `Policy` section and flags in `mw plan`, and policy refusal and `--ignore-policy` lock recording in `mw apply`. The run-time re-check comes with the slices that build `mw run`.
 
 v0.1 does not:
 

@@ -70,6 +70,16 @@
         "status": 404,
         "body": "{\"message\":\"Not Found\"}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/.github/contents/millwright/policy.md"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
     }
   ]
 }
