@@ -660,7 +660,11 @@ async fn task_record<P: CoordinationProvider>(
         Ok(()) | Err(ProviderError::Refused { .. }) => {}
         Err(other) => return Err(other),
     }
-    let read = provider.record(&factory, &fixtures.task).await?;
+    let mut read = provider.record(&factory, &fixtures.task).await?;
+    // An adapter may add what it needs to tell its own records from others, and it may keep it.
+    if let Some(record) = read.as_mut() {
+        record.written_by_run.clone_from(&trusted.written_by_run);
+    }
     ensure(read.as_ref() == Some(&trusted), || {
         format!("the record read back is {read:?}, not the factory's")
     })

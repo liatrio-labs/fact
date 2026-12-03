@@ -1,0 +1,25 @@
+id: 02-planner-feature
+stage: planner
+suites: [full]
+kind: feature
+fixture: fixtures/greet-feature
+pinned_commit: "sha256:a754d89c41e05b326daa4df649acc8af2368c077caecd78d4aba30116446dfe7"
+task:
+  key: gh-102
+  slug: add-shout-flag
+  title: Add --shout flag to greet.sh
+  body: >
+    Support `--shout` as the first argument to `greet.sh` so `sh greet.sh --shout Alice`
+    prints `HELLO, ALICE!`, while keeping `sh greet.sh Alice` unchanged.
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/102
+expected:
+  outcome: done
+  required_outputs: [comment]
+  require_patch_passes_tests: false
+reference: |
+  Goal: Add an optional `--shout` flag to `greet.sh` that uppercases the greeting.
+  Acceptance criteria: `sh greet.sh --shout Alice` outputs `HELLO, ALICE!`, existing `sh greet.sh Alice` output is preserved, and `sh test.sh` tests both cases and passes.
+  Plan: Update `greet.sh` to parse `--shout`, add a regression test to `test.sh`, run `sh test.sh`.

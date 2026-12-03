@@ -182,7 +182,12 @@ pub(crate) mod tasks {
 
     /// The comments the factory wrote on task 7 that are not the record.
     pub(crate) fn plain_replies(fake: &FakeGitHub) -> Vec<String> {
-        fake.issue_comments(7)
+        plain_replies_on(fake, 7)
+    }
+
+    /// The comments the factory wrote on task `number` that are not the record.
+    pub(crate) fn plain_replies_on(fake: &FakeGitHub, number: u64) -> Vec<String> {
+        fake.issue_comments(number)
             .into_iter()
             .filter(|c| c.author == BOT && !c.body.contains("mw:state"))
             .map(|c| c.body)

@@ -66,6 +66,10 @@ pub struct FactorySpec {
     pub digest: String,
     /// The directory of the agent files from the repository root.
     pub directory: String,
+    /// Token-only mode (`kind: actions-token`): each job acts with its own `GITHUB_TOKEN`, and
+    /// its `permissions:` are what the job needs. Without it, a job holds no write permission
+    /// of its own and asks the factory app for a token.
+    pub job_token: bool,
 }
 
 /// One agent file, as the generator needs it.
@@ -208,7 +212,69 @@ fn rank(level: &str) -> u8 {
     }
 }
 
-fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
+/// The scope as GitHub writes it in a `permissions:` block: the stage files say `pull_requests`.
+fn scope_name(scope: &str) -> String {
+    scope.replace('_', "-")
+}
+
+/// The most that the job's own token may hold in token-only mode: read access to what every
+/// job reads (`actions` too, because a job that reads a task record checks the run that wrote
+/// it), and the writes that its stage's `outputs`, hooks, and approvals need. A finish job
+/// also dispatches the next stage, and the jobs that start tasks also dispatch.
+fn token_ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
+    let mut allowed = BTreeMap::new();
+    for scope in ["actions", "contents", "issues", "pull-requests"] {
+        allowed.insert(scope.to_owned(), "read".to_owned());
+    }
+    let mut writes: Vec<&str> = Vec::new();
+    match (kind, stage) {
+        (JobKind::Prepare, Some(stage)) => writes.extend(stage.prepare.iter().map(String::as_str)),
+        (JobKind::Finish, Some(stage)) => {
+            writes.extend(stage.finish.iter().map(String::as_str));
+            writes.push("actions:write");
+        }
+        (JobKind::Handle | JobKind::Reconcile, _) => {
+            writes.extend(["issues:write", "actions:write"]);
+        }
+        _ => {}
+    }
+    for permission in writes {
+        if let Some((scope, level)) = permission.split_once(':') {
+            raise(&mut allowed, &scope_name(scope), level);
+        }
+    }
+    allowed
+}
+
+fn raise(allowed: &mut BTreeMap<String, String>, scope: &str, level: &str) {
+    let entry = allowed
+        .entry(scope.to_owned())
+        .or_insert_with(|| "none".to_owned());
+    if rank(level) > rank(entry) {
+        level.clone_into(entry);
+    }
+}
+
+/// The permissions that a generated job asks for in its `permissions:` block.
+pub(crate) fn job_permissions(
+    job_token: bool,
+    kind: JobKind,
+    stage: Option<&Stage>,
+) -> BTreeMap<String, String> {
+    if job_token {
+        token_ceiling(kind, stage)
+    } else {
+        BTreeMap::from([
+            ("attestations".to_owned(), "read".to_owned()),
+            ("contents".to_owned(), "read".to_owned()),
+        ])
+    }
+}
+
+fn ceiling(kind: JobKind, stage: Option<&Stage>, job_token: bool) -> BTreeMap<String, String> {
+    if job_token {
+        return token_ceiling(kind, stage);
+    }
     let mut allowed = BTreeMap::new();
     allowed.insert("attestations".to_owned(), "read".to_owned());
     allowed.insert("contents".to_owned(), "read".to_owned());
@@ -219,12 +285,7 @@ fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
     };
     for permission in writes {
         if let Some((scope, level)) = permission.split_once(':') {
-            let entry = allowed
-                .entry(scope.to_owned())
-                .or_insert_with(|| "none".to_owned());
-            if rank(level) > rank(entry) {
-                level.clone_into(entry);
-            }
+            raise(&mut allowed, scope, level);
         }
     }
     allowed
@@ -232,9 +293,10 @@ fn ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
 
 /// `MW-S012`: every job's token permissions, against the set that its stage computed. The agent
 /// job never has more than `attestations: read` and `contents: read`, and a job of the signal or
-/// reconcile workflow never has more than that either.
+/// reconcile workflow never has more than that either. `job_token` is true in token-only mode, where
+/// the other jobs also act with the job's own token and the allowed set grows by what their hooks need.
 #[must_use]
-pub fn excess(workflows: &[Workflow], stages: &[Stage]) -> Vec<Excess> {
+pub fn excess(workflows: &[Workflow], stages: &[Stage], job_token: bool) -> Vec<Excess> {
     let mut found = Vec::new();
     for workflow in workflows {
         let stage = workflow
@@ -242,7 +304,7 @@ pub fn excess(workflows: &[Workflow], stages: &[Stage]) -> Vec<Excess> {
             .strip_prefix("mw-stage-")
             .and_then(|id| stages.iter().find(|stage| stage.id == id));
         for job in &workflow.jobs {
-            let allowed = ceiling(job.kind, stage);
+            let allowed = ceiling(job.kind, stage, job_token);
             for (scope, level) in &job.token {
                 let limit = allowed.get(scope).map_or("none", String::as_str);
                 if rank(level) > rank(limit) {
@@ -379,6 +441,41 @@ fn field(path: &str, before: Option<&str>, after: Option<&str>) -> FieldChange {
         path: path.to_owned(),
         before: before.map(str::to_owned),
         after: after.map(str::to_owned),
+    }
+}
+
+/// The kind of the repository setting that lets Actions create pull requests.
+const SETTING_KIND: &str = "setting";
+
+/// The step for "Allow GitHub Actions to create and approve pull requests", which a factory in
+/// token-only mode needs when an agent opens a pull request. `enabled` is what GitHub says, or
+/// `None` when the credential cannot read the setting. A setting that is on, or unreadable, is
+/// not a change. The step is manual: a factory identity never changes repository settings.
+#[must_use]
+pub fn compare_pull_request_setting(
+    enabled: Option<bool>,
+    repository: &str,
+) -> (Vec<Change>, Vec<Address>) {
+    let address = Address::new(ADAPTER, SETTING_KIND, "create-pull-requests");
+    match enabled {
+        Some(false) => (
+            vec![Change {
+                address,
+                action: Action::Manual,
+                reason: Reason::Blocked,
+                fields: Vec::new(),
+                why: vec![
+                    "Actions cannot create pull requests, and an agent of this factory opens them with GITHUB_TOKEN"
+                        .to_owned(),
+                ],
+                help: vec![format!(
+                    "turn on \"Allow GitHub Actions to create and approve pull requests\": https://github.com/{repository}/settings/actions"
+                )],
+            }],
+            Vec::new(),
+        ),
+        Some(true) => (Vec::new(), vec![address]),
+        None => (Vec::new(), Vec::new()),
     }
 }
 

@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.95,
+  "reasoning": "Clear Goal, testable Acceptance criteria covering slug output and test.sh, and concrete minimal Plan with zero edits."
+}

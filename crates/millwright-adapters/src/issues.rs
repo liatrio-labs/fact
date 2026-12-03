@@ -18,7 +18,7 @@ use crate::github::{GitHubClient, GitHubError};
 use crate::http::Method;
 use crate::model::{
     Actor, Comment, Event, Handoff, HandoffRef, HookAction, Identity, Permission, ProviderError,
-    RawEvent, RunCx, Stage, StageMarker, Task, TaskId, TaskRecord, TaskSummary, Trust,
+    RawEvent, RunCx, Stage, StageMarker, StageStatus, Task, TaskId, TaskRecord, TaskSummary, Trust,
 };
 use crate::provider::{CoordinationProvider, Provider};
 use names::{Names, encode};
@@ -33,6 +33,8 @@ pub const DEFAULT_PREFIX: &str = "mw:";
 const PER_PAGE: usize = 100;
 /// The most pages that a list follows.
 const MAX_PAGES: usize = 50;
+/// Where the workflows that mw generates are, as GitHub reports the path of a run.
+const MW_WORKFLOWS: &str = ".github/workflows/mw-";
 const HANDOFF_OPEN: &str = "<!-- mw:handoff ";
 
 /// The capability table of this adapter. `status.set` needs a Projects v2 field, which is not
@@ -73,6 +75,8 @@ pub struct GitHubIssues {
     intake_label: String,
     flow: Vec<(String, String)>,
     capabilities: CapabilitySet,
+    token_only: bool,
+    run: Option<String>,
 }
 
 impl GitHubIssues {
@@ -88,6 +92,8 @@ impl GitHubIssues {
             intake_label: DEFAULT_INTAKE_LABEL.to_owned(),
             flow: Vec::new(),
             capabilities: capabilities(),
+            token_only: false,
+            run: None,
         }
     }
 
@@ -109,6 +115,25 @@ impl GitHubIssues {
     #[must_use]
     pub fn with_flow(mut self, flow: Vec<(String, String)>) -> Self {
         self.flow = flow;
+        self
+    }
+
+    /// Token-only mode: the factory's writes carry the login `github-actions[bot]`, which any
+    /// workflow of the repository can use, so a record counts only when the run that wrote it
+    /// was a run of an `mw-*` workflow.
+    #[must_use]
+    pub fn with_token_only(mut self) -> Self {
+        self.token_only = true;
+        self
+    }
+
+    /// The job runs with its own `GITHUB_TOKEN` as the run `run`. A label that this token adds
+    /// starts no workflow, so a stage that should start is started with `workflow_dispatch`, and
+    /// each record written is stamped with the run.
+    #[must_use]
+    pub fn with_actions_run(mut self, run: &str) -> Self {
+        self.token_only = true;
+        self.run = Some(run.to_owned());
         self
     }
 
@@ -202,8 +227,10 @@ impl GitHubIssues {
         }
     }
 
-    /// Start the job of a stage again: remove its stage label and put it back, because the job
-    /// starts on the `labeled` event. Needs `stage_marker`.
+    /// Start the job of a stage again. With an app, or a person's credential, that is done by
+    /// removing its stage label and putting it back, because the job starts on the `labeled`
+    /// event. A job's own token starts nothing that way, so it dispatches the workflow. Needs
+    /// `stage_marker`.
     pub async fn retrigger(&self, cx: &RunCx, id: &TaskId) -> Result<(), ProviderError> {
         self.require(Capability::StageMarker)?;
         factory_only(cx, "the stage marker")?;
@@ -211,9 +238,41 @@ impl GitHubIssues {
         let Some(shown) = self.names.marker(&have) else {
             return Ok(());
         };
+        if self.run.is_some() {
+            return self.dispatch(&shown, id).await;
+        }
         let stage = self.names.wanted(&shown).pop().unwrap_or_default();
         self.remove_label(id, &stage).await?;
         self.add_labels(id, &[stage]).await
+    }
+
+    /// Start the workflow of the stage in `marker` for the task, with `workflow_dispatch`. A
+    /// queued task has no workflow yet, and a closed one has no stage.
+    async fn dispatch(&self, marker: &StageMarker, id: &TaskId) -> Result<(), ProviderError> {
+        if matches!(marker.status, StageStatus::Queued | StageStatus::Closed) {
+            return Ok(());
+        }
+        let stage = marker.stage.as_str();
+        let clean = !stage.is_empty()
+            && stage
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !clean {
+            return Err(ProviderError::Refused {
+                reason: "a stage is named with letters, digits, - and _".to_owned(),
+            });
+        }
+        let repository = self.send(Method::Get, &self.path(""), None).await?;
+        let branch = repository
+            .get("default_branch")
+            .and_then(Value::as_str)
+            .unwrap_or("main");
+        let path = self.path(&format!(
+            "/actions/workflows/mw-stage-{stage}.yml/dispatches"
+        ));
+        let body = json!({ "ref": branch, "inputs": { "item": number(id)?.to_string() } });
+        self.send(Method::Post, &path, Some(body)).await?;
+        Ok(())
     }
 
     /// Whether a label is one that the stage marker owns.
@@ -362,12 +421,44 @@ impl GitHubIssues {
             if matches!(parsed, Ok(None)) {
                 continue;
             }
+            if self.token_only
+                && let Ok(Some(record)) = &parsed
+                && !self.written_by_mw_run(record).await?
+            {
+                continue;
+            }
             return Ok(Some((
                 found.get("id").and_then(Value::as_u64).unwrap_or_default(),
                 parsed,
             )));
         }
         Ok(None)
+    }
+
+    /// Whether the run that wrote `record` was a run of a workflow that mw generated.
+    async fn written_by_mw_run(&self, record: &TaskRecord) -> Result<bool, ProviderError> {
+        let Some(run) = record
+            .written_by_run
+            .as_deref()
+            .filter(|run| !run.is_empty() && run.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            return Ok(false);
+        };
+        match self
+            .send(
+                Method::Get,
+                &self.path(&format!("/actions/runs/{run}")),
+                None,
+            )
+            .await
+        {
+            Ok(found) => Ok(found
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| path.starts_with(MW_WORKFLOWS))),
+            Err(ProviderError::NotFound { .. }) => Ok(false),
+            Err(other) => Err(other),
+        }
     }
 
     fn view_rows<'a>(&'a self, record: &'a TaskRecord) -> Vec<Row<'a>> {
@@ -539,8 +630,14 @@ impl CoordinationProvider for GitHubIssues {
             .filter(|label| !have.contains(*label))
             .cloned()
             .collect();
+        let starts_job = missing
+            .iter()
+            .any(|label| self.names.stage_of(label).is_some());
         for label in missing {
             self.add_labels(id, &[label]).await?;
+        }
+        if starts_job && self.run.is_some() {
+            self.dispatch(marker, id).await?;
         }
         Ok(())
     }
@@ -598,6 +695,15 @@ impl CoordinationProvider for GitHubIssues {
     ) -> Result<(), ProviderError> {
         self.require(Capability::TaskRecord)?;
         factory_only(cx, "the task record")?;
+        let stamped;
+        let record = if self.token_only && self.run.is_some() {
+            let mut copy = record.clone();
+            copy.written_by_run.clone_from(&self.run);
+            stamped = copy;
+            &stamped
+        } else {
+            record
+        };
         let rows = self.view_rows(record);
         let description = self
             .flow

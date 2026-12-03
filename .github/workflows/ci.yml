@@ -104,10 +104,11 @@ jobs:
         run: zizmor .github/workflows/ setup/
       - name: Validate cliff.toml
         run: git-cliff --config cliff.toml --unreleased -o /dev/null
-      - name: Test the sandbox sweeper and credential age scripts
+      - name: Test the sandbox sweeper, credential age, and reproducibility scripts
         run: |
           .github/scripts/test-sweep-sandbox.sh
           .github/scripts/test-report-secret-age.sh
+          .github/scripts/test-check-reproducible.sh
       - name: Test the installer, setup action, and Homebrew formula generator
         run: |
           install/test-install.sh

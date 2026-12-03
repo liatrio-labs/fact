@@ -1,0 +1,28 @@
+id: 05-coder-bug-fix
+stage: coder
+suites: [nightly, full]
+kind: bug-fix
+fixture: fixtures/todo-bug
+pinned_commit: "sha256:cb466469e9d5e3352f7ef93ffde83c13b664894a876895d435be8f29c4c4096c"
+test_command: [sh, test.sh]
+task:
+  key: gh-101
+  slug: trim-slug-dashes
+  title: Strip leading and trailing dashes in slug.sh
+  body: >
+    Running `sh slug.sh "  Hello, World!  "` prints `-hello-world-` instead of `hello-world`.
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/101
+  handoffs:
+    planner: |
+      1. Goal: Trim leading and trailing dashes in `slug.sh`.
+      2. Acceptance criteria: `sh test.sh` passes.
+      3. Plan: Add `; s/^-//; s/-$//` in `slug.sh`.
+expected:
+  outcome: done
+  required_outputs: [open-pr, comment]
+  require_patch_passes_tests: true
+reference: |
+  Minimal patch to `slug.sh` stripping leading and trailing dashes so `sh test.sh` exits 0, proposing one draft PR and one summary comment.

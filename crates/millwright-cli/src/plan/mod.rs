@@ -16,6 +16,7 @@ use std::time::Instant;
 use millwright_adapters::actions::{self, Comparison};
 use millwright_adapters::app::{self, AppState};
 use millwright_adapters::auth::resolve_github_token;
+use millwright_adapters::doctor::state::{Probe, can_create_pull_requests};
 use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
 use millwright_adapters::http::block_on;
 use millwright_adapters::plan::baseline;
@@ -319,6 +320,7 @@ impl Session<'_> {
             self.repo,
             self.args.refresh_only,
             app_check.as_ref(),
+            needs_pull_request_setting(self.shape),
         );
         for line in client.traces() {
             output.hint(&line);
@@ -642,6 +644,9 @@ pub(crate) struct Remote {
     /// What was read about the factory GitHub App, or `None` when the factory does not use one
     /// or the read was skipped.
     pub(crate) app: Option<AppState>,
+    /// Whether Actions may create pull requests: read only in token-only mode when an agent
+    /// opens one, and `None` when it was not read or the credential cannot read it.
+    pub(crate) pull_request_setting: Option<bool>,
     /// `owner/name`, for the texts of the app steps.
     pub(crate) repository: String,
 }
@@ -658,6 +663,7 @@ pub(crate) fn read_remote(
     repo: &RepoName,
     refresh_only: bool,
     app_check: Option<&AppCheck>,
+    read_pull_request_setting: bool,
 ) -> Result<Remote, (Box<Diagnostic>, u8)> {
     let outcome = block_on(async {
         let info: RepositoryInfo = client.repository(repo.owner(), repo.name()).await?;
@@ -695,6 +701,14 @@ pub(crate) fn read_remote(
             ),
             _ => None,
         };
+        let pull_request_setting = if read_pull_request_setting && !refresh_only {
+            match can_create_pull_requests(client, repo.owner(), repo.name()).await {
+                Probe::Found(enabled) => Some(enabled),
+                Probe::Unavailable(_) | Probe::Absent => None,
+            }
+        } else {
+            None
+        };
         Ok::<_, InventoryError>(Remote {
             default_branch: info.default_branch,
             role: info.permissions,
@@ -703,6 +717,7 @@ pub(crate) fn read_remote(
             files,
             secrets,
             app,
+            pull_request_setting,
             repository: repo.to_string(),
         })
     });
@@ -800,6 +815,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         labels: Vec::new(),
         agents: Vec::new(),
         max_items_in_flight: None,
+        max_runs_per_item: None,
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),
@@ -852,11 +868,25 @@ fn plan_of(
         plan.changes.extend(changes);
         plan.unchanged.extend(unchanged);
     }
+    let (changes, unchanged) =
+        actions::compare_pull_request_setting(remote.pull_request_setting, &remote.repository);
+    plan.changes.extend(changes);
+    plan.unchanged.extend(unchanged);
     plan.retain_targets(targets);
     if refresh_only {
         plan.retain_drift();
     }
     plan
+}
+
+/// Whether the plan must know the "create pull requests" setting: a factory that acts with the
+/// job's own token, and an agent that opens pull requests.
+pub(crate) fn needs_pull_request_setting(shape: &FactoryShape) -> bool {
+    shape.identity.kind == IdentityKind::ActionsToken
+        && shape
+            .agents
+            .iter()
+            .any(|agent| agent.writes.iter().any(|write| write.kind == "open-pr"))
 }
 
 pub(crate) fn wanted(label: &LabelWant) -> Wanted {

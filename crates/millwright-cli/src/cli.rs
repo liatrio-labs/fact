@@ -234,7 +234,7 @@ pub(crate) enum Command {
 
     /// Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job.
     #[command(display_order = 41, after_help = RECONCILE_EXAMPLES)]
-    Reconcile,
+    Reconcile(ReconcileArgs),
 
     /// Update mw itself.
     #[command(
@@ -269,7 +269,7 @@ impl Command {
             Self::Schema(_) => "schema",
             Self::Completions(_) => "completions",
             Self::Run(command) => command.path(),
-            Self::Reconcile => "reconcile",
+            Self::Reconcile(_) => "reconcile",
             Self::SelfCommand(command) => command.path(),
         }
     }
@@ -347,7 +347,8 @@ Examples:
 const RECONCILE_EXAMPLES: &str = "\
 Examples:
   mw reconcile
-  mw reconcile --json";
+  mw reconcile --dry-run
+  mw reconcile --time-budget 2m --json";
 
 const SECRETS_GROUP_EXAMPLES: &str = "\
 Examples:
@@ -722,6 +723,22 @@ pub(crate) struct StatusArgs {
     /// Show one stage only.
     #[arg(long, value_name = "ID")]
     pub(crate) stage: Option<String>,
+}
+
+/// Flags of `mw reconcile`.
+#[derive(Debug, Args)]
+pub(crate) struct ReconcileArgs {
+    /// Say what would change; write nothing.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+
+    /// Stop reading tasks after this long. The next run goes on with the rest.
+    #[arg(
+        long,
+        value_name = "DURATION",
+        value_parser = crate::reconcile::parse_budget
+    )]
+    pub(crate) time_budget: Option<std::time::Duration>,
 }
 
 /// A task id, for `mw retry` and `mw cancel`.

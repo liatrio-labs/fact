@@ -150,16 +150,24 @@ fn actions(
     }
     let opens_pull_requests = factory.agents.iter().any(|agent| agent.opens_pull_request);
     if opens_pull_requests && !settings.can_create_pull_requests {
-        checks.push(
+        let fix = format!(
+            "turn on \"Allow GitHub Actions to create and approve pull requests\" at {url}"
+        );
+        checks.push(if factory.token_only {
+            Check::fail(
+                "github.actions",
+                "Actions cannot create pull requests, and this factory opens them with GITHUB_TOKEN",
+            )
+            .fix(fix)
+            .fix("token-only mode (`kind: actions-token`) needs this setting; an app does not")
+        } else {
             Check::warn(
                 "github.actions",
                 "Actions cannot create pull requests (the setting is off)",
             )
-            .fix(format!(
-                "turn on \"Allow GitHub Actions to create and approve pull requests\" at {url}"
-            ))
-            .fix("this matters when pull requests are opened with GITHUB_TOKEN instead of a factory app"),
-        );
+            .fix(fix)
+            .fix("this matters when pull requests are opened with GITHUB_TOKEN instead of a factory app")
+        });
     }
     if checks.is_empty() {
         let permission = match &settings.default_token {
@@ -551,6 +559,7 @@ mod tests {
         FactoryNeeds {
             directory: ".millwright/agents".to_owned(),
             agents,
+            token_only: false,
         }
     }
 
@@ -935,6 +944,40 @@ mod tests {
         assert_eq!(
             actions(&tidy, &repo, &quiet)[0].summary,
             "Actions enabled; default GITHUB_TOKEN permission is read"
+        );
+    }
+
+    #[test]
+    fn token_only_mode_fails_when_actions_cannot_create_pull_requests() {
+        let repo = repository(Some(RepoRole::Admin));
+        let off = Probe::Found(ActionsSettings {
+            enabled: true,
+            default_token: TokenPermissions::Read,
+            can_create_pull_requests: false,
+        });
+        let mut token_only = factory(vec![agent("builder", "claude-code-action", true)]);
+        token_only.token_only = true;
+        let checks = actions(&off, &repo, &token_only);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].status, super::super::Status::Fail);
+        assert!(checks[0].summary.contains("opens them with GITHUB_TOKEN"));
+
+        let on = Probe::Found(ActionsSettings {
+            enabled: true,
+            default_token: TokenPermissions::Read,
+            can_create_pull_requests: true,
+        });
+        assert_eq!(
+            actions(&on, &repo, &token_only)[0].status,
+            super::super::Status::Ok
+        );
+
+        let mut quiet = token_only.clone();
+        quiet.agents = vec![agent("reviewer", "claude-code-action", false)];
+        assert_eq!(
+            actions(&off, &repo, &quiet)[0].status,
+            super::super::Status::Ok,
+            "no agent opens a pull request, so the setting does not matter"
         );
     }
 

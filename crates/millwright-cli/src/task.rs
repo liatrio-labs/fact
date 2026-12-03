@@ -15,6 +15,7 @@ use millwright_adapters::{
     Actor, CoordinationProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus, TaskId,
     TaskRecord,
 };
+use millwright_config::identity::IdentityKind;
 use millwright_config::plan::{AgentShape, FactoryShape, GateShape};
 use millwright_diag::{Diagnostic, codes};
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, intake};
@@ -93,6 +94,7 @@ pub(crate) fn with_tasks<O: Write, E: Write>(
                 .with_intake_label(&shape.intake_label)
                 .with_flow(flow(shape));
         let dir = fs::canonicalize(&found.dir).unwrap_or_else(|_| found.dir.clone());
+        let adapter = token_mode(adapter, shape, deps);
         let facts = Facts {
             adapter: &adapter,
             client: &client.client,
@@ -134,6 +136,20 @@ pub(crate) fn now(deps: &AuthDeps) -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// In token-only mode the adapter trusts a record only when an `mw-*` run wrote it. Inside a
+/// workflow run it also starts stages with `workflow_dispatch` and stamps its records with the
+/// run, because a label that the job's own token adds starts nothing.
+fn token_mode(adapter: GitHubIssues, shape: &FactoryShape, deps: &AuthDeps) -> GitHubIssues {
+    if shape.identity.kind != IdentityKind::ActionsToken {
+        return adapter;
+    }
+    let in_actions = deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true");
+    match deps.env.var("GITHUB_RUN_ID").filter(|_| in_actions) {
+        Some(run) => adapter.with_actions_run(&run),
+        None => adapter.with_token_only(),
+    }
+}
+
 /// The login the factory's writes carry: `MW_FACTORY_LOGIN`, or the bot of the app by its slug.
 pub(crate) fn factory_login(shape: &FactoryShape, deps: &AuthDeps) -> String {
     deps.env
@@ -142,7 +158,7 @@ pub(crate) fn factory_login(shape: &FactoryShape, deps: &AuthDeps) -> String {
 }
 
 pub(crate) fn login_of(identity: &millwright_config::identity::IdentityShape) -> String {
-    if identity.kind == millwright_config::identity::IdentityKind::ActionsToken {
+    if identity.kind == IdentityKind::ActionsToken {
         return "github-actions[bot]".to_owned();
     }
     let mut slug = String::new();
@@ -249,7 +265,7 @@ async fn project(
     Ok(marker.status != StageStatus::Closed && before.as_ref() != Some(&marker.stage))
 }
 
-fn marker_of(record: &TaskRecord) -> StageMarker {
+pub(crate) fn marker_of(record: &TaskRecord) -> StageMarker {
     let status = match record.status {
         Status::Queued => StageStatus::Queued,
         Status::Running => StageStatus::Running,

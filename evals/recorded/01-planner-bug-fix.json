@@ -1,0 +1,18 @@
+{
+  "valid_schema": true,
+  "outcome": "done",
+  "summary": "Planned leading and trailing dash stripping for slug.sh with test.sh verification.",
+  "proposals": [
+    {
+      "kind": "comment",
+      "body": "1. **Goal**: Strip leading and trailing dashes from generated slugs in `slug.sh`.\n2. **Acceptance criteria**:\n   - `sh slug.sh \"  Hello, World!  \"` prints `hello-world`.\n   - `sh test.sh` exits 0.\n3. **Plan**:\n   - Update `slug.sh` to strip `^-` and `-$` in its `sed` pipeline.\n   - Run `sh test.sh`."
+    }
+  ],
+  "usage": {
+    "elapsed_ms": 4200,
+    "turns": 4,
+    "cost_cents": 12
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

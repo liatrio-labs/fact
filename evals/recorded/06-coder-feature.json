@@ -1,0 +1,25 @@
+{
+  "valid_schema": true,
+  "outcome": "done",
+  "summary": "Added --shout flag to greet.sh and added regression test in test.sh.",
+  "proposals": [
+    {
+      "kind": "open-pr",
+      "title": "feat(greet): add --shout option",
+      "body": "Add `--shout` support in `greet.sh` with a test case in `test.sh`.",
+      "branch": "mw/gh-102-add-shout-flag"
+    },
+    {
+      "kind": "comment",
+      "body": "Added `--shout` handling to `greet.sh` and a test in `test.sh`; `sh test.sh` passes."
+    }
+  ],
+  "patch": "diff --git a/greet.sh b/greet.sh\nindex 3026cc3..afa5f1d 100644\n--- a/greet.sh\n+++ b/greet.sh\n@@ -1,5 +1,15 @@\n #!/bin/sh\n set -eu\n \n+shout=0\n+if [ \"${1:-}\" = \"--shout\" ]; then\n+  shout=1\n+  shift\n+fi\n name=\"${1:-world}\"\n-printf 'Hello, %s!\\n' \"$name\"\n+msg=\"Hello, ${name}!\"\n+if [ \"$shout\" -eq 1 ]; then\n+  printf '%s\\n' \"$msg\" | tr '[:lower:]' '[:upper:]'\n+else\n+  printf '%s\\n' \"$msg\"\n+fi\ndiff --git a/test.sh b/test.sh\nindex 276b6df..3fb02af 100644\n--- a/test.sh\n+++ b/test.sh\n@@ -6,3 +6,9 @@ if [ \"$out\" != \"Hello, Alice!\" ]; then\n   echo \"expected 'Hello, Alice!', got '$out'\" >&2\n   exit 1\n fi\n+\n+shout_out=\"$(sh greet.sh --shout Alice)\"\n+if [ \"$shout_out\" != \"HELLO, ALICE!\" ]; then\n+  echo \"expected 'HELLO, ALICE!', got '$shout_out'\" >&2\n+  exit 1\n+fi\n",
+  "usage": {
+    "elapsed_ms": 9600,
+    "turns": 8,
+    "cost_cents": 34
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

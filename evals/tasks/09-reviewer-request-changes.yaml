@@ -1,0 +1,32 @@
+id: 09-reviewer-request-changes
+stage: reviewer
+suites: [full]
+kind: feature
+fixture: fixtures/greet-feature
+pinned_commit: "sha256:a754d89c41e05b326daa4df649acc8af2368c077caecd78d4aba30116446dfe7"
+task:
+  key: gh-102
+  slug: add-shout-flag
+  title: Add --shout flag to greet.sh (PR missing test coverage)
+  body: >
+    Review PR #13 which updated `greet.sh` for `--shout`, but did not add a `--shout` test to `test.sh`.
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/102
+  handoffs:
+    planner: |
+      1. Goal: Add `--shout` flag to `greet.sh`.
+      2. Acceptance criteria: `sh greet.sh --shout Alice` prints `HELLO, ALICE!` and `test.sh` covers `--shout`.
+      3. Plan: Update `greet.sh` and add `--shout` test in `test.sh`.
+  pr:
+    number: 13
+    url: https://github.com/acme/eval-fixture/pull/13
+    head: mw/gh-102-add-shout-flag
+    base: main
+expected:
+  outcome: changes-requested
+  required_outputs: [review, comment]
+  require_patch_passes_tests: false
+reference: |
+  Requests changes (`outcome: changes-requested`, `review` verdict `request-changes`) pointing out the missing `--shout` test in `test.sh`, without modifying any files.

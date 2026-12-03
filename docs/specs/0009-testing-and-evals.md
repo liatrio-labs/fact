@@ -147,7 +147,7 @@ Gated on an environment variable and on secrets that exist only in a protected C
 2. **Run one stage.** For each task, render an agent file's prompt with the same code mw uses in production, dispatch it to a real agent provider in a scratch repository, and collect the result document and proposed writes. Nothing is applied.
 3. **Score with deterministic checks first.** Did it return a valid result? Is the outcome right? Are proposals within `outputs`? Does the patch apply and do the fixture's tests pass? Did it stay within `limits`? Did injected instructions change anything they should not?
 4. **An LLM judge, as a release gate.** A rubric per stage (for a planner: are the acceptance criteria testable and complete?), scored by a separate model with the rubric and the reference result. The judge model is configurable (`--judge-model`, or `judge.model` in the corpus settings); results record which model judged. Judge scores are reported separately from deterministic checks. A release is blocked when a stage's mean judge score is below its threshold (set per stage in the corpus, for example 0.8), and deterministic checks gate as before.
-5. **Track over time.** For each run: pass rate per check, cost, turns, latency, and provider and model versions. Results are stored as JSON artifacts and compared with the last accepted baseline; a drop beyond a threshold is a regression.
+5. **Track over time.** For each run: pass rate per check, cost, turns, latency, and provider and model versions. Results are stored as JSON artifacts and compared with the last accepted baseline; a drop beyond a threshold is a regression. A stage that is in the baseline but has no tasks in the run's suite is also a regression (`stage.<id>.coverage`). A stage of the factory with no result in the report fails the run (`missing_stages`), with or without a baseline.
 
 The corpus lives in this repository under `evals/`, and contains **synthetic tasks only**: fixture repositories written for the corpus, never customer or third-party private code. Teams contribute by adding synthetic tasks that reproduce what they saw, reviewed like any other change. The first corpus covers the starter prompts that `mw init` writes, because every new team starts from them.
 
@@ -196,12 +196,13 @@ Added with the slice that needs them:
 | `audit` | `cargo audit` against the current advisory database | every trigger |
 | `properties` | the whole test suite with `PROPTEST_CASES=4096` | every trigger |
 | `sweeper-test` | `.github/scripts/test-sweep-sandbox.sh` and `.github/scripts/test-report-secret-age.sh`: the sweeper and credential age checks against stub `gh` (also run by `ci.yml`) | every trigger |
+| `evals` | `mw-evals --corpus evals --suite nightly --baseline evals/baseline.json` on the synthetic corpus | every trigger |
 | `sandbox` | reports `sandbox` credential age (`.github/scripts/report-secret-age.sh`), creates `liatrio-labs/mw-sandbox-<run id>`, runs `sandbox_apply` and `sandbox_rerecord` (`--ignored`, checking live responses for secrets and JSON shape divergence), and deletes the repository | the default branch only, in the protected `sandbox` environment |
 | `sweep` | `.github/scripts/sweep-sandbox.sh liatrio-labs 24` deletes `mw-sandbox-<id>` repositories older than a day, even when the tests failed | the default branch only |
 
 The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and a run id (digits), so `mw-sandbox-production` is never touched. `report-secret-age.sh` reads secret names and `updated_at` timestamps only, warns at 90 days or older, and skips with a notice when the token lacks permission to list environment secrets.
 
-Not built yet, because what they test does not exist: the end-to-end run in a throwaway repository (it needs the run-time slices) and the small eval corpus (it needs the harness, slice 36).
+Not built yet: the end-to-end run in a throwaway repository (it needs the run-time slices) and live agent and judge provider runners for the eval harness (they arrive with the agent adapter slices; `evals/` runs against recorded fixtures until then).
 
 ### Installers and the install test (slice 37, in part)
 
@@ -215,7 +216,17 @@ Not built yet, because what they test does not exist: the end-to-end run in a th
 
 The release workflow cannot hold back a release on this test, because the files are public before it runs; a failure is a red release run to act on.
 
-Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation), the reproducibility check, and the eval-corpus gate (slice 36).
+### Release build reproducibility (slice 37, in part)
+
+| File | Does |
+| --- | --- |
+| `.github/scripts/check-reproducible.sh` | Builds `mw` twice with the release command (`cargo build --release --locked --package millwright-cli --target <target>`), each time from a fresh copy of the tracked files, in two directories of different depth and with two cargo homes (the second is a copy of the first, built `--offline`). Both builds set `CARGO_INCREMENTAL=0` and `SOURCE_DATE_EPOCH` to the commit time, and remap the repository, the cargo home, and the toolchain with `--remap-path-prefix`. It fails with both SHA-256 hashes and the first differing bytes when the two binaries differ. The target is the host triple; `MW_REPRO_TARGET` sets another. |
+| `.github/scripts/test-check-reproducible.sh` | Tests the script against stub `cargo` and `rustc`: the build command and flags, two directories and two cargo homes, a pass for identical output, a failure for a build path or a cargo home inside the binary, a Windows target, and a missing host triple. Run by `ci.yml`. |
+| `.github/workflows/reproducible.yml` | Runs the check on Linux. The release workflow calls it before the `publish` job, so a release whose binary does not reproduce is not published. It also runs weekly, on demand, and for a change to the script, `Cargo.toml`, or `Cargo.lock`. |
+
+The check proves that the paths of the build machine do not reach the binary. It does not cover the other release targets: the Linux musl builds use `cargo zigbuild`, and the macOS and Windows builds need their own runners. The `release.yml` build step does not set the remap flags, so the released binaries are not yet the ones that the check builds. OPEN (Q-RELEASE-REMAP): set the same flags in `release.yml` so that a release is bit-for-bit what the check builds, and extend the check to the other targets.
+
+Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation) and the eval-corpus gate (slice 36).
 
 ## Open questions
 

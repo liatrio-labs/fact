@@ -204,6 +204,8 @@ One factory-authored record per task, created at intake and updated in place. It
 
 mw trusts a record only if the factory identity authored it. A record from anyone else is ignored and reported.
 
+In [token-only mode](0006-identity-and-secrets.md#token-only-mode) the author is `github-actions[bot]`, which every workflow in the repository shares. The record then carries `written_by_run`, the id of the Actions run that wrote it. mw trusts the record only if that run belongs to a workflow under `.github/workflows/mw-`. The field is absent in the other modes.
+
 ### The stage marker wins on stage
 
 If a person moves a task by changing its stage marker in the tracker, that is a valid instruction. `mw run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and mw rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.
@@ -245,6 +247,17 @@ Because the stage marker change is last, a job that dies after step 4 leaves the
 - Stale task records (markers changed while the event source was down): repair.
 
 It processes tasks oldest first and stops at a time budget (default 5 minutes) so a large backlog does not create a long-running job.
+
+Built in slice 29, in part. `millwright_run::reconcile::decide` is a pure function of the record, the stage's limits, whether `max-items-in-flight` leaves room, and the clock. `mw reconcile` lists the tasks in flight, sorts them by number, reads each record, and applies the answer with the same writes as a signal. A task that is not `running` or `queued` is left alone.
+
+| State of the task | What reconcile does |
+| --- | --- |
+| `running` in the agent phase, and the deadline of the stage record has passed (a deadline in any other phase belongs to an earlier run and is ignored) | Fails the task with the reason `timeout`, sets `last_run_ended_at`, and comments that a person can run `/mw retry`. mw has no agent adapter yet, so it does not ask a provider whether the agent finished. |
+| `running`, the stage record has no `started_at`, and the last line of the event log is older than 15 minutes | Starts the stage job again (removes and adds the stage label) and logs `restarted`. |
+| The same, after two `restarted` lines in a row | Fails the task with the reason `interrupted` and comments. |
+| `queued`, `max-items-in-flight` leaves room, and the cooldown of its stage is over | Moves it to `running` and starts the stage job. Room counts the tasks that reconcile started in the same run. |
+
+Reconcile does not hold the lock of a task, because its job runs under the factory's own group. So it reads the record and the stage marker again just before it writes. When the record changed, or the marker does not show the record (a person moved the label and the signal is lost or late), it skips the task with a line on stderr and leaves the move to a signal. A second run on the same state changes nothing: the grace period and the `restarted` lines in the log bound each step. Not built yet, and listed in the spec above: provider polling and the completion of a run that ended (needs the agent adapters), polled intake and polling of target repositories with `forward: false`, detection of approvals that arrived while the event source was down, repair of a stale marker (needs the timeline to tell who moved it), and the drift task.
 
 ## GitHub adapter: labels, the state comment, and the inventory
 

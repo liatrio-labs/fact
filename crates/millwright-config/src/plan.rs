@@ -178,6 +178,8 @@ pub struct AgentShape {
     pub max_turns: Option<u32>,
     /// `limits.budget` in cents, or `None` when the file sets none or says `none`.
     pub budget_cents: Option<u64>,
+    /// `limits.cooldown` in seconds, `0` for `none`. It is 60 when the file does not say.
+    pub cooldown_seconds: u64,
     /// The names of the secrets that the agent job reads: its credentials and, for example, the
     /// headers of its MCP servers.
     pub secrets: Vec<String>,
@@ -235,6 +237,8 @@ pub struct FactoryShape {
     pub agents: Vec<AgentShape>,
     /// `limits.max-items-in-flight`: tasks in the factory at once, or `None` for no limit.
     pub max_items_in_flight: Option<u64>,
+    /// `limits.max-runs-per-item`: agent runs for one task, or `None` for no limit.
+    pub max_runs_per_item: Option<u64>,
     /// `events.runner`: the `runs-on` labels of generated jobs.
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
@@ -347,6 +351,7 @@ pub fn shape(
             })
             .collect(),
         max_items_in_flight: max_items_in_flight(entries),
+        max_runs_per_item: max_runs_per_item(entries),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
@@ -630,7 +635,9 @@ fn gate(agent: &EffectiveAgent, phase: &str) -> Option<&'static str> {
     })
 }
 
-fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
+/// The shape of one agent, as the plan and the run-time checks read it.
+#[must_use]
+pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
     let mut authority = Vec::new();
     for key in AUTHORITY_KEYS {
         if let Some(setting) = agent.get(key) {
@@ -656,6 +663,7 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         budget_cents: limit_text(agent, "budget")
             .and_then(|text| crate::grammar::parse_amount(&text).ok())
             .map(crate::grammar::Amount::cents),
+        cooldown_seconds: cooldown_seconds(agent),
         secrets: secrets_outside(agent, &["hooks", "approval"]),
         credentials: credentials(agent),
         prepare_secrets: phase_refs(agent, "before", "secret"),
@@ -716,6 +724,18 @@ fn max_items_in_flight(entries: &[Entry]) -> Option<u64> {
     Some(number.unwrap_or(DEFAULT_MAX_ITEMS_IN_FLIGHT))
 }
 
+const DEFAULT_MAX_RUNS_PER_ITEM: u64 = 10;
+
+/// `limits.max-runs-per-item`: the built-in 10 when unset, and `None` for `none`.
+fn max_runs_per_item(entries: &[Entry]) -> Option<u64> {
+    let text = text_in(entries, &["limits", "max-runs-per-item"]);
+    if text.as_deref() == Some("none") {
+        return None;
+    }
+    let number = number_in(entries, &["limits", "max-runs-per-item"]);
+    Some(number.unwrap_or(DEFAULT_MAX_RUNS_PER_ITEM))
+}
+
 fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
     let (first, rest) = path.split_first()?;
     let entry = entries.iter().find(|entry| entry.key.value == *first)?;
@@ -727,6 +747,7 @@ fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
 }
 
 const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
+const DEFAULT_COOLDOWN_SECONDS: u64 = 60;
 const DEFAULT_RECONCILE_MINUTES: u32 = 30;
 const MIN_RECONCILE_MINUTES: u32 = 5;
 
@@ -736,6 +757,14 @@ fn timeout_minutes(agent: &EffectiveAgent) -> u32 {
         .map_or(DEFAULT_TIMEOUT_MINUTES, |duration| {
             u32::try_from(duration.as_secs().div_ceil(60)).unwrap_or(u32::MAX)
         })
+}
+
+fn cooldown_seconds(agent: &EffectiveAgent) -> u64 {
+    match text_at(agent, &["limits", "cooldown"]) {
+        Some("none") => 0,
+        Some(text) => parse_duration(text).map_or(DEFAULT_COOLDOWN_SECONDS, |d| d.as_secs()),
+        None => DEFAULT_COOLDOWN_SECONDS,
+    }
 }
 
 fn credentials(agent: &EffectiveAgent) -> Vec<(String, String)> {
@@ -1299,6 +1328,32 @@ mod tests {
     }
 
     #[test]
+    fn the_cooldown_is_in_seconds_with_a_default_and_a_none() {
+        let with = |cooldown: &str| {
+            let coder = CODER.replacen(
+                "provider:",
+                &format!("limits: {{ cooldown: {cooldown} }}\nprovider:"),
+                1,
+            );
+            shape_of(&[
+                ("planner.md", PLANNER),
+                ("coder.md", &coder),
+                ("reviewer.md", REVIEWER),
+            ])
+            .agent("coder")
+            .map(|agent| agent.cooldown_seconds)
+        };
+        assert_eq!(with("5m"), Some(300));
+        assert_eq!(with("none"), Some(0));
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.agent("coder").map(|a| a.cooldown_seconds), Some(60));
+    }
+
+    #[test]
     fn writes_limits_and_gates_summarize_the_authority() {
         let shape = shape_of(&[
             ("planner.md", PLANNER),
@@ -1392,6 +1447,16 @@ mod tests {
             ("reviewer.md", REVIEWER),
         ]);
         assert_eq!(shape.max_items_in_flight, Some(5));
+    }
+
+    #[test]
+    fn factory_limits_default_to_ten_runs_per_item() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.max_runs_per_item, Some(10));
     }
 
     #[test]

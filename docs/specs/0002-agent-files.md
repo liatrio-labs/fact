@@ -256,7 +256,7 @@ Why limits matter for chained triggers: each stage is started by another stage's
 1. `max-loops` bounds each edge that closes a cycle (required, `MW0406`).
 2. Per-run `limits` bound the cost of each run in the loop.
 3. `cooldown` spaces reruns, so a loop cannot burn its whole budget in minutes and a person has time to notice and `/mw pause`.
-4. Factory limits in `_factory.md` (`max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) bound the total across all stages and tasks.
+4. Factory limits in `_factory.md` (`max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) bound the total across all stages and tasks. At run time, `max-items-in-flight` is checked at intake, `max-runs-per-item` is checked before each agent run, and a run that reports more spend than its `budget` fails with the reason `budget`. `max-runs-per-day` and `budget-per-day` are not checked at run time yet: they need the records of finished tasks, which the adapter does not list.
 
 `mw validate` warns on a trigger cycle where an agent has no limits set by the team, in its file or in `_factory.md` `defaults.limits`, or has any limit set to `none` (`MW0412`).
 
@@ -551,7 +551,7 @@ acme-web · 3 agents · .millwright/agents/
 | `MW0413` | `description` is missing, longer than one line, or longer than 120 characters; `intent` is longer than 500 characters. |
 | `MW0414` | `outputs` is invalid: unknown kind or option (with did-you-mean), `max` outside 1 to 10 or above 1 on `open-pr`, an option the kind does not take (`labels` on `comment`, `draft` or `branch` off `open-pr`), `add-labels` without a `labels` allowlist, a `branch` that does not start with `mw/`, or `outputs` in `defaults` or a profile. |
 | `MW0415` | Warning: a limit the team set (in the agent file, a profile, or `defaults`) that the agent's provider cannot enforce. Built-in defaults are not reported. |
-| `MW0416` | The factory needs something its identity kind or layout cannot provide: token-only mode (`kind: actions-token`) with more than one target, a Projects field or `set-status` hook, a `ci-green` check or `ci-logs` context, or a factory repository whose agent adapter lacks `repository.remote`. |
+| `MW0416` | The factory needs something its identity kind or layout cannot provide: token-only mode (`kind: actions-token`) with more than one target, a Projects field or `set-status` hook, a `ci-green` check or `ci-logs` context, or a factory repository whose agent adapter lacks `repository.remote`. The token-only cases are built; the factory repository case comes with slice 33. |
 | `MW0417` | An agent file has no frontmatter, or its frontmatter is not closed by a line that is exactly `---`. |
 | `MW0418` | The frontmatter is not valid YAML. The message names where the parser stopped. |
 | `MW0419` | A key is set twice in the same frontmatter. |

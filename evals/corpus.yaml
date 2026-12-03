@@ -1,0 +1,14 @@
+version: 1
+factory_dir: factory
+tasks_dir: tasks
+judge:
+  model: claude-sonnet-4-5
+  regression_threshold: 0.05
+  stage_thresholds:
+    planner: 0.8
+    coder: 0.8
+    reviewer: 0.8
+  rubrics:
+    planner: rubrics/planner.md
+    coder: rubrics/coder.md
+    reviewer: rubrics/reviewer.md

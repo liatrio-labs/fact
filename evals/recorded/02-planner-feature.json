@@ -1,0 +1,18 @@
+{
+  "valid_schema": true,
+  "outcome": "done",
+  "summary": "Planned optional --shout flag for greet.sh with regression test.",
+  "proposals": [
+    {
+      "kind": "comment",
+      "body": "1. **Goal**: Support an optional `--shout` flag in `greet.sh` that uppercases the greeting.\n2. **Acceptance criteria**:\n   - `sh greet.sh --shout Alice` outputs `HELLO, ALICE!`.\n   - `sh greet.sh Alice` continues to output `Hello, Alice!`.\n   - `sh test.sh` covers both behaviors and exits 0.\n3. **Plan**:\n   - Parse `--shout` in `greet.sh` and pipe through `tr '[:lower:]' '[:upper:]'`.\n   - Add a `--shout` test case to `test.sh`.\n   - Run `sh test.sh`."
+    }
+  ],
+  "usage": {
+    "elapsed_ms": 4600,
+    "turns": 5,
+    "cost_cents": 14
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

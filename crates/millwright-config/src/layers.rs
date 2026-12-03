@@ -171,6 +171,11 @@ fn resolve_layers(files: &[SourceFile], context: Context) -> Resolved {
         for (agent, settings) in agents.iter().zip(&effective) {
             findings.extend(capability::needs(agent, factory.as_ref(), settings));
         }
+        findings.extend(capability::token_only(
+            &agents,
+            &effective,
+            factory.as_ref(),
+        ));
         graph = Some(inferred);
     }
     if let Some(graph) = graph.as_ref().filter(|_| !has_errors(&findings)) {

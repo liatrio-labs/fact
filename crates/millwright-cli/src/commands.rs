@@ -11,6 +11,7 @@ use crate::graph;
 use crate::init;
 use crate::output::Output;
 use crate::plan;
+use crate::reconcile;
 use crate::schema;
 use crate::secrets;
 use crate::signal;
@@ -46,6 +47,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Retry(args) => control::run(Verb::Retry, args, global, output),
         Command::Cancel(args) => control::run(Verb::Cancel, args, global, output),
         Command::Run(RunCommand::Stage(args)) => stage::run(args, global, output),
+        Command::Reconcile(args) => reconcile::run(args, global, output),
         Command::Run(RunCommand::Signal(args)) => signal::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
@@ -87,7 +89,6 @@ mod tests {
             ("destroy", "destroy"),
             ("app rotate-key", "app rotate-key"),
             ("completions bash", "completions"),
-            ("reconcile", "reconcile"),
             ("self update", "self update"),
         ];
         for (line, expected) in cases {

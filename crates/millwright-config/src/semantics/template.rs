@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use millwright_diag::{Diagnostic, codes};
-use minijinja::{Environment, ErrorKind, UndefinedBehavior, Value};
+use minijinja::{Environment, ErrorKind};
 
 use crate::agent::AgentFile;
 use crate::factory::FactoryFile;
@@ -34,11 +34,10 @@ use crate::inherit::EffectiveAgent;
 use crate::keys;
 use crate::node::{Entry, Node};
 use crate::parse::position;
+use crate::prompt::environment;
 use crate::source::Source;
 
 use super::uses::{Kind, Use, uses};
-
-const FUEL: u64 = 100_000;
 
 /// What a name in the context holds.
 enum Shape {
@@ -212,14 +211,6 @@ fn is_unknown(env: &Environment<'_>, usage: &Use) -> bool {
         compiled.render(()).map_err(|error| error.kind()),
         Err(ErrorKind::UnknownFilter | ErrorKind::UnknownTest)
     )
-}
-
-fn environment() -> Environment<'static> {
-    let mut env = Environment::new();
-    env.set_undefined_behavior(UndefinedBehavior::Strict);
-    env.set_fuel(Some(FUEL));
-    env.add_filter("untrusted", |value: Value| value);
-    env
 }
 
 /// The prompt and the hook templates of one agent file.

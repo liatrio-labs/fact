@@ -50,7 +50,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `mw doctor` | read | no | Check environment, auth, permissions, providers. |
 | `mw run stage <id>` | read/write | tracker, code host, agent | Run one phase of one stage for one task. Used by generated jobs. |
 | `mw run signal` | read/write | tracker, code host | Route an event from the tracker or code host. Used by generated jobs. |
-| `mw reconcile` | read/write | tracker, code host, agent | Timeouts, cooldowns, stuck tasks, provider polling, polled intake. Used by the scheduled job. |
+| `mw reconcile` | read/write | tracker, code host, agent | Timeouts, cooldowns, stuck tasks. Provider polling and polled intake are not built yet. Used by the scheduled job. |
 | `mw retry <item>` | read/write | tracker | Restart the failed stage of a task. |
 | `mw cancel <item>` | read/write | tracker, agent | Stop a task and cancel provider runs where supported. |
 | `mw secrets list\|set\|check` | read/write | event adapter's secret store | Manage referenced secrets. Values never touch disk. |
@@ -400,6 +400,10 @@ Implemented now (roadmap slice 14): factory directory valid; GitHub auth (who, s
 - `--offline` skips every check that needs the network with a `skip` line. It runs the factory and limits checks and exits `0`.
 - Exit codes: `0` no `fail` line (warnings do not change it); `3` the factory is invalid, and no later check runs; `4` no credential, or GitHub rejected it; `5` GitHub failed after retries; `7` at least one `fail` line, for example a missing secret.
 - `--json` prints one document. Its `schema` is `mw.doctor/v1`. Fields: `mw_version`, `repository`, `ok`, `warnings`, `failures`, `skipped` (counts), and `checks`, a list of `{id, status, summary, notes, fix, rule}`. `rule` is a lint rule id such as `MW-S009`, or `null`. A field is never changed or removed inside `v1`.
+
+### `mw reconcile`
+
+Built in slice 29, in part ([0005](0005-state-and-reconcile.md#reconcile) lists what it does and what is not built). It reads the tasks in flight and writes only what the table there says. Flags: `--dry-run` (print what would change and write nothing) and `--time-budget <duration>` (default `5m`, at least `1s`; the run stops reading tasks when it is spent, says so on stderr, and the next run goes on). Each change prints `#<n>: <action>, now <status> at <stage>`, where the action is `timed-out`, `restarted`, `interrupted`, or `started`, and a last line `Checked N tasks, changed M.` A task whose record is missing or cannot be read is skipped with a line on stderr. `--json` prints one `mw.reconcile/v1` document with `mw_version`, `dry_run`, `checked`, `changed` (a list of `{item, action, stage, status}`), `skipped` (a list of `{item, why}`), and `stopped`. Exit codes: `0`, `4` no credential, `5` GitHub failed after retries, `7` offline (`--offline`).
 
 ### `mw run stage <id>` and `mw run signal`
 

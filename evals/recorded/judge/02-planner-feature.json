@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.92,
+  "reasoning": "Spec covers --shout behavior, backwards compatibility, and test.sh updates in a concise three-part plan."
+}

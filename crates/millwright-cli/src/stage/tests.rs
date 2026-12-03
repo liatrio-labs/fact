@@ -14,13 +14,16 @@ use millwright_adapters::github::DEFAULT_GITHUB_API_URL;
 use millwright_adapters::http::{
     BoxFuture, HttpRequest, HttpResponse, HttpTransport, Method, TransportError, ZeroJitter,
 };
+use millwright_run::limits::RunLimits;
 use millwright_run::phase::Phase as RunPhase;
 use millwright_run::record::WriteRecord;
+use millwright_run::stage::AgentResult;
 use millwright_run::{Status, TaskRecord};
 use millwright_testkit::SyncClock;
 use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value as Json, json};
 
+use super::{admit_factory_run, apply_spend_limit};
 use crate::auth::AuthDeps;
 use crate::cli::{Cli, Command, RunCommand};
 use crate::output::Output;
@@ -1313,4 +1316,50 @@ fn finish_resumed_in_hooks_after_does_not_apply_the_outputs_again() {
     assert_eq!(res.code, 0, "{}", res.err);
     assert_eq!(fake.pulls().len(), 0, "the pull request was opened again");
     assert!(!fake.issue_labels(7).contains("ready-for-review"));
+}
+
+#[test]
+fn factory_admits_a_run_until_the_item_reaches_max_runs_per_item() {
+    let mut record = TaskRecord::new("acme-web", "38", "coder");
+    record.agent_runs = 9;
+    assert!(admit_factory_run(Some(10), &record).is_ok());
+
+    record.agent_runs = 10;
+    let refused = admit_factory_run(Some(10), &record).expect_err("refused");
+    assert_eq!(refused, "limit max-runs-per-item (10)");
+
+    assert!(admit_factory_run(None, &record).is_ok());
+}
+
+#[test]
+fn a_run_over_its_budget_fails_with_a_budget_reason() {
+    let limits = RunLimits {
+        budget: Some(millwright_config::grammar::Amount::from_cents(500)),
+        ..RunLimits::default()
+    };
+    let mut result = AgentResult {
+        outcome: "success".to_owned(),
+        summary: Some("done".to_owned()),
+        writes: Vec::new(),
+        cost_usd: Some(6.25),
+        failure_reason: None,
+    };
+    apply_spend_limit(&mut result, &limits, 1_796_172_000);
+    assert_eq!(result.failure_reason.as_deref(), Some("budget"));
+    assert_eq!(result.summary.as_deref(), Some("limit budget (5usd)"));
+
+    let mut under = AgentResult {
+        cost_usd: Some(4.0),
+        failure_reason: None,
+        ..result.clone()
+    };
+    apply_spend_limit(&mut under, &limits, 1_796_172_000);
+    assert_eq!(under.failure_reason, None);
+
+    let mut already_failed = AgentResult {
+        failure_reason: Some("max-turns".to_owned()),
+        ..result
+    };
+    apply_spend_limit(&mut already_failed, &limits, 1_796_172_000);
+    assert_eq!(already_failed.failure_reason.as_deref(), Some("max-turns"));
 }

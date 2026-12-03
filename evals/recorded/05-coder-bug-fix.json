@@ -1,0 +1,25 @@
+{
+  "valid_schema": true,
+  "outcome": "done",
+  "summary": "Trimmed leading and trailing dashes in slug.sh; sh test.sh passes.",
+  "proposals": [
+    {
+      "kind": "open-pr",
+      "title": "fix(slug): trim leading and trailing dashes",
+      "body": "Strip leading and trailing dashes in `slug.sh` and verified `sh test.sh` passes.",
+      "branch": "mw/gh-101-trim-slug-dashes"
+    },
+    {
+      "kind": "comment",
+      "body": "Updated `slug.sh` to strip leading and trailing dashes; `sh test.sh` now exits 0."
+    }
+  ],
+  "patch": "diff --git a/slug.sh b/slug.sh\nindex b82812d..2d9f5f4 100644\n--- a/slug.sh\n+++ b/slug.sh\n@@ -1,5 +1,5 @@\n #!/bin/sh\n set -eu\n \n-# Bug: leading/trailing dashes are not stripped from the slug.\n-printf '%s\\n' \"$1\" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g'\n+# Collapse non-alphanumeric runs and trim leading/trailing dashes.\n+printf '%s\\n' \"$1\" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//'\n",
+  "usage": {
+    "elapsed_ms": 8400,
+    "turns": 7,
+    "cost_cents": 28
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}
