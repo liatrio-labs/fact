@@ -683,6 +683,19 @@ pub enum MintError {
         /// Repository name.
         repo: String,
     },
+    /// The outputs step asked for a permission that no output kind needs.
+    #[error("the outputs step never needs the permission `{0}`")]
+    NotAnOutputPermission(String),
+    /// GitHub gave the token more than the request asked for.
+    #[error("the token holds `{scope}: {granted}`, but the request asked for `{requested}`")]
+    TooBroad {
+        /// The permission.
+        scope: String,
+        /// The level that the request asked for, or `none`.
+        requested: String,
+        /// The level that the token holds.
+        granted: String,
+    },
     /// GitHub rejected or failed an API call.
     #[error(transparent)]
     GitHub(#[from] GitHubError),

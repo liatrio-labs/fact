@@ -21,6 +21,7 @@ use crate::app::AppStore;
 use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
+mod permissions;
 mod pulls;
 
 pub use crate::app::FakeConversion;
@@ -359,6 +360,12 @@ impl FakeGitHub {
         }));
     }
 
+    /// The permissions of each installation token that the app minted, oldest first.
+    #[must_use]
+    pub fn minted_tokens(&self) -> Vec<BTreeMap<String, String>> {
+        self.lock().app.minted()
+    }
+
     /// Whether the app is installed on the repository.
     #[must_use]
     pub fn app_installed(&self) -> bool {
@@ -629,11 +636,17 @@ impl FakeGitHub {
             .get("authorization")
             .map_or("", String::as_str);
         let repository = format!("{}/{}", self.owner, self.repo);
-        if let Some(response) = state
-            .app
-            .route(request.method, path, authorization, &repository)
+        if let Some(response) =
+            state
+                .app
+                .route(request.method, path, authorization, &repository, &body)
         {
             return response;
+        }
+        if let Some(grant) = state.app.grant_of(authorization)
+            && let Some(denied) = permissions::denied(&state, &grant, request.method, path)
+        {
+            return denied;
         }
         if request.method == Method::Get
             && let Some(rest) = path.strip_prefix("/repos/")
