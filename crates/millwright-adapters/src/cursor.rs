@@ -24,6 +24,8 @@ use crate::model::{
 use crate::provider::{AgentProvider, Provider};
 use crate::secret::{SecretString, scrub_secrets};
 
+pub mod automation;
+
 /// The adapter id.
 pub const ADAPTER: &str = "cursor";
 

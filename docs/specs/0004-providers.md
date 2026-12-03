@@ -431,7 +431,7 @@ How a stage runs in this mode:
 | Capability | Level | How |
 | --- | --- | --- |
 | `provision` | manual | Automations are created in Cursor. mw does not use Cursor's Terraform provider. `mw apply` prints the automation's settings to enter: name, trigger (the run marker label), repository, "Run as" a service account, and the prompt text, which is the agent file's body rendered with only static values plus a line `mw:prompt sha256:<digest>`. |
-| `drift.read` | emulated | Cursor has no public API to read an automation. The agent echoes the `mw:prompt` digest in its result; a digest that differs from the lock fails the stage with reason `automation-stale` and names the setting to update. |
+| `drift.read` | emulated | Cursor has no public API to read an automation. The agent echoes the digest in its result, as the `prompt_digest` key of the JSON block or as the `mw:prompt sha256:<hex>` line of the comment; a digest that differs from the lock, or none, fails the stage with reason `automation-stale` and names the setting to update. |
 | `dispatch` | emulated | The run marker fires the automation's trigger. |
 | `dispatch.idempotent` | emulated | The task record notes each run marker it set; mw never sets it twice for one attempt. |
 | `status` | emulated | Completion from the result comment; reconcile fails the stage past `limits.timeout`. If the result includes the agent id, mw reads status through the Cloud Agents API. |
