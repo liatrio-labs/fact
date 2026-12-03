@@ -7,6 +7,7 @@ GitHub App acme-quiet-factory (made by mw)
   private key   stored (secret MW_APP_PRIVATE_KEY)
   installation  installed on acme/web
   permissions
+    ✓ actions: write
     ✓ contents: read
     ✓ issues: write
     ✓ metadata: read

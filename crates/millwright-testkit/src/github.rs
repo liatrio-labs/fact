@@ -96,6 +96,7 @@ struct State {
     repo_file_errors: BTreeMap<String, (u16, String)>,
     pulls: Vec<FakePull>,
     pull_files: BTreeMap<u64, Vec<String>>,
+    runs: BTreeMap<String, (String, Option<String>)>,
     secrets: Store,
     app: AppStore,
     issues: IssueStore,
@@ -206,6 +207,14 @@ impl FakeGitHub {
                 .and_then(|commit| commit.parent.clone());
         }
         count
+    }
+
+    /// Makes a workflow run exist. `conclusion` is `None` while the run is in progress.
+    pub fn put_run(&self, id: &str, status: &str, conclusion: Option<&str>) {
+        self.lock().runs.insert(
+            id.to_owned(),
+            (status.to_owned(), conclusion.map(str::to_owned)),
+        );
     }
 
     /// Names the files that pull request `number` changes.
@@ -819,6 +828,9 @@ fn route(
                 .route(method, other, query, body)
                 .unwrap_or_else(not_found)
         }
+        (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
+            workflow_run(state, method, &other["/actions/runs/".len()..])
+        }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state
                 .app
@@ -829,6 +841,32 @@ fn route(
             .repository(method, &other["/actions".len()..], query, body)
             .unwrap_or_else(not_found),
         _ => git(state, method, rest, body),
+    }
+}
+
+/// `GET /actions/runs/{id}` and `POST /actions/runs/{id}/cancel`.
+fn workflow_run(state: &mut State, method: Method, rest: &str) -> HttpResponse {
+    let (id, cancel) = rest
+        .strip_suffix("/cancel")
+        .map_or((rest, false), |id| (id, true));
+    let Some((status, conclusion)) = state.runs.get_mut(id) else {
+        return not_found();
+    };
+    match (method, cancel) {
+        (Method::Get, false) => reply(
+            200,
+            &json!({ "id": id, "status": status, "conclusion": conclusion }),
+        ),
+        (Method::Post, true) if status == "completed" => reply(
+            409,
+            &json!({ "message": "Cannot cancel a workflow run that is completed." }),
+        ),
+        (Method::Post, true) => {
+            "completed".clone_into(status);
+            *conclusion = Some("cancelled".to_owned());
+            reply(202, &json!({}))
+        }
+        _ => not_found(),
     }
 }
 

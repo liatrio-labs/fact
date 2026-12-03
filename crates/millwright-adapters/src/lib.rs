@@ -3,7 +3,9 @@
 pub mod actions;
 pub mod app;
 pub mod auth;
+pub mod bundle;
 pub mod capability;
+pub mod claude;
 pub mod diff;
 pub mod doctor;
 pub mod github;

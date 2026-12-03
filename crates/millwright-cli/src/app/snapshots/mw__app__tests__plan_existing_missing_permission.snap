@@ -15,6 +15,7 @@ mw will make these changes to acme/web:
   ! manual   app ours                      (the app `ours` lacks permissions this factory needs)
                add these permissions in the settings of the app, then approve them for the
                  installation
+                 actions: write
                  contents: read
                  issues: write
 

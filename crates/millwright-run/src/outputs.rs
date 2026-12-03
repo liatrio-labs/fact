@@ -87,6 +87,82 @@ pub fn parse(text: &str) -> Result<ResultDocument, ResultError> {
     serde_json::from_str(text).map_err(|error| ResultError::Malformed(error.to_string()))
 }
 
+/// The JSON Schema of the result document for one agent: only the kinds its file declares, the
+/// label allowlists, and the sizes `check` enforces. An agent that is held to it cannot propose
+/// what `check` would reject for being the wrong shape, so a rejection is left to the limits and
+/// the allowlists that only the step can judge.
+#[must_use]
+pub fn result_schema(policy: &Policy) -> serde_json::Value {
+    use serde_json::{Value, json};
+
+    let text = |limit: usize| json!({ "type": "string", "maxLength": limit });
+    let variants: Vec<Value> = policy
+        .rules()
+        .iter()
+        .map(|rule| match rule.kind {
+            Kind::Comment => json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "body"],
+                "properties": { "kind": { "const": "comment" }, "body": text(MAX_TEXT) },
+            }),
+            Kind::OpenPr => json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "title", "body"],
+                "properties": {
+                    "kind": { "const": "open-pr" },
+                    "title": text(MAX_TITLE),
+                    "body": text(MAX_TEXT),
+                    "branch": { "type": "string" },
+                },
+            }),
+            Kind::Review => json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "verdict", "body"],
+                "properties": {
+                    "kind": { "const": "review" },
+                    "verdict": { "enum": ["approve", "comment", "request-changes"] },
+                    "body": text(MAX_TEXT),
+                },
+            }),
+            Kind::AddLabels => {
+                let item = if rule.labels.is_empty() {
+                    json!({ "type": "string" })
+                } else {
+                    json!({ "enum": rule.labels })
+                };
+                json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "labels"],
+                    "properties": {
+                        "kind": { "const": "add-labels" },
+                        "labels": { "type": "array", "minItems": 1, "items": item },
+                    },
+                })
+            }
+        })
+        .collect();
+    let most: u64 = policy.rules().iter().map(|rule| rule.max).sum();
+    let writes = if variants.is_empty() {
+        json!({ "type": "array", "maxItems": 0 })
+    } else {
+        json!({ "type": "array", "maxItems": most, "items": { "anyOf": variants } })
+    };
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome"],
+        "properties": {
+            "outcome": { "type": "string", "minLength": 1 },
+            "summary": text(MAX_SUMMARY),
+            "writes": writes,
+        },
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Approve,
