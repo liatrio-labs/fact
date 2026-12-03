@@ -1,0 +1,37 @@
+name: reproducible-build
+
+# Builds the release binary of mw twice, in two directories with two cargo homes, and fails when the
+# two binaries differ (docs/specs/0009-testing-and-evals.md, "Release hardening"). The release
+# workflow calls it before it publishes; it also runs weekly, on demand, and for a change to the
+# check or to the dependencies.
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+  pull_request:
+    paths:
+      - .github/scripts/check-reproducible.sh
+      - .github/workflows/reproducible.yml
+      - Cargo.toml
+      - Cargo.lock
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  reproducible:
+    name: release build is reproducible
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - run: .github/scripts/check-reproducible.sh

@@ -157,9 +157,16 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  reproducible:
+    name: release build is reproducible
+    needs: verify-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reproducible.yml # zizmor: ignore[self-repository] the same commit as the tag is the point
+
   publish:
     name: publish release
-    needs: [verify-tag, build]
+    needs: [verify-tag, build, reproducible]
     runs-on: ubuntu-latest
     permissions:
       contents: write
