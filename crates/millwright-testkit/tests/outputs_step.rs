@@ -121,7 +121,7 @@ fn accepted_writes_land_and_each_is_recorded() {
     assert_eq!(opened[0].branch, "mw/7-add-a-thing");
     assert_eq!(opened[0].labels, ["mw"]);
     assert!(opened[0].draft);
-    assert_eq!(opened[0].body, "Why.");
+    assert_eq!(opened[0].body, "Why.\n\n<!-- mw:item 7 -->");
 }
 
 #[test]

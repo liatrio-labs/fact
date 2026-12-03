@@ -80,7 +80,8 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
                     .to_owned(),
             }
         }
-        ("pull_request", "opened" | "reopened" | "synchronize" | "ready_for_review") => {
+        ("pull_request", "edited") if payload.pointer("/changes/base").is_none() => Kind::Other,
+        ("pull_request", "opened" | "reopened" | "edited" | "synchronize" | "ready_for_review") => {
             Kind::PullChanged {
                 number: pull_number.unwrap_or_default(),
                 base: text(payload, "/pull_request/base/sha")

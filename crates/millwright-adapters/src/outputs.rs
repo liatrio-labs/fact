@@ -167,7 +167,7 @@ where
                         branch: branch.clone(),
                         base: landing.base.to_owned(),
                         title: title.clone(),
-                        body: body.clone(),
+                        body: marked(body, landing.task),
                         labels: labels.clone(),
                         draft: *draft,
                     },
@@ -203,5 +203,33 @@ where
 fn no_repository() -> ProviderError {
     ProviderError::Refused {
         reason: "the factory has no code host for pull requests".to_owned(),
+    }
+}
+
+/// The pull request body with the marker that ties the pull request to its task. The signal job
+/// finds the task of a pull request only by this marker.
+fn marked(body: &str, task: &TaskId) -> String {
+    let marker = format!("<!-- mw:item {} -->", task.as_str());
+    if body.contains(&marker) {
+        return body.to_owned();
+    }
+    if body.trim().is_empty() {
+        return marker;
+    }
+    format!("{}\n\n{marker}", body.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_marker_is_added_once_to_any_body() {
+        let task = TaskId::new("7");
+        assert_eq!(marked("", &task), "<!-- mw:item 7 -->");
+        assert_eq!(marked("  \n", &task), "<!-- mw:item 7 -->");
+        assert_eq!(marked("Why.\n", &task), "Why.\n\n<!-- mw:item 7 -->");
+        let once = marked("Why.", &task);
+        assert_eq!(marked(&once, &task), once);
     }
 }

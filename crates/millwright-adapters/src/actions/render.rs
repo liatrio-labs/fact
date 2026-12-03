@@ -175,7 +175,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
         "  issue_comment: # zizmor: ignore[dangerous-triggers] the job holds no secrets and runs no PR code\n    types: [created]\n",
     );
     text.push_str(
-        "  pull_request:\n    types: [opened, reopened, synchronize, ready_for_review, closed]\n",
+        "  pull_request:\n    types: [opened, reopened, edited, synchronize, ready_for_review, closed]\n",
     );
     text.push_str("  pull_request_review:\n    types: [submitted]\n");
     text.push_str("  check_suite:\n    types: [completed]\n");

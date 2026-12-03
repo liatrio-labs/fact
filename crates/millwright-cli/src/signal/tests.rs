@@ -572,3 +572,32 @@ fn a_pull_request_that_edits_a_workflow_pauses_the_task() {
     let on_task = plain_replies(&fake).join("\n");
     assert!(on_task.contains(".github/workflows/ci.yml"), "{on_task}");
 }
+
+#[test]
+fn a_pull_request_that_is_retargeted_is_checked_again() {
+    let fake = waiting_at_coder();
+    fake.put_issue(12, "Add a thing");
+    fake.put_pull_files(12, &[".github/workflows/ci.yml"]);
+    let mut payload = pull_changed(12, "alice");
+    payload["action"] = json!("edited");
+    payload["changes"] = json!({ "base": { "ref": { "from": "dev" } } });
+    let done = signal(&fake, "pull_request", &payload, &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        record_of(&fake).map(|record| record.status),
+        Some(Status::Paused)
+    );
+}
+
+#[test]
+fn an_edit_that_leaves_the_base_alone_is_not_a_pull_request_change() {
+    let fake = waiting_at_coder();
+    fake.put_pull_files(12, &[".github/workflows/ci.yml"]);
+    let mut payload = pull_changed(12, "alice");
+    payload["action"] = json!("edited");
+    payload["changes"] = json!({ "title": { "from": "old" } });
+    let writes = fake.writes();
+    let done = signal(&fake, "pull_request", &payload, &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(fake.writes(), writes);
+}
