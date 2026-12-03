@@ -57,7 +57,7 @@ jobs:
   resolve:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { contents: read, issues: read, pull-requests: read }
+    permissions: { actions: read, contents: read, issues: read, pull-requests: read }
     outputs:
       item: ${{ steps.r.outputs.item }}
     steps:
@@ -106,7 +106,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'mw:stage:coder'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { contents: read, issues: write, pull-requests: read }
+    permissions: { actions: read, contents: read, issues: write, pull-requests: read }
     outputs:
       next: ${{ steps.mw.outputs.next }}
     steps:
@@ -122,7 +122,7 @@ jobs:
     if: needs.prepare.outputs.next == 'agent'
     runs-on: ubuntu-latest
     timeout-minutes: 35                      # limits.timeout + 5m
-    permissions: { contents: read, issues: read, pull-requests: read }
+    permissions: { actions: read, contents: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

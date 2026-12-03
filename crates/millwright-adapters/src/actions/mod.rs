@@ -218,11 +218,12 @@ fn scope_name(scope: &str) -> String {
 }
 
 /// The most that the job's own token may hold in token-only mode: read access to what every
-/// job reads, and the writes that its stage's `outputs`, hooks, and approvals need. A finish job
+/// job reads (`actions` too, because a job that reads a task record checks the run that wrote
+/// it), and the writes that its stage's `outputs`, hooks, and approvals need. A finish job
 /// also dispatches the next stage, and the jobs that start tasks also dispatch.
 fn token_ceiling(kind: JobKind, stage: Option<&Stage>) -> BTreeMap<String, String> {
     let mut allowed = BTreeMap::new();
-    for scope in ["contents", "issues", "pull-requests"] {
+    for scope in ["actions", "contents", "issues", "pull-requests"] {
         allowed.insert(scope.to_owned(), "read".to_owned());
     }
     let mut writes: Vec<&str> = Vec::new();
