@@ -7,7 +7,7 @@
 
 use crate::limits::{RunLimits, Seconds, cooldown_over, timed_out};
 use crate::phase::Phase;
-use crate::record::TaskRecord;
+use crate::record::{StageRecord, TaskRecord};
 use crate::signal::Decision;
 use crate::status::{Status, TaskEvent, next_status};
 use crate::time::{format_utc, parse_utc};
@@ -22,6 +22,42 @@ pub const MAX_RESTARTS: usize = 2;
 
 const RESTARTED: &str = "restarted";
 
+/// Where a provider says an agent run stands. It mirrors the adapters' `RunStatus`, which this
+/// crate cannot name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Polled {
+    /// The run is still working.
+    Active,
+    /// The run ended without an error. Its result is applied by the finish job of the stage.
+    Finished,
+    /// The run ended in an error, with the reason that the provider gave.
+    Failed(String),
+    /// Someone stopped the run at the provider.
+    Cancelled,
+}
+
+/// The run of a task that reconcile can ask its provider about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PollTarget<'a> {
+    /// The provider named in the agent file, as the stage record keeps it.
+    pub provider: &'a str,
+    /// The provider's id of the run.
+    pub run: &'a str,
+}
+
+/// The run to ask about: only a task that is `running` in the agent phase, with a provider and a
+/// run recorded for its stage. Any other task has nothing at a provider that can change its fate.
+#[must_use]
+pub fn pollable(record: &TaskRecord) -> Option<PollTarget<'_>> {
+    if record.status != Status::Running || record.phase != Some(Phase::Agent) {
+        return None;
+    }
+    let stage = record.stages.get(&record.stage)?;
+    let provider = stage.provider.as_deref().filter(|name| !name.is_empty())?;
+    let run = stage.run.as_deref().filter(|id| !id.is_empty())?;
+    Some(PollTarget { provider, run })
+}
+
 /// What reconcile needs to know about one task.
 #[derive(Debug, Clone, Copy)]
 pub struct Seen<'a> {
@@ -30,6 +66,9 @@ pub struct Seen<'a> {
     pub limits: &'a RunLimits,
     /// Whether `max-items-in-flight` leaves room for one more task.
     pub room: bool,
+    /// What the provider said about the run of [`pollable`], or `None` when the task has no such
+    /// run, the provider cannot say, or nobody asked.
+    pub polled: Option<&'a Polled>,
     pub now: Seconds,
 }
 
@@ -40,8 +79,13 @@ pub enum Action {
     TimedOut,
     /// A running task had no run for too long; its stage job starts again.
     Restarted,
-    /// A running task was started again too often; the task failed with `interrupted`.
+    /// A running task was started again too often, or its run ended and its result never
+    /// arrived; the task failed with `interrupted`.
     Interrupted,
+    /// The provider says the run ended in an error; the task failed with that reason.
+    RunFailed,
+    /// The provider says the run was stopped; the task failed with the reason `cancelled`.
+    RunCancelled,
     /// A queued task has room and its cooldown is over; it starts.
     Started,
 }
@@ -53,6 +97,8 @@ impl Action {
             Action::TimedOut => "timed-out",
             Action::Restarted => "restarted",
             Action::Interrupted => "interrupted",
+            Action::RunFailed => "run-failed",
+            Action::RunCancelled => "run-cancelled",
             Action::Started => "started",
         }
     }
@@ -63,6 +109,9 @@ impl Action {
 pub struct Reconciled {
     pub action: Option<Action>,
     pub decision: Decision,
+    /// Ask the provider to stop the run before the decision is written, because the stage ran
+    /// past its deadline and the run is still working.
+    pub cancel_run: bool,
 }
 
 impl Reconciled {
@@ -70,6 +119,7 @@ impl Reconciled {
         Reconciled {
             action: None,
             decision: Decision::default(),
+            cancel_run: false,
         }
     }
 }
@@ -93,19 +143,50 @@ fn running(seen: &Seen<'_>) -> Reconciled {
         .filter(|_| seen.record.phase == Some(Phase::Agent))
         .and_then(|stage| stage.deadline.as_deref())
         .and_then(parse_utc);
-    if timed_out(deadline, seen.now) {
-        let late = stage
-            .and_then(|stage| stage.deadline.clone())
-            .unwrap_or_default();
-        return fail(
-            seen,
-            Action::TimedOut,
-            "timeout",
-            &format!(
-                "The stage `{}` ran past its deadline ({late}). mw cannot tell whether the agent finished, so the task failed. A person with write access can run it again with `/mw retry`.",
-                seen.record.stage
-            ),
-        );
+    let late = timed_out(deadline, seen.now);
+    let name = &seen.record.stage;
+    match seen.polled {
+        Some(Polled::Failed(why)) => {
+            return fail(
+                seen,
+                Action::RunFailed,
+                "run_failed",
+                &format!(
+                    "The agent run of the stage `{name}` ended with an error: {}. A person with write access can run it again with `/mw retry`.",
+                    brief(why)
+                ),
+            );
+        }
+        Some(Polled::Cancelled) => {
+            return fail(
+                seen,
+                Action::RunCancelled,
+                "cancelled",
+                &format!(
+                    "The agent run of the stage `{name}` was stopped at its provider, so the task failed. A person with write access can run it again with `/mw retry`."
+                ),
+            );
+        }
+        Some(Polled::Finished) if late => {
+            return fail(
+                seen,
+                Action::Interrupted,
+                "interrupted",
+                &format!(
+                    "The agent run of the stage `{name}` finished, but its result was never applied, and the stage is past its deadline. A person with write access can run it again with `/mw retry`."
+                ),
+            );
+        }
+        Some(Polled::Active) if late => {
+            let mut done = timeout(seen, stage, true);
+            done.cancel_run = true;
+            return done;
+        }
+        Some(Polled::Finished | Polled::Active) => return Reconciled::leave(),
+        None => {}
+    }
+    if late {
+        return timeout(seen, stage, false);
     }
     if stage.is_some_and(|stage| stage.started_at.is_some()) {
         return Reconciled::leave();
@@ -146,7 +227,39 @@ fn running(seen: &Seen<'_>) -> Reconciled {
             retrigger: true,
             ..Decision::default()
         },
+        cancel_run: false,
     }
+}
+
+fn timeout(seen: &Seen<'_>, stage: Option<&StageRecord>, stopping: bool) -> Reconciled {
+    let late = stage
+        .and_then(|stage| stage.deadline.clone())
+        .unwrap_or_default();
+    let what = if stopping {
+        "mw asked the provider to stop the agent run, so the task failed"
+    } else {
+        "mw cannot tell whether the agent finished, so the task failed"
+    };
+    fail(
+        seen,
+        Action::TimedOut,
+        "timeout",
+        &format!(
+            "The stage `{}` ran past its deadline ({late}). {what}. A person with write access can run it again with `/mw retry`.",
+            seen.record.stage
+        ),
+    )
+}
+
+/// The first line of what a provider said, cut to a length that fits a comment.
+fn brief(why: &str) -> String {
+    const MOST: usize = 200;
+    let line = why.lines().next().unwrap_or_default().trim();
+    let mut shown: String = line.chars().take(MOST).collect();
+    if line.chars().count() > MOST {
+        shown.push_str("...");
+    }
+    shown
 }
 
 fn fail(seen: &Seen<'_>, action: Action, reason: &str, reply: &str) -> Reconciled {
@@ -165,6 +278,7 @@ fn fail(seen: &Seen<'_>, action: Action, reason: &str, reply: &str) -> Reconcile
             replies: vec![reply.to_owned()],
             ..Decision::default()
         },
+        cancel_run: false,
     }
 }
 
@@ -191,6 +305,7 @@ fn queued(seen: &Seen<'_>) -> Reconciled {
             retrigger: true,
             ..Decision::default()
         },
+        cancel_run: false,
     }
 }
 
