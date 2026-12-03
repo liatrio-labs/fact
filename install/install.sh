@@ -15,6 +15,8 @@
 #   MW_REPO                  owner/name of the repository (default: liatrio-labs/millwright)
 #   MW_BASE_URL              where the release files are (default: the GitHub release download
 #                            address); for tests and mirrors
+#   GH_TOKEN, GITHUB_TOKEN   with `gh` installed, downloads go through `gh release download`, which
+#                            works for a repository that is not public
 set -eu
 
 repo="${MW_REPO:-liatrio-labs/millwright}"
@@ -48,12 +50,22 @@ else
   fail "sha256sum or shasum is required to check the download"
 fi
 
+through_gh=0
+if [ -z "${MW_BASE_URL:-}" ] && command -v gh >/dev/null 2>&1 && { [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; }; then
+  through_gh=1
+fi
+
 version="${MW_VERSION:-}"
 if [ -z "$version" ]; then
-  # The latest release is the address that GitHub redirects /releases/latest to.
-  final="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")" \
-    || fail "could not find the latest release of $repo"
-  version="${final##*/}"
+  if [ "$through_gh" = 1 ]; then
+    version="$(gh release view -R "$repo" --json tagName --jq .tagName)" \
+      || fail "could not find the latest release of $repo"
+  else
+    # The latest release is the address that GitHub redirects /releases/latest to.
+    final="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")" \
+      || fail "could not find the latest release of $repo"
+    version="${final##*/}"
+  fi
 fi
 case "$version" in
   v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -71,11 +83,18 @@ base="${MW_BASE_URL:-https://github.com/$repo/releases/download/$version}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT INT TERM
 
+fetch() {
+  if [ "$through_gh" = 1 ]; then
+    gh release download "$version" -R "$repo" -p "$1" -O "$work/$1" >/dev/null \
+      || fail "could not download $1 from the $version release of $repo"
+  else
+    curl -fsSL -o "$work/$1" "$base/$1" || fail "could not download $base/$1"
+  fi
+}
+
 say "Installing mw $version for $target"
-curl -fsSL -o "$work/$archive" "$base/$archive" \
-  || fail "could not download $base/$archive"
-curl -fsSL -o "$work/$archive.sha256" "$base/$archive.sha256" \
-  || fail "could not download $base/$archive.sha256"
+fetch "$archive"
+fetch "$archive.sha256"
 
 expected="$(cut -d ' ' -f 1 <"$work/$archive.sha256")"
 actual="$(sha256_of "$work/$archive")"

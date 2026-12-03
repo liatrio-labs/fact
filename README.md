@@ -190,7 +190,7 @@ curl -LsSf https://raw.githubusercontent.com/liatrio-labs/millwright/main/instal
 irm https://raw.githubusercontent.com/liatrio-labs/millwright/main/install/install.ps1 | iex
 ```
 
-Both read `MW_VERSION` (a release tag; the default is the latest), `MW_INSTALL_DIR`, `MW_REQUIRE_ATTESTATION=1` (fail instead of skipping the attestation check when `gh` is not installed), and `MW_SKIP_ATTESTATION=1`. The checksum is always checked and nothing is installed when a check fails.
+Both read `MW_VERSION` (a release tag; the default is the latest), `MW_INSTALL_DIR`, `MW_REQUIRE_ATTESTATION=1` (fail instead of skipping the attestation check when `gh` is not installed), and `MW_SKIP_ATTESTATION=1`. With `gh` installed and `GH_TOKEN` set, the files are downloaded through `gh release download`, which also works while the repository is private. The checksum is always checked and nothing is installed when a check fails.
 
 Planned:
 

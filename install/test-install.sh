@@ -36,6 +36,21 @@ STUB
 cat >"$stubs/gh" <<'STUB'
 #!/bin/sh
 echo "gh $*" >>"$STUB_GH_LOG"
+case "$1 $2" in
+  "release view") echo "$STUB_LATEST"; exit 0 ;;
+  "release download")
+    shift 2
+    tag="$1"; shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -p) name="$2"; shift ;;
+        -O) out="$2"; shift ;;
+      esac
+      shift
+    done
+    [ "$tag" = "$STUB_LATEST" ] && cp "$STUB_RELEASE/$name" "$out"
+    exit $? ;;
+esac
 exit "${STUB_GH_EXIT:-0}"
 STUB
 chmod +x "$stubs"/*
@@ -67,7 +82,7 @@ run() {
   rm -rf "$work/bin" "$work/gh.log"
   : >"$work/gh.log"
   env -i HOME="$work/home" PATH="$stubs:$tools" \
-    STUB_OS="$os" STUB_ARCH="$arch" STUB_LATEST="$version" STUB_GH_LOG="$work/gh.log" \
+    STUB_OS="$os" STUB_ARCH="$arch" STUB_LATEST="$version" STUB_GH_LOG="$work/gh.log" STUB_RELEASE="$release" \
     MW_BASE_URL="file://$release" MW_INSTALL_DIR="$work/bin" "$@" \
     "$(command -v sh)" "$here/install.sh" >"$work/out" 2>&1
 }
@@ -90,6 +105,16 @@ run Linux x86_64 || fail "latest: $(cat "$work/out")"
 grep -q "Installing mw v9.9.9" "$work/out" || fail "latest was not resolved: $(cat "$work/out")"
 run Linux x86_64 MW_VERSION=9.9.9 || fail "bare number: $(cat "$work/out")"
 installed || fail "a bare version number did not install"
+
+# With a token and gh, the files come through `gh release download`, which also works for a
+# repository that is not public.
+run Linux x86_64 GH_TOKEN=token MW_BASE_URL= || fail "through gh: $(cat "$work/out")"
+grep -q "gh release view -R liatrio-labs/millwright" "$work/gh.log" || fail "the latest tag was not read through gh"
+grep -q "gh release download $version -R liatrio-labs/millwright -p millwright-cli-$version-x86_64-unknown-linux-musl.tar.gz" "$work/gh.log" \
+  || fail "the archive was not downloaded through gh: $(cat "$work/gh.log")"
+installed || fail "an install through gh did not install"
+if run Linux x86_64 GH_TOKEN=token MW_BASE_URL= MW_VERSION=v1.0.0; then fail "a missing release was installed through gh"; fi
+grep -q "could not download" "$work/out" || fail "no gh download message: $(cat "$work/out")"
 
 # A bad checksum installs nothing.
 bad="$work/bad"

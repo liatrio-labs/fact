@@ -16,6 +16,8 @@ Settings, all optional, as environment variables:
   MW_SKIP_ATTESTATION      1 skips the attestation check (the checksum is still checked)
   MW_REPO                  owner/name of the repository (default: liatrio-labs/millwright)
   MW_BASE_URL              where the release files are; for mirrors
+  GH_TOKEN, GITHUB_TOKEN   with gh installed, downloads go through `gh release download`, which
+                           works for a repository that is not public
 #>
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -39,10 +41,16 @@ if ($architecture -notin @('X64', 'Arm64')) {
 }
 $target = 'x86_64-pc-windows-msvc'
 
+$gh = Get-Command gh -ErrorAction SilentlyContinue
+$token = Get-Setting 'GH_TOKEN' (Get-Setting 'GITHUB_TOKEN')
+$throughGh = ($null -ne $gh) -and ($token -ne '') -and ((Get-Setting 'MW_BASE_URL') -eq '')
+
 $version = Get-Setting 'MW_VERSION'
-if ([string]::IsNullOrEmpty($version)) {
+if ([string]::IsNullOrEmpty($version) -and $throughGh) {
+    $version = (& $gh.Source release view -R $repo --json tagName --jq .tagName)
+    if ($LASTEXITCODE -ne 0) { Fail "could not find the latest release of $repo" }
+} elseif ([string]::IsNullOrEmpty($version)) {
     $headers = @{ 'User-Agent' = 'millwright-installer' }
-    $token = Get-Setting 'GH_TOKEN' (Get-Setting 'GITHUB_TOKEN')
     if ($token) { $headers['Authorization'] = "Bearer $token" }
     try {
         $latest = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/latest"
@@ -66,11 +74,18 @@ try {
     Write-Host "Installing mw $version for $target"
     $archivePath = Join-Path $work $archive
     $checksumPath = "$archivePath.sha256"
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $archivePath
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive.sha256" -OutFile $checksumPath
-    } catch {
-        Fail "could not download $base/${archive}: $($_.Exception.Message)"
+    if ($throughGh) {
+        foreach ($name in @($archive, "$archive.sha256")) {
+            & $gh.Source release download $version -R $repo -p $name -O (Join-Path $work $name) | Out-Null
+            if ($LASTEXITCODE -ne 0) { Fail "could not download $name from the $version release of $repo" }
+        }
+    } else {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $archivePath
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive.sha256" -OutFile $checksumPath
+        } catch {
+            Fail "could not download $base/${archive}: $($_.Exception.Message)"
+        }
     }
 
     $expected = ((Get-Content -Raw $checksumPath).Trim() -split '\s+')[0].ToLowerInvariant()
@@ -80,7 +95,6 @@ try {
     }
     Write-Host "Checksum ok ($actual)"
 
-    $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ((Get-Setting 'MW_SKIP_ATTESTATION' '0') -eq '1') {
         Write-Host 'Skipped the attestation check (MW_SKIP_ATTESTATION=1).'
     } elseif ($gh) {
