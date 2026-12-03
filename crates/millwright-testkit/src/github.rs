@@ -10,6 +10,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use millwright_adapters::http::{
     BoxFuture, HttpRequest, HttpResponse, HttpTransport, Method, TransportError,
 };
@@ -68,6 +70,12 @@ struct Trigger {
     action: Option<Race>,
 }
 
+#[derive(Debug, Clone)]
+struct FakeFile {
+    text: String,
+    commit: String,
+}
+
 #[derive(Default)]
 struct State {
     labels: Vec<FakeLabel>,
@@ -83,6 +91,8 @@ struct State {
     read_only: bool,
     org_owner: bool,
     action_refs: BTreeMap<String, String>,
+    repo_files: BTreeMap<(String, String, Option<String>), FakeFile>,
+    repo_file_errors: BTreeMap<String, (u16, String)>,
     pulls: Vec<FakePull>,
     secrets: Store,
     app: AppStore,
@@ -408,6 +418,54 @@ impl FakeGitHub {
         self.lock().issues.comments(number)
     }
 
+    /// Stores a file in `repository` (`owner/repo`) at `path` (and optional `reference`) with
+    /// `commit` as its latest commit SHA, for policy and contents reads.
+    pub fn put_remote_file(
+        &self,
+        repository: &str,
+        path: &str,
+        reference: Option<&str>,
+        text: &str,
+        commit: &str,
+    ) {
+        self.lock().repo_files.insert(
+            (
+                repository.to_owned(),
+                path.to_owned(),
+                reference.map(str::to_owned),
+            ),
+            FakeFile {
+                text: text.to_owned(),
+                commit: commit.to_owned(),
+            },
+        );
+    }
+
+    /// Removes a file stored by [`put_remote_file`](Self::put_remote_file).
+    pub fn remove_remote_file(&self, repository: &str, path: &str, reference: Option<&str>) {
+        self.lock().repo_files.remove(&(
+            repository.to_owned(),
+            path.to_owned(),
+            reference.map(str::to_owned),
+        ));
+    }
+
+    /// Makes file/commit reads for `repository` (`owner/repo`) fail with `status` and `message`,
+    /// or clears the failure when `error` is `None`.
+    pub fn fail_remote_files(&self, repository: &str, error: Option<(u16, &str)>) {
+        let mut state = self.lock();
+        match error {
+            Some((status, message)) => {
+                state
+                    .repo_file_errors
+                    .insert(repository.to_owned(), (status, message.to_owned()));
+            }
+            None => {
+                state.repo_file_errors.remove(repository);
+            }
+        }
+    }
+
     /// Makes the owner of the repository an organization (the default is a user).
     pub fn set_org_owner(&self, org: bool) {
         self.lock().org_owner = org;
@@ -508,18 +566,9 @@ impl FakeGitHub {
         }
         if request.method == Method::Get
             && let Some(rest) = path.strip_prefix("/repos/")
-            && let Some((repository, reference)) = rest.split_once("/commits/")
-            && !path.starts_with(&format!("/repos/{}/{}/", self.owner, self.repo))
+            && let Some(response) = route_repo_get(&mut state, path, rest, query, &repository)
         {
-            let key = format!("{repository}@{reference}");
-            let shipped = millwright_adapters::actions::PINS
-                .iter()
-                .find(|pin| format!("{}@{}", repo_of(pin.action), pin.tag) == key)
-                .map(|pin| pin.sha.to_owned());
-            return match state.action_refs.get(&key).cloned().or(shipped) {
-                Some(sha) => reply(200, &json!({ "sha": sha })),
-                None => not_found(),
-            };
+            return response;
         }
         if request.method == Method::Get && path.starts_with("/orgs/") && path.contains("/teams/") {
             return state.issues.membership(path);
@@ -564,8 +613,81 @@ pub(crate) fn reply(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
+fn route_repo_get(
+    state: &mut State,
+    path: &str,
+    rest: &str,
+    query: &str,
+    repository: &str,
+) -> Option<HttpResponse> {
+    let parts: Vec<&str> = rest.splitn(3, '/').collect();
+    if let [owner, repo, tail] = parts.as_slice() {
+        let target_repo = format!("{owner}/{repo}");
+        if let Some(raw_file) = tail.strip_prefix("contents/") {
+            if let Some((status, message)) = state.repo_file_errors.get(&target_repo) {
+                return Some(reply(*status, &json!({ "message": message })));
+            }
+            let file_path = decode(raw_file);
+            let reference = query_param(query, "ref").map(decode);
+            if let Some(file) = state
+                .repo_files
+                .get(&(target_repo.clone(), file_path, reference))
+                .cloned()
+            {
+                let blob_sha = state.sha();
+                return Some(reply(
+                    200,
+                    &json!({
+                        "type": "file",
+                        "sha": blob_sha,
+                        "encoding": "base64",
+                        "content": STANDARD.encode(&file.text),
+                    }),
+                ));
+            }
+            if target_repo != repository {
+                return Some(not_found());
+            }
+        } else if *tail == "commits"
+            && let Some(raw_file) = query_param(query, "path")
+        {
+            if let Some((status, message)) = state.repo_file_errors.get(&target_repo) {
+                return Some(reply(*status, &json!({ "message": message })));
+            }
+            let file_path = decode(raw_file);
+            let reference = query_param(query, "sha").map(decode);
+            return Some(
+                match state.repo_files.get(&(target_repo, file_path, reference)) {
+                    Some(file) => reply(200, &json!([{ "sha": file.commit }])),
+                    None => not_found(),
+                },
+            );
+        }
+    }
+    if let Some((repo_name, reference)) = rest.split_once("/commits/")
+        && !path.starts_with(&format!("/repos/{repository}/"))
+    {
+        let key = format!("{repo_name}@{reference}");
+        let shipped = millwright_adapters::actions::PINS
+            .iter()
+            .find(|pin| format!("{}@{}", repo_of(pin.action), pin.tag) == key)
+            .map(|pin| pin.sha.to_owned());
+        return Some(match state.action_refs.get(&key).cloned().or(shipped) {
+            Some(sha) => reply(200, &json!({ "sha": sha })),
+            None => not_found(),
+        });
+    }
+    None
+}
+
 pub(crate) fn not_found() -> HttpResponse {
     reply(404, &json!({ "message": "Not Found" }))
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
 }
 
 pub(crate) fn decode(segment: &str) -> String {

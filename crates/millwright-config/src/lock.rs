@@ -39,6 +39,27 @@ pub struct ActionPin {
     pub sha: String,
 }
 
+/// The org policy recorded in `millwright.lock` (`docs/specs/0002-agent-files.md`, `0008`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PolicyLock {
+    /// Policy source (`owner/name//path[@ref]` or a local file path), when known.
+    pub source: Option<String>,
+    /// Git commit SHA the policy was read from on the code host, when known.
+    pub commit: Option<String>,
+    /// `sha256:` digest of the policy file bytes, when known.
+    pub digest: Option<String>,
+    /// True only when `mw apply --ignore-policy` bypassed policy enforcement.
+    pub ignored: bool,
+}
+
+impl PolicyLock {
+    /// True when no field is set and `ignored` is false.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.source.is_none() && self.commit.is_none() && self.digest.is_none() && !self.ignored
+    }
+}
+
 /// The lock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lock {
@@ -52,6 +73,8 @@ pub struct Lock {
     pub files: BTreeMap<String, String>,
     /// The digest of the flow graph.
     pub graph: String,
+    /// The org policy that covers the factory, or `None` when none applies.
+    pub policy: Option<PolicyLock>,
 }
 
 /// The action pins live under the adapter that generates the jobs.
@@ -113,6 +136,26 @@ impl Lock {
             "\n[graph]\n# Digest of the inferred graph, so a trigger change shows up in review.\ndigest = {}",
             quote(&self.graph)
         );
+        if let Some(policy) = &self.policy
+            && !policy.is_empty()
+        {
+            let _ = writeln!(
+                text,
+                "\n[policy]\n# Present only when an org policy covers the factory. See 0008."
+            );
+            if let Some(source) = &policy.source {
+                let _ = writeln!(text, "source = {}", quote(source));
+            }
+            if let Some(commit) = &policy.commit {
+                let _ = writeln!(text, "commit = {}", quote(commit));
+            }
+            if let Some(digest) = &policy.digest {
+                let _ = writeln!(text, "digest = {}", quote(digest));
+            }
+            if policy.ignored {
+                let _ = writeln!(text, "ignored = true");
+            }
+        }
         text
     }
 
@@ -211,12 +254,17 @@ impl Lock {
             .and_then(toml::Value::as_str)
             .ok_or_else(|| LockError::Shape("graph.digest".to_owned()))?
             .to_owned();
+        let policy = match table.get("policy") {
+            None => None,
+            Some(value) => Some(policy_of(value)?),
+        };
         Ok(Self {
             mw_version,
             adapters,
             actions,
             files,
             graph,
+            policy,
         })
     }
 
@@ -258,6 +306,7 @@ impl Lock {
                 .then(|| (found.mw_version.clone(), self.mw_version.clone())),
             adapters: self.adapters != found.adapters,
             actions,
+            policy: self.policy != found.policy,
         }
     }
 }
@@ -296,6 +345,8 @@ pub struct Differences {
     pub adapters: bool,
     /// The actions whose pin differs.
     pub actions: Vec<String>,
+    /// Whether the `[policy]` table differs.
+    pub policy: bool,
 }
 
 impl Differences {
@@ -307,6 +358,7 @@ impl Differences {
             && self.mw.is_none()
             && !self.adapters
             && self.actions.is_empty()
+            && !self.policy
     }
 
     /// One sentence for each kind of difference, in the words a plan shows.
@@ -350,8 +402,57 @@ impl Differences {
         if !self.actions.is_empty() {
             reasons.push(format!("actions: {}", self.actions.join(", ")));
         }
+        if self.policy {
+            reasons.push("the org policy changed".to_owned());
+        }
         reasons
     }
+}
+
+fn policy_of(value: &toml::Value) -> Result<PolicyLock, LockError> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| LockError::Shape("policy".to_owned()))?;
+    let mut policy = PolicyLock::default();
+    for (field, val) in table {
+        match field.as_str() {
+            "source" => {
+                policy.source = Some(
+                    val.as_str()
+                        .ok_or_else(|| LockError::Shape("policy.source".to_owned()))?
+                        .to_owned(),
+                );
+            }
+            "commit" => {
+                policy.commit = Some(
+                    val.as_str()
+                        .ok_or_else(|| LockError::Shape("policy.commit".to_owned()))?
+                        .to_owned(),
+                );
+            }
+            "digest" => {
+                policy.digest = Some(
+                    val.as_str()
+                        .ok_or_else(|| LockError::Shape("policy.digest".to_owned()))?
+                        .to_owned(),
+                );
+            }
+            "ignored" => {
+                policy.ignored = val
+                    .as_bool()
+                    .ok_or_else(|| LockError::Shape("policy.ignored".to_owned()))?;
+            }
+            other => return Err(LockError::Shape(format!("policy.{other}"))),
+        }
+    }
+    if policy.source.is_none()
+        && policy.commit.is_none()
+        && policy.digest.is_none()
+        && !policy.ignored
+    {
+        return Err(LockError::Shape("policy".to_owned()));
+    }
+    Ok(policy)
 }
 
 fn pins_of(table: &toml::Table) -> Result<BTreeMap<String, ActionPin>, LockError> {

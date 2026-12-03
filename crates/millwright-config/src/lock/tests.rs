@@ -31,6 +31,7 @@ fn sample() -> Lock {
             ("planner.md".to_owned(), "sha256:77".to_owned()),
         ]),
         graph: "sha256:e4".to_owned(),
+        policy: None,
     }
 }
 
@@ -58,8 +59,41 @@ fn a_lock_without_files_or_actions_is_valid() {
         actions: BTreeMap::new(),
         files: BTreeMap::new(),
         graph: "sha256:00".to_owned(),
+        policy: None,
     };
     assert_eq!(Lock::parse(&lock.render()), Ok(lock));
+}
+
+#[test]
+fn a_lock_with_a_policy_table_round_trips_and_diffs() {
+    let mut lock = sample();
+    lock.policy = Some(PolicyLock {
+        source: Some("acme/.github//millwright/policy.md".to_owned()),
+        commit: Some("3f2a91c0d4e5b6a7980123456789abcdef012345".to_owned()),
+        digest: Some("sha256:b7d2".to_owned()),
+        ignored: true,
+    });
+    let rendered = lock.render();
+    assert!(rendered.contains("[policy]"), "{rendered}");
+    assert!(rendered.contains("ignored = true"), "{rendered}");
+    assert_eq!(Lock::parse(&rendered), Ok(lock.clone()));
+
+    let mut updated = lock.clone();
+    updated.policy.as_mut().expect("policy").digest = Some("sha256:dead".to_owned());
+    let diff = updated.differences(&lock);
+    assert!(diff.policy);
+    assert_eq!(diff.reasons(), vec!["the org policy changed"]);
+
+    let empty_policy = format!("{}\n[policy]\n", sample().render());
+    assert_eq!(
+        Lock::parse(&empty_policy),
+        Err(LockError::Shape("policy".to_owned()))
+    );
+    let bad_key = format!("{}\n[policy]\nunknown = \"x\"\n", sample().render());
+    assert_eq!(
+        Lock::parse(&bad_key),
+        Err(LockError::Shape("policy.unknown".to_owned()))
+    );
 }
 
 #[test]
