@@ -21,9 +21,12 @@ use crate::app::AppStore;
 use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
+mod pulls;
+
 pub use crate::app::FakeConversion;
 pub use crate::issues::FakeComment;
 pub use crate::secrets::FakeOrgSecret;
+pub use pulls::{FakeCheckRun, FakePullState, FakeReview};
 
 const API: &str = "https://api.github.com";
 const INVENTORY_REF: &str = "refs/mw/inventory";
@@ -58,6 +61,20 @@ pub struct FakePull {
     pub base: String,
     /// The description.
     pub body: String,
+    /// The login that opened it.
+    pub author: String,
+    /// True for a draft.
+    pub draft: bool,
+    /// Where it stands.
+    pub state: FakePullState,
+    /// The commit at the head of its branch.
+    pub sha: String,
+    /// Its labels.
+    pub labels: Vec<String>,
+    /// Its reviews, oldest first.
+    pub reviews: Vec<FakeReview>,
+    /// The check runs of its head commit.
+    pub checks: Vec<FakeCheckRun>,
 }
 
 type Race = Box<dyn FnMut(&FakeGitHub) + Send>;
@@ -810,6 +827,14 @@ fn route(
     body: &Value,
     (owner, repo): (&str, &str),
 ) -> HttpResponse {
+    if let Some(response) = pulls::route(state, method, rest, query, body) {
+        return response;
+    }
+    if method == Method::Post
+        && let Some(response) = pulls::label(state, rest, body)
+    {
+        return response;
+    }
     match (method, rest) {
         (Method::Get, "") => {
             let write = !state.read_only;
@@ -950,13 +975,9 @@ fn open_pulls(state: &State, query: &str) -> HttpResponse {
     let listed: Vec<Value> = state
         .pulls
         .iter()
+        .filter(|pull| pull.state == FakePullState::Open)
         .filter(|pull| wanted.as_deref().is_none_or(|branch| pull.head == branch))
-        .map(|pull| {
-            json!({
-                "number": pull.number,
-                "html_url": format!("https://github.example/pull/{}", pull.number),
-            })
-        })
+        .map(pulls::pull_json)
         .collect();
     reply(200, &Value::Array(listed))
 }
@@ -1091,20 +1112,7 @@ fn git_read(state: &mut State, rest: &str) -> HttpResponse {
 
 fn git_write(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
     match (method, rest) {
-        (Method::Post, "/pulls") => {
-            let number = u64::try_from(state.pulls.len()).unwrap_or(0) + 1;
-            state.pulls.push(FakePull {
-                number,
-                title: text(body, "title").unwrap_or_default(),
-                head: text(body, "head").unwrap_or_default(),
-                base: text(body, "base").unwrap_or_default(),
-                body: text(body, "body").unwrap_or_default(),
-            });
-            reply(
-                201,
-                &json!({ "number": number, "html_url": format!("https://github.example/pull/{number}") }),
-            )
-        }
+        (Method::Post, "/pulls") => pulls::create(state, body),
         (Method::Post, "/git/blobs") => {
             let sha = state.sha();
             state
