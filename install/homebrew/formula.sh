@@ -3,8 +3,8 @@
 #
 #   install/homebrew/formula.sh v0.1.0 > Formula/millwright.rb
 #
-# The formula belongs in a tap repository (liatrio-labs/homebrew-tap). MW_REPO and MW_BASE_URL
-# work as they do for install.sh.
+# The formula belongs in the tap repository (liatrio-labs/homebrew-tap), where the release workflow's
+# homebrew job pushes it. MW_REPO and MW_BASE_URL work as they do for install.sh.
 set -eu
 
 tag="${1:?usage: formula.sh <release tag, such as v0.1.0>}"
