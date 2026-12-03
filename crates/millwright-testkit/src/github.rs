@@ -477,6 +477,12 @@ impl FakeGitHub {
         self.lock().issues.put_issue(number, title, true);
     }
 
+    /// Makes the search API find nothing, as when GitHub's search index has not caught up with
+    /// a label change. Reads of the issues themselves still see every label.
+    pub fn stale_search(&self) {
+        self.lock().issues.stale_search();
+    }
+
     /// Close an issue.
     pub fn close_issue(&self, number: u64) {
         self.lock().issues.close(number);
@@ -990,7 +996,11 @@ fn route(
             reply(204, &Value::Null)
         }
         (Method::Post, "/issues") => state.issues.create(body),
-        (_, other) if other.starts_with("/issues/") || other.starts_with("/collaborators/") => {
+        (_, other)
+            if other == "/issues"
+                || other.starts_with("/issues/")
+                || other.starts_with("/collaborators/") =>
+        {
             state
                 .issues
                 .route(method, other, query, body)

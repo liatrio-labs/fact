@@ -328,12 +328,16 @@ fn watch_reads_again_after_ten_seconds() {
         "{}",
         done.out
     );
-    let searches = fake
-        .requests()
-        .iter()
-        .filter(|r| r.starts_with("GET /search/issues"))
-        .count();
-    assert_eq!(searches, 2);
+    let lists = |fake: &FakeGitHub| {
+        fake.requests()
+            .iter()
+            .filter(|r| *r == "GET /repos/acme/web/issues")
+            .count()
+    };
+    let once = busy();
+    assert_eq!(status(&once, &["--stage", "reviewer"]).code, 0);
+    assert!(lists(&once) > 0);
+    assert_eq!(lists(&fake), 2 * lists(&once));
 }
 
 #[test]
@@ -346,6 +350,22 @@ fn watch_with_json_prints_one_document_per_line() {
         let document: Value = serde_json::from_str(line).expect("one document per line");
         assert_eq!(document["schema"], "mw.status/v1");
     }
+}
+
+#[test]
+fn a_task_that_was_just_queued_is_listed_before_search_has_caught_up() {
+    let fake = repository();
+    task(
+        &fake,
+        44,
+        "Add audit log",
+        &record(44, "coder", Status::Queued, None),
+    );
+    fake.stale_search();
+    let done = status(&fake, &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("Add audit log"), "{}", done.out);
+    assert!(!done.out.contains("Nothing is in flight."), "{}", done.out);
 }
 
 #[test]
