@@ -33,6 +33,8 @@ pub struct FakeReview {
     pub state: String,
     /// The text.
     pub body: String,
+    /// When it was submitted, in UTC, as GitHub writes it.
+    pub submitted_at: String,
 }
 
 /// A check run on the head commit of a pull request of the fake.
@@ -47,6 +49,9 @@ pub struct FakeCheckRun {
 }
 
 const PER_PAGE: usize = 100;
+
+/// When a review that the fake records without a time was submitted.
+const DEFAULT_REVIEW_TIME: &str = "2026-01-01T00:00:00Z";
 
 impl FakeGitHub {
     /// Makes the branch `name` exist, at the commit of the default branch.
@@ -291,6 +296,7 @@ fn reviews_json(pull: &FakePull) -> Vec<Value> {
                 "user": { "login": review.login },
                 "state": review.state,
                 "body": review.body,
+                "submitted_at": review.submitted_at,
             })
         })
         .collect()
@@ -333,6 +339,7 @@ fn review(pull: &mut FakePull, reviewer: &str, body: &Value) -> HttpResponse {
         login: reviewer.to_owned(),
         state: state.to_owned(),
         body: text_of,
+        submitted_at: DEFAULT_REVIEW_TIME.to_owned(),
     });
     reply(200, &json!({ "state": state }))
 }

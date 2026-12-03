@@ -245,7 +245,7 @@ async fn reconcile<P: Poll>(
 /// - At a gate that waits for a label: the first approve or reject label a person put on.
 /// - At a gate that waits for a merge: the merge of the pull request of the stage's branch.
 ///
-/// A review (`pr-approval`) is not read, and a failure to read what a gate waits for leaves the
+/// A failure to read what a gate waits for leaves the
 /// task for the next run.
 async fn catch_up(
     facts: &Facts<'_>,
@@ -279,7 +279,9 @@ async fn catch_up(
                 }
             }
             millwright_run::WaitFor::PrMerged => found.extend(merged_pull(facts, record).await),
-            millwright_run::WaitFor::PrApproval => {}
+            millwright_run::WaitFor::PrApproval => {
+                found.extend(reviewed_pull(facts, record, since).await);
+            }
         }
     }
     for (actor, label) in &labeled {
@@ -330,6 +332,77 @@ async fn merged_pull(facts: &Facts<'_>, record: &millwright_adapters::TaskRecord
             let body = text(pull, "/body").unwrap_or_default();
             Seen::from_pull(branch, &body, signal::Kind::PullClosed { merged: true }, "")
         })
+}
+
+/// The latest review of the stage's open pull request that was submitted after the last line of
+/// the log, as the review event shows it. A review that neither approves nor asks for changes
+/// decides nothing. `None` when the stage has no open pull request or GitHub does not answer.
+async fn reviewed_pull(
+    facts: &Facts<'_>,
+    record: &millwright_adapters::TaskRecord,
+    since: &str,
+) -> Option<Seen> {
+    #[derive(serde::Deserialize)]
+    struct Pull {
+        number: u64,
+        body: Option<String>,
+        head: Head,
+    }
+    #[derive(serde::Deserialize)]
+    struct Head {
+        #[serde(rename = "ref")]
+        name: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Review {
+        state: String,
+        user: Option<User>,
+        submitted_at: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct User {
+        login: String,
+    }
+    let branch = record.stages.get(&record.stage)?.branch.as_deref()?;
+    let repository = record.target.as_deref().unwrap_or(&facts.repository);
+    let owner = repository.split_once('/')?.0;
+    let pulls: Vec<Pull> = facts
+        .client
+        .get_json(&format!(
+            "/repos/{repository}/pulls?state=open&head={owner}:{branch}&per_page=30"
+        ))
+        .await
+        .ok()?;
+    let pull = pulls.into_iter().find(|pull| pull.head.name == branch)?;
+    let reviews: Vec<Review> = facts
+        .client
+        .get_json(&format!(
+            "/repos/{repository}/pulls/{}/reviews?per_page=100",
+            pull.number
+        ))
+        .await
+        .ok()?;
+    let (reviewer, state) = reviews
+        .into_iter()
+        .filter(|review| review.submitted_at.as_deref().is_some_and(|at| at > since))
+        .filter_map(|review| {
+            let state = match review.state.as_str() {
+                "APPROVED" => "approved",
+                "CHANGES_REQUESTED" => "changes_requested",
+                _ => return None,
+            };
+            Some((review.user?.login, state))
+        })
+        .next_back()?;
+    Some(Seen::from_pull(
+        branch,
+        pull.body.as_deref().unwrap_or_default(),
+        signal::Kind::Review {
+            reviewer: reviewer.clone(),
+            state: state.to_owned(),
+        },
+        &reviewer,
+    ))
 }
 
 /// Why the task must not be written now, or `None` when the record is still the one that was
