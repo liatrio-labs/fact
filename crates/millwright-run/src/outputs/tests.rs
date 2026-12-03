@@ -347,3 +347,32 @@ mod laws {
         }
     }
 }
+
+fn pretty(value: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(value).expect("a schema prints")
+}
+
+#[test]
+fn the_result_schema_holds_the_agent_to_what_its_file_declares() {
+    insta::assert_snapshot!(pretty(&result_schema(&policy())));
+}
+
+#[test]
+fn an_agent_that_declares_no_outputs_may_propose_no_writes() {
+    let schema = result_schema(&Policy::new(Vec::new(), None));
+    assert_eq!(schema["properties"]["writes"]["maxItems"], 0);
+    assert!(schema["properties"]["writes"].get("items").is_none());
+}
+
+#[test]
+fn the_result_schema_counts_every_declared_write() {
+    let schema = result_schema(&policy());
+    assert_eq!(schema["properties"]["writes"]["maxItems"], 5);
+    let kinds: Vec<&str> = schema["properties"]["writes"]["items"]["anyOf"]
+        .as_array()
+        .expect("variants")
+        .iter()
+        .filter_map(|variant| variant["properties"]["kind"]["const"].as_str())
+        .collect();
+    assert_eq!(kinds, ["comment", "add-labels", "open-pr", "review"]);
+}

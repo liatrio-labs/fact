@@ -170,6 +170,14 @@ pub struct AgentShape {
     pub provider: String,
     /// `limits.timeout` in whole minutes, rounded up. It is 30 when the file does not say.
     pub timeout_minutes: u32,
+    /// The model the file names, or empty when the provider picks.
+    pub model: String,
+    /// The tools the file allows, or empty when it does not restrict them.
+    pub tools: Vec<String>,
+    /// `limits.max-turns`, or `None` when the file sets none or says `none`.
+    pub max_turns: Option<u32>,
+    /// `limits.budget` in cents, or `None` when the file sets none or says `none`.
+    pub budget_cents: Option<u64>,
     /// The names of the secrets that the agent job reads: its credentials and, for example, the
     /// headers of its MCP servers.
     pub secrets: Vec<String>,
@@ -635,6 +643,12 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         source: agent.path.clone(),
         provider: text_at(agent, &["provider"]).unwrap_or_default().to_owned(),
         timeout_minutes: timeout_minutes(agent),
+        model: text_at(agent, &["model"]).unwrap_or_default().to_owned(),
+        tools: setting_at(agent, &["tools"]).map(texts).unwrap_or_default(),
+        max_turns: limit_text(agent, "max-turns").and_then(|text| text.parse().ok()),
+        budget_cents: limit_text(agent, "budget")
+            .and_then(|text| crate::grammar::parse_amount(&text).ok())
+            .map(crate::grammar::Amount::cents),
         secrets: secrets_outside(agent, &["hooks", "approval"]),
         credentials: credentials(agent),
         prepare_secrets: phase_secrets(agent, "before"),
@@ -943,6 +957,12 @@ fn writes(agent: &EffectiveAgent) -> Vec<Write> {
             }
         })
         .collect()
+}
+
+fn limit_text(agent: &EffectiveAgent, name: &str) -> Option<String> {
+    text_at(agent, &["limits", name])
+        .map(str::to_owned)
+        .or_else(|| setting_at(agent, &["limits", name]).and_then(scalar))
 }
 
 fn limits_line(agent: &EffectiveAgent) -> String {
