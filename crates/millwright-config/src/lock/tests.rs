@@ -138,3 +138,15 @@ proptest! {
         prop_assert_eq!(Lock::parse(&lock.render()), Ok(lock));
     }
 }
+
+#[test]
+fn a_lock_without_a_format_version_or_for_another_one_is_refused() {
+    let text = sample().render();
+    let without = text.replace("format_version = 1\n", "");
+    assert_eq!(
+        Lock::parse(&without),
+        Err(LockError::Shape("format_version".to_owned()))
+    );
+    let other = text.replace("format_version = 1", "format_version = 2");
+    assert_eq!(Lock::parse(&other), Err(LockError::Format(2)));
+}

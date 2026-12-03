@@ -69,6 +69,9 @@ pub enum LockError {
     /// A lock written by a `mw` that this one does not know.
     #[error("it is lock version {0}, and this mw reads lock version {LOCK_VERSION}")]
     Version(i64),
+    /// A lock written for an agent file format that this `mw` does not know.
+    #[error("it is for agent file format {0}, and this mw reads format {FORMAT_VERSION}")]
+    Format(i64),
 }
 
 impl Lock {
@@ -145,6 +148,13 @@ impl Lock {
             .ok_or_else(|| LockError::Shape("lock_version".to_owned()))?;
         if version != LOCK_VERSION {
             return Err(LockError::Version(version));
+        }
+        let format = table
+            .get("format_version")
+            .and_then(toml::Value::as_integer)
+            .ok_or_else(|| LockError::Shape("format_version".to_owned()))?;
+        if format != FORMAT_VERSION {
+            return Err(LockError::Format(format));
         }
         let mw_version = table
             .get("mw")
