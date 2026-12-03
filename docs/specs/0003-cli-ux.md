@@ -50,6 +50,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `mw doctor` | read | no | Check environment, auth, permissions, providers. |
 | `mw run stage <id>` | read/write | tracker, code host, agent | Run one phase of one stage for one task. Used by generated jobs. |
 | `mw run signal` | read/write | tracker, code host | Route an event from the tracker or code host. Used by generated jobs. |
+| `mw run forward` | read/write | code host | Send the identifiers of a pull request event in a target repository to the home repository's signal job. Used by `mw-forward.yml`. |
 | `mw reconcile` | read/write | tracker, code host, agent | Timeouts, cooldowns, stuck tasks. Provider polling and polled intake are not built yet. Used by the scheduled job. |
 | `mw retry <item>` | read/write | tracker | Restart the failed stage of a task. |
 | `mw cancel <item>` | read/write | tracker, agent | Stop a task and cancel provider runs where supported. |
@@ -289,7 +290,7 @@ With --item <id>: shows the writes recorded for that task, including staged and 
 
 ### `mw apply`
 
-Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `--policy <repo>//<path>[@ref]|<file>`, `--ignore-policy` (apply despite policy errors; recorded in the lock), `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only), `--skip-remote` (files only), `--adopt <address>` (let mw manage an existing resource it did not create; repeatable; `--yes` never adopts).
+Flags: `--plan <file>` (apply a saved plan; refused if actual state changed since, exit `9`), `--target <address>`, `--policy <repo>//<path>[@ref]|<file>`, `--ignore-policy` (apply despite policy errors; recorded in the lock), `-y/--yes`, `--pr` (commit generated files to a new branch and open a PR with the user's credentials instead of leaving them in the working tree), `--skip-local` (remote only; targets of a factory repository are not read either), `--skip-remote` (files only), `--adopt <address>` (let mw manage an existing resource it did not create; repeatable; `--yes` never adopts).
 
 `apply` always computes a fresh plan, prints it, and asks once. It then runs steps in dependency order with one line per step. Each step is idempotent (see [0005](0005-state-and-reconcile.md#apply-and-idempotency)).
 
@@ -408,6 +409,12 @@ Built in slice 29, in part ([0005](0005-state-and-reconcile.md#reconcile) lists 
 ### `mw run stage <id>` and `mw run signal`
 
 Run inside a job the event adapter started. The event adapter reads the triggering event from the job environment. Flags: `--item <id>` (required outside a job), `--phase <prepare|agent|collect|finish>` (which job of the stage this is; see [0004](0004-providers.md#github-actions-event-adapter)), `--local` (run from a laptop with the user's credentials, for debugging), `--dry-run` (compute and print what the stage would do; no writes). `mw run signal` also takes `--resolve`, which prints the number of the task that the event is about (an issue, or a pull request on an `mw/` branch whose body has `<!-- mw:item N -->`; the `item` input of a forwarded `workflow_dispatch`) and writes `item=N` to `$GITHUB_OUTPUT`, and does nothing else: it reads nothing from GitHub and needs no token. Without `--resolve` it reads the task record and who acted, decides, and applies the decision, and `--json` prints one `mw.run.signal/v1` document with `item`, `changed`, `retriggered`, `replies`, `status`, `stage`, `ignored`, and `command`. The login that the factory's own writes carry is `MW_FACTORY_LOGIN`, or the slug of the app's name plus `[bot]`; events that it caused are ignored. An event that cannot be read is `MW0901` and exit `2`. Log output uses the event source's conventions. GitHub Actions adapter: the event comes from `GITHUB_EVENT_PATH`; output uses groups (`::group::`), masks (`::add-mask::`) for every secret value and minted token, and a job summary in `$GITHUB_STEP_SUMMARY` that links the task, the handoff, the provider run, and every applied, staged, or rejected write.
+
+### `mw run forward`
+
+Built in slice 33. Run by `mw-forward.yml` in a target repository of a factory repository ([0002](0002-agent-files.md#where-the-directory-lives)). It reads the event from the job environment and sends no event data except three identifiers. Flags: `--home <owner/name>` (the home repository; required), and the same `--local` and `--dry-run` as the other `mw run` commands. A `pull_request` or `pull_request_review` event is forwarded only when its head branch starts with `mw/`. A `check_suite` is forwarded once for each of up to 5 pull requests whose head branch starts with `mw/`. An `issue_comment` is forwarded only when it is on a pull request. Every other event, and every event for another branch, is ignored with exit `0`. A forward dispatches `mw-signal.yml` in the home repository, on its default branch, with the inputs `repository`, `number`, and `event`. `--dry-run` prints what it would dispatch and writes nothing. `--json` prints one `mw.run.forward/v1` document with `home`, `dry_run`, and `forwarded` (a list of `{repository, number, event}`; empty when the event is ignored). An event that cannot be read is `MW0901` and exit `2`.
+
+The signal job in the home repository never trusts these inputs. It checks that `repository` is one of the factory's targets, reads the pull request, its merge state, and its reviews from that repository's API, and decides from what it read. A forward for a repository that is not a target, for a pull request that is not on an `mw/` branch, or for a pull request that belongs to another target than the task's, changes nothing. See [0004](0004-providers.md#github-actions-event-adapter).
 
 ### `mw secrets`
 
