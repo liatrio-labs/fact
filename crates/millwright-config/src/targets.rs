@@ -11,6 +11,7 @@ use serde_saphyr::Spanned;
 
 use crate::node::{Entry, Node};
 use crate::parse::position;
+use crate::plan::{DEFAULT_INTAKE_LABEL, DEFAULT_LABEL_PREFIX, text_in};
 use crate::policy::RepoName;
 use crate::shape;
 use crate::source::Source;
@@ -126,6 +127,66 @@ pub(crate) fn check(source: &Source, entries: &[Entry], findings: &mut Vec<Diagn
         );
     }
     check_items(source, items, findings);
+    if items.len() > 1 {
+        check_labels(source, entries, items, findings);
+    }
+}
+
+/// GitHub accepts labels of up to 50 characters.
+const LABEL_LIMIT: usize = 50;
+
+/// With more than one target, each gets the label `<prefix>repo:<name>`. It must be a label
+/// that the tracker accepts and it must not be the label that starts the pipeline.
+fn check_labels(
+    source: &Source,
+    entries: &[Entry],
+    items: &[Spanned<Node>],
+    findings: &mut Vec<Diagnostic>,
+) {
+    let prefix = text_in(entries, &["coordination", "labels", "prefix"])
+        .unwrap_or_else(|| DEFAULT_LABEL_PREFIX.to_owned());
+    let intake = text_in(entries, &["coordination", "intake", "label"])
+        .unwrap_or_else(|| DEFAULT_INTAKE_LABEL.to_owned());
+    for item in items {
+        let Node::Text(text) = &item.value else {
+            continue;
+        };
+        let Some(name) = RepoName::parse(text) else {
+            continue;
+        };
+        let label = format!("{prefix}repo:{}", name.name());
+        let range = item_range(source, item);
+        if label.chars().count() > LABEL_LIMIT {
+            findings.push(
+                source
+                    .finding(
+                        &codes::MW0424,
+                        format!(
+                            "the label `{label}` for `{text}` is {} characters; GitHub accepts at most {LABEL_LIMIT}",
+                            label.chars().count()
+                        ),
+                        range,
+                    )
+                    .help(
+                        "rename the repository, or shorten `coordination.labels.prefix`",
+                    ),
+            );
+        } else if label.eq_ignore_ascii_case(&intake) {
+            findings.push(
+                source
+                    .finding(
+                        &codes::MW0424,
+                        format!(
+                            "the intake label `{intake}` is also the label that marks `{text}` as a task's target"
+                        ),
+                        range,
+                    )
+                    .help(
+                        "choose another `coordination.intake.label`; one label cannot both start a task and choose its repository",
+                    ),
+            );
+        }
+    }
 }
 
 fn check_items(source: &Source, items: &[Spanned<Node>], findings: &mut Vec<Diagnostic>) {

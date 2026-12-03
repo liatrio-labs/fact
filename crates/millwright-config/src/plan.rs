@@ -25,8 +25,8 @@ pub const DEFAULT_BRANCH: &str = "mw/{item.key}-{item.slug}";
 /// (`docs/specs/0002-agent-files.md`, "Authority keys").
 pub const AUTHORITY_KEYS: &[&str] = &["outputs", "limits", "approval", "auth", "hooks"];
 
-const DEFAULT_INTAKE_LABEL: &str = "factory";
-const DEFAULT_LABEL_PREFIX: &str = "mw:";
+pub(crate) const DEFAULT_INTAKE_LABEL: &str = "factory";
+pub(crate) const DEFAULT_LABEL_PREFIX: &str = "mw:";
 
 /// Why the status labels exist. `mw plan` folds the creation of all of them into one line.
 pub const WHY_STATUS: &str = "task status";
@@ -1215,7 +1215,7 @@ fn plain_texts(plain: &Plain) -> Vec<String> {
 }
 
 /// The text at a path of keys in `_factory.md`.
-fn text_in(entries: &[Entry], path: &[&str]) -> Option<String> {
+pub(crate) fn text_in(entries: &[Entry], path: &[&str]) -> Option<String> {
     let (first, rest) = path.split_first()?;
     let entry = entries.iter().find(|entry| entry.key.value == *first)?;
     match (&entry.value.value, rest.is_empty()) {

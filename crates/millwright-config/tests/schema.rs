@@ -16,10 +16,20 @@ const FACTORY_DIR: &str = ".millwright/agents";
 const SHAPE_CODES: [&str; 5] = ["mw0410", "mw0414", "mw0421", "mw0422", "mw0424"];
 
 /// Shape-invalid fixtures that a schema cannot reject, each with the reason.
-const NOT_IN_A_SCHEMA: [(&str, &str); 1] = [(
-    "mw0424-repos-same-name",
-    "two repositories with one name under different owners need a comparison between list items",
-)];
+const NOT_IN_A_SCHEMA: [(&str, &str); 3] = [
+    (
+        "mw0424-repos-same-name",
+        "two repositories with one name under different owners need a comparison between list items",
+    ),
+    (
+        "mw0424-repos-label-too-long",
+        "the length of a label joins a prefix and a repository name from different keys",
+    ),
+    (
+        "mw0424-repos-intake-label",
+        "the intake label is compared with labels made from other keys",
+    ),
+];
 
 fn factories() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/factories")

@@ -89,7 +89,9 @@ pub async fn read(client: &GitHubClient, owner: &str, name: &str) -> Target {
 }
 
 /// The plan for one target: the forwarding workflow is created, updated, or deleted so that it
-/// matches `wanted` (`None` when events are not forwarded). Every address names the target.
+/// matches `wanted` (`None` when events are not forwarded). Every address names the target. A
+/// target that cannot be read is blocked even when nothing is wanted, because a workflow that an
+/// earlier apply wrote could still forward events.
 #[must_use]
 pub fn plan(factory: &str, target: &Target, wanted: Option<&Workflow>) -> Comparison {
     let address = |name: &str| super::address(name).in_repository(&target.repository);
@@ -97,19 +99,17 @@ pub fn plan(factory: &str, target: &Target, wanted: Option<&Workflow>) -> Compar
         Read::Found { forward, .. } => forward,
         Read::Unreadable { reason } => {
             let mut blocked = Comparison::default();
-            if wanted.is_some() {
-                blocked.changes.push(Change {
-                    address: address(FORWARD),
-                    action: Action::Blocked,
-                    reason: Reason::Blocked,
-                    fields: Vec::new(),
-                    why: vec![format!("{} cannot be read: {reason}", target.repository)],
-                    help: vec![format!(
-                        "check the name in `repository.repos`, and that the credential can read {}",
-                        target.repository
-                    )],
-                });
-            }
+            blocked.changes.push(Change {
+                address: address(FORWARD),
+                action: Action::Blocked,
+                reason: Reason::Blocked,
+                fields: Vec::new(),
+                why: vec![format!("{} cannot be read: {reason}", target.repository)],
+                help: vec![format!(
+                    "check the name in `repository.repos`, and that the credential can read {}",
+                    target.repository
+                )],
+            });
             return blocked;
         }
     };

@@ -489,3 +489,20 @@ fn a_changed_home_repository_is_an_update_of_the_forwarding_file_and_not_an_adop
     assert_eq!(plan.changes[0].action, Action::Update);
     assert_eq!(plan.not_managed, Vec::new());
 }
+
+#[test]
+fn an_unreadable_target_is_blocked_whether_or_not_forwarding_is_wanted() {
+    let target = target::Target {
+        repository: "acme/api".to_owned(),
+        read: target::Read::Unreadable {
+            reason: "no access".to_owned(),
+        },
+    };
+    let wanted = generate_forward(&spec(), "acme/factory").expect("generates");
+    for wanted in [Some(&wanted), None] {
+        let plan = target::plan("acme-web", &target, wanted);
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(plan.changes[0].action, Action::Blocked);
+        assert!(plan.changes[0].why[0].contains("acme/api cannot be read: no access"));
+    }
+}

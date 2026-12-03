@@ -297,7 +297,7 @@ pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error>
     text.push_str(
         "      github.event_name == 'check_suite' && startsWith(github.event.check_suite.head_branch, 'mw/') ||\n",
     );
-    text.push_str("      startsWith(github.head_ref, 'mw/')\n");
+    text.push_str("      startsWith(github.event.pull_request.head.ref, 'mw/')\n");
     let _ = writeln!(text, "    runs-on: {runner}");
     text.push_str("    timeout-minutes: 5\n    permissions: {}\n    steps:\n");
     setup(&mut text, spec);
