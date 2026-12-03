@@ -1,0 +1,21 @@
+---
+source: crates/millwright-cli/src/stage/tests.rs
+expression: md
+---
+### mw · `coder` (finish) — #7
+
+| Field | Value |
+| --- | --- |
+| Factory | `acme-web` |
+| Attempt | `1` |
+| Status | `running` |
+| Outcome | `coder.done` |
+| Cost | `$0.85` |
+
+**Summary:** Implemented feature and opened PR #42.
+
+Next stage: `reviewer`
+
+#### Writes
+- `open-pr` `#42`: applied
+- `add-labels`: rejected (not in allowlist)

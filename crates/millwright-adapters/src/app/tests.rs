@@ -458,3 +458,180 @@ fn the_job_token_identity_has_nothing_to_compare() {
     let (changes, unchanged) = compare(&token, &wanted(), &AppState::default(), "acme/web");
     assert!(changes.is_empty() && unchanged.is_empty());
 }
+
+#[derive(Debug)]
+struct MintMock {
+    installation_status: u16,
+    seen: std::sync::Mutex<Vec<crate::http::HttpRequest>>,
+    fake_token: String,
+}
+
+impl crate::http::HttpTransport for MintMock {
+    fn send(
+        &self,
+        request: crate::http::HttpRequest,
+    ) -> crate::http::BoxFuture<'_, Result<crate::http::HttpResponse, crate::http::TransportError>>
+    {
+        self.seen.lock().unwrap().push(request.clone());
+        Box::pin(async move {
+            if request.url.ends_with("/repos/acme/web/installation") {
+                if self.installation_status == 404 {
+                    return Ok(crate::http::HttpResponse {
+                        status: 404,
+                        headers: BTreeMap::new(),
+                        body: r#"{"message":"Not Found"}"#.to_owned(),
+                    });
+                }
+                return Ok(crate::http::HttpResponse {
+                    status: 200,
+                    headers: BTreeMap::new(),
+                    body: r#"{"id":99,"permissions":{"issues":"write","contents":"write"}}"#
+                        .to_owned(),
+                });
+            }
+            if request.url.ends_with("/app/installations/99/access_tokens") {
+                return Ok(crate::http::HttpResponse {
+                    status: 201,
+                    headers: BTreeMap::new(),
+                    body: json!({
+                        "token": self.fake_token,
+                        "expires_at": "2026-12-03T01:00:00Z",
+                        "permissions": {
+                            "metadata": "read",
+                            "contents": "read",
+                            "issues": "read",
+                            "pull_requests": "read"
+                        }
+                    })
+                    .to_string(),
+                });
+            }
+            Ok(crate::http::HttpResponse {
+                status: 404,
+                headers: BTreeMap::new(),
+                body: r#"{"message":"unexpected"}"#.to_owned(),
+            })
+        })
+    }
+}
+
+#[test]
+fn mint_installation_token_requests_narrowed_repo_and_permissions_and_redacts_debug() {
+    let key = KeyPair::generate(KeySize::Rsa2048).expect("a key");
+    let pem = pem_for(&key, true);
+    let fake = format!("{}{}", "ghs_", "FAKE0000000000000000000000000000000");
+    let transport = std::sync::Arc::new(MintMock {
+        installation_status: 200,
+        seen: std::sync::Mutex::new(Vec::new()),
+        fake_token: fake.clone(),
+    });
+    let client = GitHubClient::with_transport(SecretString::new("unused"), transport.clone());
+    let perms = stage_permissions(
+        StageJob::Agent,
+        &["contents:write", "pull_requests:write", "projects:write"],
+        true,
+    );
+    assert!(
+        perms.values().all(|level| level == "read"),
+        "agent permissions must never include write: {perms:?}"
+    );
+    assert_eq!(perms.get("actions").map(String::as_str), Some("read"));
+    assert_eq!(perms.get("checks").map(String::as_str), Some("read"));
+
+    let minted = crate::http::block_on(mint_installation_token(
+        &client,
+        ("acme", "web"),
+        4242,
+        &pem,
+        1_000_000,
+        &perms,
+    ))
+    .expect("runtime")
+    .expect("minted token");
+
+    assert_eq!(minted.installation_id, 99);
+    assert_eq!(minted.token.expose(), fake);
+    let debug = format!("{minted:?}");
+    assert!(!debug.contains(&fake), "Debug leaked token: {debug}");
+
+    let seen = transport.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].method, Method::Get);
+    assert!(seen[0].headers["authorization"].starts_with("Bearer "));
+    assert_eq!(seen[1].method, Method::Post);
+    let body: Value = serde_json::from_str(seen[1].body.as_deref().unwrap()).unwrap();
+    assert_eq!(body["repositories"], json!(["web"]));
+    assert_eq!(body["permissions"]["issues"], json!("read"));
+    assert_eq!(body["permissions"]["actions"], json!("read"));
+}
+
+#[test]
+fn mint_installation_token_rejects_forbidden_permissions_before_network() {
+    let key = KeyPair::generate(KeySize::Rsa2048).expect("a key");
+    let pem = pem_for(&key, true);
+    for scope in NEVER {
+        let transport = std::sync::Arc::new(MintMock {
+            installation_status: 200,
+            seen: std::sync::Mutex::new(Vec::new()),
+            fake_token: "unused".to_owned(),
+        });
+        let client = GitHubClient::with_transport(SecretString::new("unused"), transport.clone());
+        let perms = permissions(&[(scope, "write")]);
+        let err = crate::http::block_on(mint_installation_token(
+            &client,
+            ("acme", "web"),
+            4242,
+            &pem,
+            1_000_000,
+            &perms,
+        ))
+        .expect("runtime")
+        .expect_err("forbidden");
+        assert!(matches!(err, MintError::ForbiddenPermission(ref s) if s == scope));
+        assert!(transport.seen.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn mint_installation_token_reports_not_installed_on_404() {
+    let key = KeyPair::generate(KeySize::Rsa2048).expect("a key");
+    let pem = pem_for(&key, true);
+    let transport = std::sync::Arc::new(MintMock {
+        installation_status: 404,
+        seen: std::sync::Mutex::new(Vec::new()),
+        fake_token: "unused".to_owned(),
+    });
+    let client = GitHubClient::with_transport(SecretString::new("unused"), transport);
+    let perms = stage_permissions(StageJob::Prepare, &["projects:write"], false);
+    assert_eq!(
+        perms.get("organization_projects").map(String::as_str),
+        Some("write")
+    );
+    let err = crate::http::block_on(mint_installation_token(
+        &client,
+        ("acme", "web"),
+        4242,
+        &pem,
+        1_000_000,
+        &perms,
+    ))
+    .expect("runtime")
+    .expect_err("not installed");
+    assert!(matches!(
+        err,
+        MintError::NotInstalled { ref owner, ref repo } if owner == "acme" && repo == "web"
+    ));
+}
+
+#[test]
+fn mask_lines_and_github_output_entry_handle_multiline_safely() {
+    let masks = mask_lines(["single", "line1\r\n\nline2\n"]);
+    assert_eq!(
+        masks,
+        "::add-mask::single\n::add-mask::line1\n::add-mask::line2\n"
+    );
+    assert_eq!(github_output_entry("next", "agent"), "next=agent\n");
+    let multi = github_output_entry("prompt", "hello\nMW_EOF_0\nworld");
+    assert!(multi.starts_with("prompt<<MW_EOF_1\n"));
+    assert!(multi.ends_with("\nMW_EOF_1\n"));
+}

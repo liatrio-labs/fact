@@ -49,3 +49,4 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 cliclack = "0.5.7"
 zeroize = "1"
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "serde"] }

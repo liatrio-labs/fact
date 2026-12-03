@@ -13,6 +13,7 @@ pub mod outputs;
 pub mod phase;
 pub mod record;
 pub mod signal;
+pub mod stage;
 pub mod status;
 pub mod time;
 
