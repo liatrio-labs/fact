@@ -1,0 +1,305 @@
+name: setup-test
+
+# Tests the setup action (`./setup`) against real binaries built and attested in CI on Linux,
+# macOS, and Windows: a valid attested download installs, while a wrong checksum, a missing
+# attestation, or an attestation from another workflow all fail and install nothing.
+on:
+  push:
+    branches: [main]
+    paths:
+      - setup/**
+      - .github/workflows/setup-test.yml
+  pull_request:
+    paths:
+      - setup/**
+      - .github/workflows/setup-test.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: setup-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build test archive (${{ matrix.target }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build mw
+        shell: bash
+        run: cargo build --locked -p millwright-cli
+      - name: Package attested and unattested test archives
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          exe=""
+          if [[ "${TARGET}" == *windows* ]]; then
+            exe=".exe"
+          fi
+          bin_path="target/debug/mw${exe}"
+          if [[ ! -f "${bin_path}" ]]; then
+            echo "error: missing ${bin_path}" >&2
+            exit 1
+          fi
+
+          package_dir() {
+            local version="$1"
+            local out_dir="$2"
+            local marker="$3"
+            local pkg="millwright-cli-${version}-${TARGET}"
+            local file="${pkg}.${ARCHIVE}"
+            rm -rf "${pkg}"
+            mkdir -p "${out_dir}" "${pkg}"
+            cp "${bin_path}" "${pkg}/"
+            if [[ -n "${marker}" ]]; then
+              printf '%s\n' "${marker}" > "${pkg}/UNATTESTED"
+            fi
+            if [[ "${ARCHIVE}" == "zip" ]]; then
+              pwsh -NoProfile -Command "Compress-Archive -Path '${pkg}' -DestinationPath '${out_dir}/${file}'"
+            else
+              tar -czf "${out_dir}/${file}" "${pkg}"
+            fi
+            (
+              cd "${out_dir}"
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "${file}" > "${file}.sha256"
+              else
+                shasum -a 256 "${file}" > "${file}.sha256"
+              fi
+            )
+          }
+
+          package_dir "v0.0.0-test" "dist-attested" ""
+          package_dir "v0.0.0-unattested" "dist-unattested" "${RUN_ID}-${RUN_ATTEMPT}-${TARGET}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-test-attested-${{ matrix.target }}
+          path: dist-attested/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-test-unattested-${{ matrix.target }}
+          path: dist-unattested/
+          if-no-files-found: error
+
+  attest:
+    name: attest good archives
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: setup-test-attested-*
+          path: dist-attested
+          merge-multiple: true
+      - name: Attest valid test archives
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist-attested/*.tar.gz
+            dist-attested/*.zip
+
+  test:
+    name: test setup on ${{ matrix.os }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    needs: [attest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup-test-attested-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist-attested
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup-test-unattested-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist-unattested
+      - id: uris
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          $goodDir = Join-Path $env:RUNNER_TEMP 'dist-attested'
+          $badDir = Join-Path $env:RUNNER_TEMP 'dist-unattested'
+          $goodUri = ([System.Uri]$goodDir).AbsoluteUri
+          $badUri = ([System.Uri]$badDir).AbsoluteUri
+          $shaFile = Join-Path $goodDir "millwright-cli-v0.0.0-test-$($env:TARGET).$($env:ARCHIVE).sha256"
+          $goodSha = ((Get-Content -Raw $shaFile).Trim() -split '\s+')[0].ToLowerInvariant()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "good=$goodUri"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "unattested=$badUri"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "good_sha=$goodSha"
+
+      - name: Install attested mw via release .sha256
+        uses: ./setup # zizmor: ignore[self-repository] tests the setup action in this commit
+        env:
+          MW_BASE_URL: ${{ steps.uris.outputs.good }}
+          MW_REPO: ${{ github.repository }}
+          MW_SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/setup-test.yml
+          MW_INSTALL_DIR: ${{ runner.temp }}/mw-good-file
+        with:
+          version: 0.0.0-test
+
+      - name: Verify mw runs from PATH and install dir
+        shell: bash
+        run: |
+          set -euo pipefail
+          mw --version
+          (cd "${RUNNER_TEMP}/mw-good-file" && ./mw --version)
+
+      - name: Install attested mw with explicit sha256 input
+        uses: ./setup # zizmor: ignore[self-repository] tests the setup action in this commit
+        env:
+          MW_BASE_URL: ${{ steps.uris.outputs.good }}
+          MW_REPO: ${{ github.repository }}
+          MW_SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/setup-test.yml
+          MW_INSTALL_DIR: ${{ runner.temp }}/mw-good-explicit
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: v0.0.0-test
+          sha256: ${{ steps.uris.outputs.good_sha }}
+
+      - name: Verify explicit sha256 install runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd "${RUNNER_TEMP}/mw-good-explicit" && ./mw --version)
+
+      - name: Reject wrong checksum
+        id: bad_sha
+        continue-on-error: true
+        uses: ./setup # zizmor: ignore[self-repository] tests the setup action in this commit
+        env:
+          MW_BASE_URL: ${{ steps.uris.outputs.good }}
+          MW_REPO: ${{ github.repository }}
+          MW_SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/setup-test.yml
+          MW_INSTALL_DIR: ${{ runner.temp }}/mw-bad-sha
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: 0.0.0-test
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+      - name: Assert wrong checksum failed and installed nothing
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.bad_sha.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "${OUTCOME}" != "failure" ]]; then
+            echo "error: expected wrong checksum to fail, got ${OUTCOME}" >&2
+            exit 1
+          fi
+          if [[ -e "${RUNNER_TEMP}/mw-bad-sha/mw" || -e "${RUNNER_TEMP}/mw-bad-sha/mw.exe" ]]; then
+            echo "error: mw was installed despite wrong checksum" >&2
+            exit 1
+          fi
+
+      - name: Reject missing attestation
+        id: unattested
+        continue-on-error: true
+        uses: ./setup # zizmor: ignore[self-repository] tests the setup action in this commit
+        env:
+          MW_BASE_URL: ${{ steps.uris.outputs.unattested }}
+          MW_REPO: ${{ github.repository }}
+          MW_SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/setup-test.yml
+          MW_INSTALL_DIR: ${{ runner.temp }}/mw-unattested
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: 0.0.0-unattested
+
+      - name: Assert missing attestation failed and installed nothing
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.unattested.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "${OUTCOME}" != "failure" ]]; then
+            echo "error: expected unattested archive to fail, got ${OUTCOME}" >&2
+            exit 1
+          fi
+          if [[ -e "${RUNNER_TEMP}/mw-unattested/mw" || -e "${RUNNER_TEMP}/mw-unattested/mw.exe" ]]; then
+            echo "error: mw was installed without an attestation" >&2
+            exit 1
+          fi
+
+      - name: Reject attestation from non-release workflow when signer is default
+        id: wrong_signer
+        continue-on-error: true
+        uses: ./setup # zizmor: ignore[self-repository] tests the setup action in this commit
+        env:
+          MW_BASE_URL: ${{ steps.uris.outputs.good }}
+          MW_REPO: ${{ github.repository }}
+          MW_INSTALL_DIR: ${{ runner.temp }}/mw-wrong-signer
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: 0.0.0-test
+
+      - name: Assert wrong signer workflow failed and installed nothing
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.wrong_signer.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "${OUTCOME}" != "failure" ]]; then
+            echo "error: expected wrong signer workflow to fail, got ${OUTCOME}" >&2
+            exit 1
+          fi
+          if [[ -e "${RUNNER_TEMP}/mw-wrong-signer/mw" || -e "${RUNNER_TEMP}/mw-wrong-signer/mw.exe" ]]; then
+            echo "error: mw was installed despite wrong signer workflow" >&2
+            exit 1
+          fi
