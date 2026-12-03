@@ -1,0 +1,19 @@
+[package]
+name = "millwright-run"
+description = "The run-time state machines of millwright: task status and stage phase."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true
