@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::pins;
+use crate::managed;
 use super::{Error, FactorySpec, Job, JobKind, Provider, Stage, Workflow, text_digest};
 
 const APP_ID: &str = "MW_APP_ID";
@@ -505,11 +506,13 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         &prepare_variables,
     );
 
+    let environment = Value(&spec.agent_environment).scalar("the agent environment")?;
     let place = AgentJob {
         id: &id,
         runner: &runner,
         secrets: &secrets,
         job: &agent,
+        environment: &environment,
     };
     agent_job(&mut text, spec, stage, &place);
 
@@ -557,6 +560,7 @@ struct AgentJob<'a> {
     runner: &'a str,
     secrets: &'a BTreeSet<String>,
     job: &'a Job,
+    environment: &'a str,
 }
 
 fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &AgentJob<'_>) {
@@ -565,11 +569,19 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
         runner,
         secrets,
         job,
+        environment,
     } = place;
     let timeout = timeout_of(stage.timeout_minutes);
+    let managed = stage.provider == Provider::ClaudeManaged;
     text.push_str("\n  agent:\n    needs: prepare\n");
     text.push_str("    if: needs.prepare.outputs.next == 'agent'\n");
     let _ = writeln!(text, "    runs-on: {runner}");
+    if managed {
+        let _ = writeln!(
+            text,
+            "    environment: {environment}                   # the OIDC subject names it"
+        );
+    }
     let _ = writeln!(
         text,
         "    timeout-minutes: {}                      # limits.timeout + {AGENT_EXTRA_MINUTES}m",
@@ -593,7 +605,23 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
     } else {
         (*secrets).clone()
     };
-    app_env_with(text, "        ", spec, &own, &BTreeSet::new());
+    let variables: BTreeSet<String> = if managed {
+        [managed::RULE_VARIABLE, managed::ORGANIZATION_VARIABLE]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(spec.anthropic_variables.iter().cloned())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    app_env_with(text, "        ", spec, &own, &variables);
+    if managed {
+        let _ = writeln!(
+            text,
+            "          {}: ${{{{ runner.temp }}}}/mw-anthropic-identity.jwt",
+            managed::IDENTITY_FILE_ENV
+        );
+    }
     if stage.provider == Provider::ClaudeCodeAction {
         claude_step(text, spec, stage, timeout);
     }

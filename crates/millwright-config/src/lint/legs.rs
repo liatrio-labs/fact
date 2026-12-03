@@ -323,6 +323,14 @@ fn external_communication(world: &World<'_>, member: Member<'_>) -> Vec<Cause> {
             fix: None,
             at,
         }),
+        Some("claude-managed") if managed_runs_commands(member) => causes.push(Cause {
+            text: "the agent runs commands in a sandbox that reaches the package registries"
+                .to_owned(),
+            fix: None,
+            at: setting(member.effective, &["tools"])
+                .and_then(|tools| world.setting_place(tools))
+                .or(at),
+        }),
         Some("claude-code-action") if reaches_network(member) => causes.push(Cause {
             text: "the agent can fetch URLs or run commands that reach the network".to_owned(),
             fix: None,
@@ -359,6 +367,31 @@ fn external_communication(world: &World<'_>, member: Member<'_>) -> Vec<Cause> {
 
 fn text_of_path<'e>(member: Member<'e>, path: &[&str]) -> Option<&'e str> {
     super::world::text_at(member.effective, path)
+}
+
+/// Whether a `claude-managed` stage gets `bash`: only a stage with an `open-pr` output does, and
+/// then unless its `tools` leave it out.
+fn managed_runs_commands(member: Member<'_>) -> bool {
+    if output_entry(member.agent, "open-pr").is_none() {
+        return false;
+    }
+    let Some(tools) = setting(member.effective, &["tools"]) else {
+        return true;
+    };
+    let names: Vec<String> = match &tools.value {
+        Value::Plain(Plain::Text(text)) => split_tools(text),
+        Value::Plain(Plain::List(items)) => items
+            .iter()
+            .flat_map(|item| match item {
+                Plain::Text(text) => split_tools(text),
+                _ => Vec::new(),
+            })
+            .collect(),
+        _ => return true,
+    };
+    names
+        .iter()
+        .any(|entry| entry.split('(').next().unwrap_or(entry).trim() == "Bash")
 }
 
 const NETWORK_COMMANDS: &[&str] = &["curl", "wget", "nc", "ncat", "ssh", "scp", "ftp", "http"];

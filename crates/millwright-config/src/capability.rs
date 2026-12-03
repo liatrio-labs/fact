@@ -27,7 +27,7 @@ pub enum Support {
 }
 
 /// The providers built into this mw.
-pub const PROVIDERS: &[&str] = &["claude-code-action", "cursor"];
+pub const PROVIDERS: &[&str] = &["claude-managed", "claude-code-action", "cursor"];
 const LATER_PROVIDERS: &[&str] = &["claude-cloud", "devin", "copilot", "codex"];
 
 /// How far `provider` enforces `limit`. `None` for a limit that mw enforces itself, such as
@@ -35,9 +35,12 @@ const LATER_PROVIDERS: &[&str] = &["claude-cloud", "devin", "copilot", "codex"];
 #[must_use]
 pub fn limit_support(provider: &str, limit: &str) -> Option<Support> {
     match (provider, limit) {
-        ("claude-code-action", "timeout" | "max-turns" | "budget") => Some(Support::Native),
-        ("cursor", "timeout") => Some(Support::Emulated),
-        ("cursor", "max-turns" | "budget") => Some(Support::Unsupported),
+        ("claude-code-action", "timeout" | "max-turns" | "budget")
+        | ("claude-managed", "budget") => Some(Support::Native),
+        ("cursor" | "claude-managed", "timeout") => Some(Support::Emulated),
+        ("cursor", "max-turns" | "budget") | ("claude-managed", "max-turns") => {
+            Some(Support::Unsupported)
+        }
         _ => None,
     }
 }
@@ -308,6 +311,9 @@ pub fn needs(
     let Value::Plain(Plain::Text(name)) = &provider.value else {
         return findings;
     };
+    if name == "claude-managed" {
+        return managed_tools(agent, factory, effective);
+    }
     if name != "cursor" {
         return findings;
     }
@@ -354,6 +360,83 @@ pub fn needs(
         );
     }
     findings
+}
+
+/// The tools a `claude-managed` stage may list: the read-only ones, and for a stage with an
+/// `open-pr` output also the ones that run commands and change files. The web tools are never
+/// enabled.
+const MANAGED_READ_ONLY: &[&str] = &["read", "glob", "grep"];
+const MANAGED_CODE: &[&str] = &["read", "glob", "grep", "bash", "write", "edit", "multiedit"];
+
+fn managed_tools(
+    agent: &AgentFile,
+    factory: Option<&FactoryFile>,
+    effective: &EffectiveAgent,
+) -> Vec<Diagnostic> {
+    let Some(tools) = effective.get("tools") else {
+        return Vec::new();
+    };
+    let Some(source) = source_of(&tools.origin.layer, agent, factory) else {
+        return Vec::new();
+    };
+    let listed: Vec<String> = match &tools.value {
+        Value::Plain(Plain::List(items)) => items
+            .iter()
+            .filter_map(|item| match item {
+                Plain::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
+        Value::Plain(Plain::Text(text)) => vec![text.clone()],
+        _ => return Vec::new(),
+    };
+    let changes_code = output_entry(agent, "open-pr").is_some();
+    let allowed = if changes_code {
+        MANAGED_CODE
+    } else {
+        MANAGED_READ_ONLY
+    };
+    let refused: Vec<String> = listed
+        .iter()
+        .filter(|tool| {
+            let base: String = tool
+                .split('(')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+                .to_ascii_lowercase();
+            !allowed.contains(&base.as_str())
+        })
+        .cloned()
+        .collect();
+    if refused.is_empty() {
+        return Vec::new();
+    }
+    let why = if changes_code {
+        "a `claude-managed` stage never gets the web tools"
+    } else {
+        "a `claude-managed` stage without an `open-pr` output is read-only: it gets `Read`, `Glob`, and `Grep`"
+    };
+    vec![
+        source
+            .finding(
+                &codes::MW0411,
+                format!(
+                    "`claude-managed` agent `{}` cannot have {}",
+                    agent.id,
+                    refused
+                        .iter()
+                        .map(|tool| format!("`{tool}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                tools.origin.range.clone(),
+            )
+            .note(why)
+            .help("remove them from `tools`"),
+    ]
 }
 
 pub(crate) fn source_of<'a>(

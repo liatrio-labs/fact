@@ -849,6 +849,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),
+        anthropic: shape.anthropic.clone(),
         app_permissions: std::collections::BTreeMap::new(),
         secrets: Vec::new(),
         repos: Vec::new(),
