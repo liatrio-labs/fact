@@ -34,8 +34,30 @@ fn seen<'a>(record: &'a TaskRecord, limits: &'a RunLimits, room: bool) -> Seen<'
         record,
         limits,
         room,
+        polled: None,
         now: NOW,
     }
+}
+
+fn polled(record: &TaskRecord, state: &Polled) -> Reconciled {
+    decide(&Seen {
+        polled: Some(state),
+        ..seen(record, &limits(Some(60)), true)
+    })
+}
+
+/// A task running in the agent phase, with the run that the stage runner records.
+fn with_run(deadline_ago: Option<Seconds>, ahead: Seconds) -> TaskRecord {
+    with_stage(
+        record(Status::Running),
+        StageRecord {
+            started_at: Some(at(600)),
+            deadline: Some(deadline_ago.map_or_else(|| format_utc(NOW + ahead), at)),
+            provider: Some("cursor".to_owned()),
+            run: Some("bc-1".to_owned()),
+            ..StageRecord::default()
+        },
+    )
 }
 
 fn run(record: &TaskRecord) -> Reconciled {
@@ -267,4 +289,130 @@ fn deciding_twice_on_the_result_changes_nothing_more() {
         run(&timed).decision.record.expect("a record")
     };
     assert_eq!(run(&failed).action, None);
+}
+
+#[test]
+fn only_a_running_agent_phase_with_a_provider_and_a_run_is_polled() {
+    let running = with_run(None, 1800);
+    assert_eq!(
+        pollable(&running),
+        Some(PollTarget {
+            provider: "cursor",
+            run: "bc-1"
+        })
+    );
+    let mut other_phase = running.clone();
+    other_phase.phase = Some(Phase::Outputs);
+    assert_eq!(pollable(&other_phase), None);
+    let mut queued = running.clone();
+    queued.status = Status::Queued;
+    assert_eq!(pollable(&queued), None);
+    for blank in [
+        StageRecord {
+            run: None,
+            ..running.stages["coder"].clone()
+        },
+        StageRecord {
+            run: Some(String::new()),
+            ..running.stages["coder"].clone()
+        },
+        StageRecord {
+            provider: None,
+            ..running.stages["coder"].clone()
+        },
+    ] {
+        assert_eq!(pollable(&with_stage(record(Status::Running), blank)), None);
+    }
+}
+
+#[test]
+fn a_run_that_the_provider_says_failed_fails_the_stage_with_the_reason() {
+    let record = with_run(None, 1800);
+    let why = Polled::Failed("the budget of the automation ran out\nsecond line".to_owned());
+    let done = polled(&record, &why);
+    assert_eq!(done.action, Some(Action::RunFailed));
+    assert!(!done.cancel_run);
+    let next = done.decision.record.expect("a record");
+    assert_eq!(next.status, Status::Failed);
+    assert_eq!(next.stages["coder"].last_run_ended_at, Some(at(0)));
+    assert_eq!(next.events.last().map(|e| e.1.as_str()), Some("run_failed"));
+    let reply = &done.decision.replies[0];
+    assert!(
+        reply.contains("the budget of the automation ran out"),
+        "{reply}"
+    );
+    assert!(!reply.contains("second line"), "{reply}");
+    assert!(reply.contains("/mw retry"), "{reply}");
+}
+
+#[test]
+fn a_long_reason_from_the_provider_is_cut() {
+    let record = with_run(None, 1800);
+    let done = polled(&record, &Polled::Failed("x".repeat(5000)));
+    let reply = &done.decision.replies[0];
+    assert!(reply.len() < 600, "{}", reply.len());
+    assert!(reply.contains("..."), "{reply}");
+}
+
+#[test]
+fn a_run_that_was_stopped_at_the_provider_fails_the_stage_as_cancelled() {
+    let record = with_run(None, 1800);
+    let done = polled(&record, &Polled::Cancelled);
+    assert_eq!(done.action, Some(Action::RunCancelled));
+    let next = done.decision.record.expect("a record");
+    assert_eq!(next.status, Status::Failed);
+    assert_eq!(next.events.last().map(|e| e.1.as_str()), Some("cancelled"));
+    assert!(done.decision.replies[0].contains("stopped at its provider"));
+}
+
+#[test]
+fn a_run_that_is_still_working_is_left_alone_before_its_deadline() {
+    let record = with_run(None, 1800);
+    let done = polled(&record, &Polled::Active);
+    assert_eq!(done.action, None);
+    assert!(!done.cancel_run);
+    assert_eq!(done.decision, Decision::default());
+}
+
+#[test]
+fn a_run_that_is_still_working_past_the_deadline_is_stopped_and_the_stage_times_out() {
+    let record = with_run(Some(60), 0);
+    let done = polled(&record, &Polled::Active);
+    assert_eq!(done.action, Some(Action::TimedOut));
+    assert!(done.cancel_run);
+    let next = done.decision.record.expect("a record");
+    assert_eq!(next.status, Status::Failed);
+    assert_eq!(next.events.last().map(|e| e.1.as_str()), Some("timeout"));
+    assert!(done.decision.replies[0].contains("asked the provider to stop"));
+}
+
+#[test]
+fn without_an_answer_from_the_provider_a_late_stage_times_out_without_a_stop() {
+    let done = run(&with_run(Some(60), 0));
+    assert_eq!(done.action, Some(Action::TimedOut));
+    assert!(!done.cancel_run);
+    assert!(done.decision.replies[0].contains("cannot tell whether the agent finished"));
+}
+
+#[test]
+fn a_run_that_finished_waits_for_its_finish_job_until_the_deadline() {
+    let waiting = polled(&with_run(None, 1800), &Polled::Finished);
+    assert_eq!(waiting.action, None);
+    assert_eq!(waiting.decision, Decision::default());
+    let lost = polled(&with_run(Some(60), 0), &Polled::Finished);
+    assert_eq!(lost.action, Some(Action::Interrupted));
+    assert!(!lost.cancel_run);
+    let next = lost.decision.record.expect("a record");
+    assert_eq!(next.status, Status::Failed);
+    assert_eq!(
+        next.events.last().map(|e| e.1.as_str()),
+        Some("interrupted")
+    );
+    assert!(lost.decision.replies[0].contains("never applied"));
+}
+
+#[test]
+fn the_words_of_the_new_actions_are_stable() {
+    assert_eq!(Action::RunFailed.word(), "run-failed");
+    assert_eq!(Action::RunCancelled.word(), "run-cancelled");
 }
