@@ -75,11 +75,13 @@ pub fn run(
         task_reports.push(report);
     }
 
+    let expected_stages: Vec<String> = corpus.stages.keys().cloned().collect();
     let report = EvalReport::build(
         options.suite,
         options.recorded_at.clone(),
         judge_model,
         &corpus.judge,
+        &expected_stages,
         task_reports,
     );
     let comparison = options

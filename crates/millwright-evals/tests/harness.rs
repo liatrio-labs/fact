@@ -514,6 +514,32 @@ fn baseline_stage_missing_from_suite_is_a_coverage_regression() {
 }
 
 #[test]
+fn stage_without_tasks_in_suite_fails_the_run_even_without_a_baseline() {
+    let mut corpus = Corpus::load(&corpus_dir()).expect("load corpus");
+    for task in corpus.tasks.iter_mut().filter(|t| t.spec.stage == "coder") {
+        task.spec.suites.retain(|suite| *suite != Suite::Nightly);
+    }
+    let runner = FakeRunner::from_recorded(&corpus_dir().join("recorded"));
+
+    let eval_run = run(
+        &corpus,
+        &runner,
+        None,
+        &EvalOptions {
+            suite: Suite::Nightly,
+            judge_model: None,
+            recorded_at: "2026-12-03T00:00:00Z".to_owned(),
+            baseline: None,
+        },
+    )
+    .expect("eval completes");
+
+    assert_eq!(eval_run.report.missing_stages, vec!["coder".to_owned()]);
+    assert!(!eval_run.report.overall_passed);
+    assert!(!eval_run.passed());
+}
+
+#[test]
 fn mw_evals_binary_runs_nightly_and_writes_report_json() {
     let bin = env!("CARGO_BIN_EXE_mw-evals");
     let out_dir = tempfile::tempdir().expect("tempdir");

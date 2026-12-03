@@ -116,7 +116,10 @@ pub struct EvalReport {
     /// Overall judge threshold gate status (`None` when judge skipped).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_passed: Option<bool>,
-    /// True when both deterministic checks and (if run) judge thresholds passed.
+    /// Stages of the factory that produced no task result in this run. Any entry fails the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_stages: Vec<String>,
+    /// True when deterministic checks, judge thresholds (if run), and stage coverage all passed.
     pub overall_passed: bool,
     /// Aggregate deterministic pass rates per check.
     pub checks: CheckPassRates,
@@ -199,10 +202,16 @@ impl EvalReport {
         recorded_at: String,
         judge_model: Option<String>,
         judge_config: &JudgeConfig,
+        expected_stages: &[String],
         tasks: Vec<TaskEvalReport>,
     ) -> Self {
         let checks = compute_check_rates(&tasks);
         let stages = compute_stage_reports(&tasks, judge_config);
+        let missing_stages: Vec<String> = expected_stages
+            .iter()
+            .filter(|stage| !stages.contains_key(*stage))
+            .cloned()
+            .collect();
         let deterministic_passed = tasks.iter().all(|task| task.deterministic_passed);
         let judge_passed = if judge_model.is_some() {
             Some(
@@ -213,7 +222,8 @@ impl EvalReport {
         } else {
             None
         };
-        let overall_passed = deterministic_passed && judge_passed.unwrap_or(true);
+        let overall_passed =
+            deterministic_passed && judge_passed.unwrap_or(true) && missing_stages.is_empty();
 
         Self {
             schema: REPORT_SCHEMA.to_owned(),
@@ -222,6 +232,7 @@ impl EvalReport {
             judge_model,
             deterministic_passed,
             judge_passed,
+            missing_stages,
             overall_passed,
             checks,
             stages,
