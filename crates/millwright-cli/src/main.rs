@@ -5,6 +5,7 @@
 mod app;
 mod apply;
 mod auth;
+mod automation;
 mod cli;
 mod color;
 mod commands;

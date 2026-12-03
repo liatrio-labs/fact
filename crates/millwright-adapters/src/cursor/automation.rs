@@ -67,9 +67,11 @@ pub struct Settings {
 pub fn settings(factory: &str, agent: &str, repository: &str, body: &str) -> Settings {
     let digest = prompt_digest(body);
     let prompt = format!(
-        "{}\n\nWhen you finish, post one comment on the task (the issue) that ends with \
-         a fenced json block holding your result: {{\"outcome\": ..., \"summary\": ..., \
-         \"writes\": [...], \"{DIGEST_KEY}\": \"{digest}\"}}.\n\n{DIGEST_PREFIX}{}",
+        "{}\n\nWhen you finish, post one comment on the task (the issue)\n\
+         that ends with a fenced json block holding your result:\n\
+         {{\"outcome\": ..., \"summary\": ...,\n\
+         \"writes\": [...],\n\
+         \"{DIGEST_KEY}\": \"{digest}\"}}\n\n{DIGEST_PREFIX}{}",
         body.trim(),
         digest.trim_start_matches("sha256:"),
     );

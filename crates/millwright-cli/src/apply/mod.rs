@@ -14,6 +14,7 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
 use millwright_adapters::actions;
+use millwright_adapters::cursor::automation::render_settings;
 use millwright_adapters::github::{GitHubClient, RepoRole};
 use millwright_adapters::http::block_on;
 use millwright_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
@@ -108,8 +109,42 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             graph,
             local,
         };
-        session.run(prompter, output)
+        let code = session.run(prompter, output);
+        if code == 0 && !global.json {
+            print_automation_settings(found, shape, &repo, output);
+        }
+        code
     })
+}
+
+fn print_automation_settings<O: Write, E: Write>(
+    found: &Discovered,
+    shape: &FactoryShape,
+    repo: &RepoName,
+    output: &mut Output<O, E>,
+) {
+    match crate::automation::settings_of(found, shape, repo) {
+        Ok(all) if all.is_empty() => {}
+        Ok(all) => {
+            output.result("");
+            output.result(
+                "Cursor cannot be configured by mw. Enter these settings in Cursor, once for each automation:",
+            );
+            for settings in &all {
+                output.result("");
+                for line in render_settings(settings).lines() {
+                    output.result(line);
+                }
+            }
+        }
+        Err(reason) => output.diagnostic(
+            &Diagnostic::new(
+                &codes::MW0411,
+                "cannot print the settings of a Cursor automation",
+            )
+            .help(reason),
+        ),
+    }
 }
 
 struct Session<'a> {

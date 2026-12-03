@@ -1121,3 +1121,33 @@ mod targets {
         );
     }
 }
+
+#[test]
+fn apply_prints_the_settings_of_a_cursor_automation_and_nothing_for_other_factories() {
+    let github = fake();
+    let run = yes(&[], "cursor-automation", &github);
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(
+        run.out.contains("Cursor automation: mw acme-web reviewer"),
+        "{}",
+        run.out
+    );
+    assert!(run.out.contains("Issue label changed: mw:run:reviewer"));
+    assert!(run.out.contains("mw:prompt sha256:"));
+    assert!(
+        run.out
+            .contains("Review the work for acme-web as reviewer.")
+    );
+
+    let again = yes(&[], "cursor-automation", &github);
+    assert!(
+        again
+            .out
+            .contains("Cursor automation: mw acme-web reviewer"),
+        "the settings are printed on every apply: {}",
+        again.out
+    );
+
+    let other = yes(&[], "factory", &fake());
+    assert!(!other.out.contains("Cursor automation"), "{}", other.out);
+}
