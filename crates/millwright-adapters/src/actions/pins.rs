@@ -1,7 +1,8 @@
 //! The actions that generated workflows use, each pinned to a full commit SHA.
 //!
-//! These are the pins that ship with this version of `mw`. The lockfile (a later slice) will
-//! resolve and record them per factory; until then every generated workflow uses these.
+//! These are the pins that ship with this version of `mw`. `millwright.lock` records the ones
+//! that a factory's workflows use, and `mw apply` checks that each tag still names the same
+//! commit.
 
 /// One pinned action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,3 +57,12 @@ pub const SETUP: Pin = Pin {
     sha: "b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e",
     tag: "v0.0.14",
 };
+
+/// Every pin.
+pub const ALL: [Pin; 5] = [
+    CHECKOUT,
+    UPLOAD_ARTIFACT,
+    DOWNLOAD_ARTIFACT,
+    CLAUDE_CODE_ACTION,
+    SETUP,
+];

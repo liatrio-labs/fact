@@ -13,7 +13,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use millwright_adapters::actions::Comparison;
+use millwright_adapters::actions::{self, Comparison};
 use millwright_adapters::app::{self, AppState};
 use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
@@ -36,6 +36,7 @@ use self::document::{Baseline, Model, PlanDocument, permission_changes};
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, PlanArgs, PlanFormat};
 use crate::commands;
+use crate::lockfile;
 use crate::output::Output;
 use crate::policy::home_repo;
 use crate::validate::{self, Discovered};
@@ -194,7 +195,7 @@ fn plan_factory<O: Write, E: Write>(
         );
         return RUNTIME;
     };
-    let local = match workflows::read(found, shape, repo.name()) {
+    let local = match workflows::read(found, shape, graph, repo.name()) {
         Ok(local) => local,
         Err(diagnostics) => {
             for diagnostic in &diagnostics {
@@ -330,6 +331,11 @@ impl Session<'_> {
         output.hint(&read_line(self.repo, read_started, &client.client));
         if remote.secrets.is_none() && !self.args.refresh_only && !self.shape.secrets.is_empty() {
             output.hint(UNCHECKED_SECRETS);
+        }
+
+        let pins = actions::used_pins(&self.local.workflows);
+        for finding in lockfile::moved_tags(&client.client, &pins) {
+            output.diagnostic(&finding);
         }
 
         let computed = Computed::new(

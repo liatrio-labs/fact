@@ -417,6 +417,90 @@ fn skip_remote_writes_the_workflow_files_and_touches_nothing_remote() {
     assert!(second.out.contains("No changes"), "{}", second.out);
 }
 
+fn lock_in(directory: &str) -> String {
+    std::fs::read_to_string(format!("{directory}/.millwright/agents/millwright.lock"))
+        .unwrap_or_default()
+}
+
+#[test]
+fn apply_writes_the_lock_with_the_digests_and_the_pins() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let run = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.out.contains("millwright.lock"), "{}", run.out);
+    assert!(
+        run.err
+            .contains("git add .github/workflows .millwright/agents"),
+        "{}",
+        run.err
+    );
+    let lock = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("a valid lock");
+    assert_eq!(lock.mw_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        lock.files.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["_factory.md", "coder.md", "planner.md", "reviewer.md"]
+    );
+    assert_eq!(
+        lock.actions
+            .get("actions/checkout")
+            .map(|pin| pin.sha.as_str()),
+        Some(millwright_adapters::actions::CHECKOUT.sha)
+    );
+    assert!(lock.graph.starts_with("sha256:"));
+}
+
+#[test]
+fn an_edit_to_an_agent_file_makes_the_lock_stale_in_the_plan() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let flags = ["--yes", "--skip-remote"];
+    let first = apply_in(&directory, &flags, &github, &mut Script::none());
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    let before = lock_in(&directory);
+
+    let coder = format!("{directory}/.millwright/agents/coder.md");
+    let text = std::fs::read_to_string(&coder).expect("the agent file");
+    std::fs::write(&coder, format!("{text}\nAlso write a test.\n")).expect("edit the file");
+
+    let second = apply_in(&directory, &flags, &github, &mut Script::none());
+    assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
+    assert!(second.out.contains("digests: coder.md"), "{}", second.out);
+    assert_ne!(lock_in(&directory), before);
+
+    let third = apply_in(&directory, &flags, &github, &mut Script::none());
+    assert!(third.out.contains("No changes"), "{}", third.out);
+}
+
+#[test]
+fn a_tag_that_names_another_commit_than_the_pin_is_a_warning() {
+    let github = fake();
+    github.put_commit(
+        "actions/checkout",
+        millwright_adapters::actions::CHECKOUT.tag,
+        "0123456789abcdef0123456789abcdef01234567",
+    );
+    let directory = factory_path("factory");
+    let run = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(run.err.contains("warning[MW0617]"), "{}", run.err);
+    assert!(run.err.contains("actions/checkout@"), "{}", run.err);
+}
+
+#[test]
+fn a_tag_that_still_names_the_pin_says_nothing() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let run = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(!run.err.contains("MW0617"), "{}", run.err);
+}
+
 #[test]
 fn skip_local_writes_no_file() {
     let github = fake();
@@ -559,11 +643,11 @@ fn pr_opens_a_pull_request_with_the_files_and_leaves_the_working_tree_alone() {
     let pulls = github.pulls();
     assert_eq!(pulls.len(), 1, "{pulls:?}");
     let files = github.branch_files(&pulls[0].head);
-    assert_eq!(files.len(), 5, "{files:?}");
+    assert_eq!(files.len(), 6, "{files:?}");
     assert!(
-        files
-            .iter()
-            .all(|(path, _)| path.starts_with(".github/workflows/mw-")),
+        files.iter().all(|(path, _)| {
+            path.starts_with(".github/workflows/mw-") || path.ends_with("/millwright.lock")
+        }),
         "{files:?}"
     );
     assert!(run.err.contains("Opened pull request"), "{}", run.err);

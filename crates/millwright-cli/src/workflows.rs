@@ -8,17 +8,28 @@ use std::path::{Path, PathBuf};
 use millwright_adapters::actions::{
     self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow,
 };
+use millwright_config::graph::Graph;
+use millwright_config::lock;
 use millwright_config::plan::{AgentShape, FactoryShape};
 use millwright_diag::{Diagnostic, codes};
 
+use crate::lockfile;
 use crate::validate::Discovered;
 
 const CLAUDE_CODE_ACTION: &str = "claude-code-action";
 
-/// The workflows that the files imply, and how they compare with the working tree.
+/// The lock that the files imply: where it goes and what it says.
+pub(crate) struct LockText {
+    /// The path from the repository root, with `/` between its parts.
+    pub(crate) shown: String,
+    pub(crate) text: String,
+}
+
+/// The workflows and the lock that the files imply, and how they compare with the working tree.
 pub(crate) struct Local {
     pub(crate) root: PathBuf,
     pub(crate) workflows: Vec<Workflow>,
+    pub(crate) lock: Option<LockText>,
     pub(crate) comparison: Comparison,
 }
 
@@ -28,6 +39,7 @@ impl Local {
         Self {
             root: PathBuf::new(),
             workflows: Vec::new(),
+            lock: None,
             comparison: Comparison::default(),
         }
     }
@@ -105,6 +117,7 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
 pub(crate) fn read(
     found: &Discovered,
     shape: &FactoryShape,
+    graph: &Graph,
     fallback_name: &str,
 ) -> Result<Local, Vec<Diagnostic>> {
     let digests: Vec<(String, String)> = found
@@ -182,10 +195,12 @@ pub(crate) fn read(
                 .note(error.to_string()),
         ]
     })?;
-    let comparison = actions::compare(&name, &workflows, &on_disk);
+    let mut comparison = actions::compare(&name, &workflows, &on_disk);
+    let lock = with_lock(&mut comparison, found, graph, &workflows, &dir, &directory)?;
     Ok(Local {
         root,
         workflows,
+        lock: Some(lock),
         comparison,
     })
 }
@@ -217,15 +232,21 @@ fn read_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     Ok(files)
 }
 
-/// Writes one workflow, or removes it when `text` is `None`. Writing goes through a temporary
-/// file, so a stopped apply never leaves half a workflow.
-pub(crate) fn write(root: &Path, name: &str, text: Option<&str>) -> io::Result<()> {
-    let directory = root.join(actions::DIRECTORY);
-    let path = directory.join(format!("{name}.yml"));
+/// The path of a workflow from the repository root.
+pub(crate) fn workflow_path(name: &str) -> String {
+    format!("{}/{name}.yml", actions::DIRECTORY)
+}
+
+/// Writes one file under the repository root, or removes it when `text` is `None`. Writing goes
+/// through a temporary file, so a stopped apply never leaves half a file.
+pub(crate) fn write(root: &Path, relative: &str, text: Option<&str>) -> io::Result<()> {
+    let path = root.join(relative);
     match text {
         Some(text) => {
-            fs::create_dir_all(&directory)?;
-            let temporary = directory.join(format!("{name}.yml.mw-tmp"));
+            if let Some(directory) = path.parent() {
+                fs::create_dir_all(directory)?;
+            }
+            let temporary = root.join(format!("{relative}.mw-tmp"));
             fs::write(&temporary, text)?;
             fs::rename(&temporary, &path)
         }
@@ -234,4 +255,41 @@ pub(crate) fn write(root: &Path, name: &str, text: Option<&str>) -> io::Result<(
             _ => Ok(()),
         },
     }
+}
+
+/// The lock that the files imply, and its change in the comparison: written when it is missing or
+/// differs, unchanged when it is already the wanted text.
+fn with_lock(
+    comparison: &mut Comparison,
+    found: &Discovered,
+    graph: &Graph,
+    workflows: &[Workflow],
+    dir: &Path,
+    directory: &str,
+) -> Result<LockText, Vec<Diagnostic>> {
+    let wanted = lockfile::wanted(&found.files, graph, workflows);
+    let text = wanted.render();
+    let shown = if directory == "." {
+        lock::FILE_NAME.to_owned()
+    } else {
+        format!("{directory}/{}", lock::FILE_NAME)
+    };
+    let disk = lockfile::read(dir).map_err(|error| {
+        vec![
+            Diagnostic::new(&codes::MW0003, format!("cannot read {shown}")).note(error.to_string()),
+        ]
+    })?;
+    let address = lockfile::address(&shown);
+    match lockfile::change(&shown, &wanted, &text, &disk) {
+        Some(change) => comparison.changes.push(change),
+        None => comparison.unchanged.push(address.clone()),
+    }
+    if let lockfile::OnDisk::Found { text: found, .. }
+    | lockfile::OnDisk::Unreadable { text: found, .. } = &disk
+    {
+        comparison
+            .observed
+            .insert(address.to_string(), actions::text_digest(found));
+    }
+    Ok(LockText { shown, text })
 }

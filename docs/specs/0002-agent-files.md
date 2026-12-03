@@ -691,6 +691,14 @@ digest = "sha256:b7d2..."
 
 Every change to the directory goes through `mw apply`, including a prompt-only edit, where apply only rewrites the lock. At run time, `mw run` compares the files at the job's commit with the lock. If a digest differs, it does not guess which generated resources are out of date: it marks the task `failed` with reason `lock-stale` and says to run `mw apply`. `mw validate --locked` makes the same check without network (it needs no policy fetch), so a pull request that edits an agent file without updating the lock fails review CI before it merges. A `[policy]` table records the org policy's location, commit, and digest, and whether `apply` ignored it ([0008](0008-guardrails.md#evaluation)).
 
+Built in slice 21, except the parts that need later slices:
+
+- `mw apply` writes the lock beside the agent files, after the workflows, and `mw plan` shows it as a file to write. The plan names the reason on its own lines: `digests: coder.md`, `new files: x.md`, `removed files: y.md`, `the flow graph changed`, `mw 0.1.0 → 0.1.1`, `adapter settings changed`, `actions: actions/checkout`. A lock that cannot be read is replaced, and the plan says why.
+- A file digest is `sha256:` and the SHA-256 of the file's bytes as written, so any change to a file changes it, including a change of spacing. The graph digest is taken over the stages and edges without their positions, so it changes with a trigger and not with a prompt.
+- `[adapters.github-actions.actions]` lists each action that a generated job uses, with the tag and the commit SHA that the job is pinned to. These are the pins that ship with `mw`. `mw plan` and `mw apply` ask GitHub which commit each tag names now and warn with `MW0617` when it is not the pinned one. The jobs keep the pin. The warning is a check: a tag that cannot be resolved says nothing. `action-ref` is not a setting yet, so there is no user choice to resolve.
+- `mw validate --locked` exits `3` with `MW0614` (no lock), `MW0616` (unreadable), or `MW0615` (a file or the graph differs). It compares files and the graph only, and it makes no request. A newer `mw` than the one in `[mw].version` is the business of `mw plan`, because it says nothing about the files.
+- Not built: `sha256` of the `mw` binaries under `[mw]` (they need the release checksums), the `cursor` and `claude-code-action` adapter tables (no run-time adapter reads them yet), the `[policy]` table, and the `lock-stale` check at run time (`mw run`).
+
 ## Durations and amounts
 
 Durations are strings like `90s`, `30m`, `2h`, `1d`. Fixed grammar `^\d+(s|m|h|d)$`, so `1h30m` is rejected with a hint. Amounts are `^\d+(\.\d{1,2})?usd$`, for example `5usd` or `0.50usd`. Other currencies are rejected in v1.

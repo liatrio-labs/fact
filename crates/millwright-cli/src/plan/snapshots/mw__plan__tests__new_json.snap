@@ -634,6 +634,20 @@ expression: versionless(&out)
       ]
     },
     {
+      "action": "create",
+      "address": "millwright.lock..millwright/agents/millwright.lock",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": []
+    },
+    {
       "action": "blocked",
       "address": "github-actions.secret.MW_ANTHROPIC_API_KEY",
       "fields": [],
@@ -702,7 +716,7 @@ expression: versionless(&out)
   "summary": {
     "adopt": 1,
     "blocked": 2,
-    "create": 15,
+    "create": 16,
     "delete": 0,
     "manual": 0,
     "reclaim": 0,

@@ -12,6 +12,7 @@ mod doctor;
 mod explain;
 mod graph;
 mod init;
+mod lockfile;
 mod output;
 mod plan;
 mod policy;

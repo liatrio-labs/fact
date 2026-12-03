@@ -112,11 +112,12 @@ fn a_new_factory_shows_its_authority_and_what_apply_would_create() {
 fn versionless(text: &str) -> String {
     let mut document: serde_json::Value = serde_json::from_str(text).expect("stdout is JSON");
     document["mw_version"] = "[version]".into();
-    // A workflow file embeds the mw version, so its digest changes with every release.
+    // A workflow file and the lock embed the mw version, so their digests change with every
+    // release.
     for change in document["changes"].as_array_mut().into_iter().flatten() {
-        let workflow = change["address"]
-            .as_str()
-            .is_some_and(|address| address.starts_with("github-actions."));
+        let workflow = change["address"].as_str().is_some_and(|address| {
+            address.starts_with("github-actions.") || address.starts_with("millwright.lock.")
+        });
         if workflow {
             for field in change["fields"].as_array_mut().into_iter().flatten() {
                 field["after"] = "[digest]".into();
@@ -173,7 +174,7 @@ fn json_counts_each_action_and_names_the_reason() {
             summary["update"].as_u64(),
             summary["delete"].as_u64()
         ),
-        (Some(8), Some(2), Some(1)),
+        (Some(9), Some(2), Some(1)),
         "{summary}"
     );
     let reasons: Vec<(String, String, String)> = document["changes"]

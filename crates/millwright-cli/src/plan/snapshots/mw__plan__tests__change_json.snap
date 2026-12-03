@@ -229,6 +229,20 @@ expression: versionless(&out)
       ]
     },
     {
+      "action": "create",
+      "address": "millwright.lock..millwright/agents/millwright.lock",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": []
+    },
+    {
       "action": "blocked",
       "address": "github-actions.app.acme-web-factory",
       "fields": [],
@@ -268,7 +282,7 @@ expression: versionless(&out)
   "summary": {
     "adopt": 0,
     "blocked": 1,
-    "create": 8,
+    "create": 9,
     "delete": 1,
     "manual": 0,
     "reclaim": 0,

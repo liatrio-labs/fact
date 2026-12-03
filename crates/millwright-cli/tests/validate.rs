@@ -150,8 +150,7 @@ fn no_factory_directory_above_the_repository_is_mw0423() {
 #[test]
 fn flags_for_later_layers_exit_one_as_not_yet_implemented() {
     for flags in [
-        &["validate", "--locked"][..],
-        &["validate", "--watch"],
+        &["validate", "--watch"][..],
         &["validate", "--format", "sarif"],
     ] {
         mw().current_dir(fixture("valid", "minimal"))

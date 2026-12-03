@@ -80,6 +80,7 @@ struct State {
     requests: Vec<String>,
     read_only: bool,
     org_owner: bool,
+    action_refs: BTreeMap<String, String>,
     pulls: Vec<FakePull>,
     secrets: Store,
     app: AppStore,
@@ -330,6 +331,14 @@ impl FakeGitHub {
         self.lock().secrets.forbidden = forbidden;
     }
 
+    /// Makes `reference` of another repository (`owner/repo`) name this commit, so that a tag can
+    /// be resolved. Without it the fake answers `404`.
+    pub fn put_commit(&self, repository: &str, reference: &str, sha: &str) {
+        self.lock()
+            .action_refs
+            .insert(format!("{repository}@{reference}"), sha.to_owned());
+    }
+
     /// Makes the owner of the repository an organization (the default is a user).
     pub fn set_org_owner(&self, org: bool) {
         self.lock().org_owner = org;
@@ -427,6 +436,21 @@ impl FakeGitHub {
             .route(request.method, path, authorization, &repository)
         {
             return response;
+        }
+        if request.method == Method::Get
+            && let Some(rest) = path.strip_prefix("/repos/")
+            && let Some((repository, reference)) = rest.split_once("/commits/")
+            && !path.starts_with(&format!("/repos/{}/{}/", self.owner, self.repo))
+        {
+            let key = format!("{repository}@{reference}");
+            let shipped = millwright_adapters::actions::PINS
+                .iter()
+                .find(|pin| format!("{}@{}", repo_of(pin.action), pin.tag) == key)
+                .map(|pin| pin.sha.to_owned());
+            return match state.action_refs.get(&key).cloned().or(shipped) {
+                Some(sha) => reply(200, &json!({ "sha": sha })),
+                None => not_found(),
+            };
         }
         let write = !matches!(request.method, Method::Get);
         if write {
@@ -820,4 +844,9 @@ impl HttpTransport for FakeGitHub {
         let response = self.answer(&request);
         Box::pin(async move { Ok(response) })
     }
+}
+
+/// `owner/repo` of an action name that may carry a path.
+fn repo_of(action: &str) -> String {
+    action.splitn(3, '/').take(2).collect::<Vec<_>>().join("/")
 }

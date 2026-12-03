@@ -1,6 +1,6 @@
 //! `mw validate`: the agent files (`docs/specs/0002-agent-files.md`) and the org policy
-//! (`docs/specs/0008-guardrails.md`). Flags for later layers, such as `--locked`, `--rule`,
-//! `--watch`, and SARIF, are reported as not yet implemented.
+//! (`docs/specs/0008-guardrails.md`). `--locked` also compares the files with `millwright.lock`.
+//! `--watch` and SARIF are reported as not yet implemented.
 
 use std::fs;
 use std::io::Write;
@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::cli::{GlobalArgs, ValidateArgs, ValidateFormat, VisibilityArg};
 use crate::commands;
+use crate::lockfile;
 use crate::output::Output;
 use crate::policy::{self, DiskCache, NoClient, Request, Status, Summary, World};
 
@@ -117,6 +118,18 @@ pub(crate) fn run<O: Write, E: Write>(
             let mut report = resolved.report;
             let outcome = layer_8(args, global, &found.dir, resolved.facts.as_ref(), output);
             report.findings.extend(outcome.findings);
+            if args.locked
+                && report.errors() == 0
+                && let Some(graph) = &resolved.graph
+            {
+                let shown = format!("{}/{}", found.label, millwright_config::lock::FILE_NAME);
+                report.findings.extend(lockfile::locked_findings(
+                    &found.dir,
+                    &shown,
+                    &found.files,
+                    graph,
+                ));
+            }
             (found.label, report, outcome.summary, resolved.accepted)
         }
         Err((label, diagnostic)) => (
@@ -219,13 +232,7 @@ pub(crate) fn find(global: &GlobalArgs) -> Result<Discovered, (String, Box<Diagn
 }
 
 fn unsupported_flag(args: &ValidateArgs) -> Option<&'static str> {
-    if args.locked {
-        Some("--locked")
-    } else if args.watch {
-        Some("--watch")
-    } else {
-        None
-    }
+    if args.watch { Some("--watch") } else { None }
 }
 
 fn format_of(args: &ValidateArgs, global: &GlobalArgs) -> Result<Format, &'static str> {
