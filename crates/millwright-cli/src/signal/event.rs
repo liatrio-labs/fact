@@ -176,6 +176,7 @@ impl Seen {
             pull: Some((branch.to_owned(), body.to_owned())),
             dispatched: None,
             forwarded: None,
+            pull_number: None,
         }
     }
 

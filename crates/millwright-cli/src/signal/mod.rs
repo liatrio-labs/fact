@@ -18,7 +18,7 @@ use millwright_adapters::{
 use millwright_config::SourceFile;
 use millwright_config::plan::{authority_changes, repo_name};
 use millwright_config::policy::RepoName;
-use millwright_diag::{Diagnostic, codes};
+use millwright_diag::Diagnostic;
 use millwright_run::guard::{Touch, factory_paths};
 use millwright_run::{Context, Gate, Incoming, Review, Target, WaitFor, decide};
 use serde::Serialize;
