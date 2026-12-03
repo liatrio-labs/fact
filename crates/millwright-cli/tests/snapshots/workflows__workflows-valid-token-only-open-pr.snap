@@ -40,7 +40,7 @@ on:
   issue_comment: # zizmor: ignore[dangerous-triggers] the job holds no secrets and runs no PR code
     types: [created]
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, closed]
+    types: [opened, reopened, edited, synchronize, ready_for_review, closed]
   pull_request_review:
     types: [submitted]
   check_suite:
