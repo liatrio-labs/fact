@@ -289,7 +289,8 @@ fn ceiling(kind: JobKind, stage: Option<&Stage>, job_token: bool) -> BTreeMap<St
 
 /// `MW-S012`: every job's token permissions, against the set that its stage computed. The agent
 /// job never has more than `attestations: read` and `contents: read`, and a job of the signal or
-/// reconcile workflow never has more than that either.
+/// reconcile workflow never has more than that either. `job_token` is true in token-only mode, where
+/// the other jobs also act with the job's own token and the allowed set grows by what their hooks need.
 #[must_use]
 pub fn excess(workflows: &[Workflow], stages: &[Stage], job_token: bool) -> Vec<Excess> {
     let mut found = Vec::new();
