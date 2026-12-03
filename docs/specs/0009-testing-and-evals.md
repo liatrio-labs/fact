@@ -215,7 +215,17 @@ Not built yet, because what they test does not exist: the end-to-end run in a th
 
 The release workflow cannot hold back a release on this test, because the files are public before it runs; a failure is a red release run to act on.
 
-Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation), the reproducibility check, and the eval-corpus gate (slice 36).
+### Release build reproducibility (slice 37, in part)
+
+| File | Does |
+| --- | --- |
+| `.github/scripts/check-reproducible.sh` | Builds `mw` twice with the release command (`cargo build --release --locked --package millwright-cli --target <target>`), each time from a fresh copy of the tracked files, in two directories of different depth and with two cargo homes (the second is a copy of the first, built `--offline`). Both builds set `CARGO_INCREMENTAL=0` and `SOURCE_DATE_EPOCH` to the commit time, and remap the repository, the cargo home, and the toolchain with `--remap-path-prefix`. It fails with both SHA-256 hashes and the first differing bytes when the two binaries differ. The target is the host triple; `MW_REPRO_TARGET` sets another. |
+| `.github/scripts/test-check-reproducible.sh` | Tests the script against stub `cargo` and `rustc`: the build command and flags, two directories and two cargo homes, a pass for identical output, a failure for a build path or a cargo home inside the binary, a Windows target, and a missing host triple. Run by `ci.yml`. |
+| `.github/workflows/reproducible.yml` | Runs the check on Linux. The release workflow calls it before the `publish` job, so a release whose binary does not reproduce is not published. It also runs weekly, on demand, and for a change to the script, `Cargo.toml`, or `Cargo.lock`. |
+
+The check proves that the paths of the build machine do not reach the binary. It does not cover the other release targets: the Linux musl builds use `cargo zigbuild`, and the macOS and Windows builds need their own runners. The `release.yml` build step does not set the remap flags, so the released binaries are not yet the ones that the check builds. OPEN (Q-RELEASE-REMAP): set the same flags in `release.yml` so that a release is bit-for-bit what the check builds, and extend the check to the other targets.
+
+Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation) and the eval-corpus gate (slice 36).
 
 ## Open questions
 
