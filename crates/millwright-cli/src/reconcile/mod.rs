@@ -233,15 +233,17 @@ async fn reconcile<P: Poll>(
     Ok(report)
 }
 
-/// An approval or a rejection that was written while no signal job was listening. A task that
-/// waits at a gate reads what people did to it after the last line of its log, and the first
-/// thing that moves the task is handled the way a signal job handles it, by the same rules: only
-/// an approver with the role the gate needs moves it, and what moves nothing gets no reply, so
-/// the next run does not answer it again.
+/// What people did to a task while no signal job was listening, handled the way a signal job
+/// handles it, by the same rules. Reconcile reads what happened after the last line of the log of
+/// the task, and the first thing that moves the task is applied; the line says `caught-up`. What
+/// moves nothing (a person who may not approve, a pull request still open) gets no reply, so the
+/// next run does not answer it again.
 ///
-/// - `wait-for: command`: the first `/mw approve` or `/mw reject` comment.
-/// - `wait-for: signal`: the first approve or reject label that a person put on the task.
-/// - `wait-for: pr-merged`: the merge of the pull request of the stage's branch.
+/// - A stage label that a person put on the task: the move that the signal job would have made.
+///   This repairs a marker that was moved while the event source was down.
+/// - At a gate that waits for a command: the first `/mw approve` or `/mw reject` comment.
+/// - At a gate that waits for a label: the first approve or reject label a person put on.
+/// - At a gate that waits for a merge: the merge of the pull request of the stage's branch.
 ///
 /// A review (`pr-approval`) is not read, and a failure to read what a gate waits for leaves the
 /// task for the next run.
@@ -250,40 +252,41 @@ async fn catch_up(
     id: &millwright_adapters::TaskId,
     record: &millwright_adapters::TaskRecord,
 ) -> Result<Option<Entry>, ProviderError> {
-    if record.status != millwright_run::Status::Waiting {
-        return Ok(None);
-    }
-    let Some((gate, _)) = task::gate_of(facts.shape, Some(record)) else {
-        return Ok(None);
-    };
     let Some(since) = record.events.last().map(|event| event.0.as_str()) else {
         return Ok(None);
     };
-    let found: Vec<Seen> = match &gate.wait_for {
-        millwright_run::WaitFor::Command => facts
-            .adapter
-            .comments_after(id, since)
-            .await?
-            .into_iter()
-            .filter(|(_, body)| {
-                matches!(
-                    Command::parse(body),
-                    Some(Command::Approve | Command::Reject)
-                )
-            })
-            .map(|(author, body)| Seen::comment(&author, &body))
-            .collect(),
-        millwright_run::WaitFor::Signal { approve, reject } => facts
-            .adapter
-            .labeled_after(id, since)
-            .await?
-            .into_iter()
-            .filter(|(_, label)| label == approve || label == reject)
-            .map(|(actor, label)| Seen::labeled(&actor, &label))
-            .collect(),
-        millwright_run::WaitFor::PrMerged => merged_pull(facts, record).await.into_iter().collect(),
-        millwright_run::WaitFor::PrApproval => Vec::new(),
-    };
+    let labeled = facts.adapter.labeled_after(id, since).await?;
+    let mut found: Vec<Seen> = Vec::new();
+    if record.status == millwright_run::Status::Waiting
+        && let Some((gate, _)) = task::gate_of(facts.shape, Some(record))
+    {
+        match &gate.wait_for {
+            millwright_run::WaitFor::Command => {
+                for (author, body) in facts.adapter.comments_after(id, since).await? {
+                    if matches!(
+                        Command::parse(&body),
+                        Some(Command::Approve | Command::Reject)
+                    ) {
+                        found.push(Seen::comment(&author, &body));
+                    }
+                }
+            }
+            millwright_run::WaitFor::Signal { approve, reject } => {
+                for (actor, label) in &labeled {
+                    if label == approve || label == reject {
+                        found.push(Seen::labeled(actor, label));
+                    }
+                }
+            }
+            millwright_run::WaitFor::PrMerged => found.extend(merged_pull(facts, record).await),
+            millwright_run::WaitFor::PrApproval => {}
+        }
+    }
+    for (actor, label) in &labeled {
+        if facts.adapter.owns_label(label) {
+            found.push(Seen::labeled(actor, label));
+        }
+    }
     for seen in found {
         let done = signal::handle(facts, id, &seen, None, true).await?;
         if !done.changed {

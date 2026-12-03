@@ -484,6 +484,41 @@ fn a_pull_request_that_is_open_or_closed_without_a_merge_is_not_an_approval() {
     assert_eq!(done.out, "  Checked 2 tasks, changed 0.\n");
 }
 
+fn moved_marker(fake: &FakeGitHub, number: u64, actor: &str, label: &str) {
+    let mut late = task(fake, number, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(fake, number, &late);
+    fake.unlabel_issue(number, "mw:stage:coder");
+    fake.label_issue(number, label);
+    fake.put_label_event_at(number, actor, label, &ago(600));
+}
+
+#[test]
+fn a_stage_label_that_a_writer_moved_while_no_signal_job_ran_moves_the_task() {
+    let fake = repository();
+    moved_marker(&fake, 42, "alice", "mw:stage:planner");
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(done.out.contains("#42: caught-up"), "{}", done.out);
+    let record = record_on(&fake, 42).expect("a record");
+    assert_eq!(record.stage, "planner");
+    let again = reconcile(&fake);
+    assert_eq!(again.out, "  Checked 1 tasks, changed 0.\n");
+}
+
+#[test]
+fn a_stage_label_that_a_reader_moved_is_still_left_alone() {
+    let fake = repository();
+    moved_marker(&fake, 43, "rae", "mw:stage:planner");
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(
+        record_on(&fake, 43).map(|r| r.stage),
+        Some("coder".to_owned())
+    );
+    assert_eq!(plain_replies_on(&fake, 43).len(), 0);
+}
+
 #[test]
 fn a_dry_run_names_the_approval_it_found_and_writes_nothing() {
     let fake = repository();
