@@ -129,7 +129,9 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
         secrets: agent.secrets.clone(),
         credentials: agent.credentials.clone(),
         prepare_secrets: agent.prepare_secrets.clone(),
+        prepare_variables: agent.prepare_variables.clone(),
         finish_secrets: agent.finish_secrets.clone(),
+        finish_variables: agent.finish_variables.clone(),
         label: (shape.stage_marker == millwright_config::plan::StageMarker::Label)
             .then(|| format!("{}stage:{}", shape.label_prefix, agent.id)),
         prepare: agent.prepare.iter().map(|p| (*p).to_owned()).collect(),

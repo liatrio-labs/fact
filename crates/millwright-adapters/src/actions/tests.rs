@@ -24,7 +24,9 @@ fn stage(id: &str) -> Stage {
             "MW_ANTHROPIC_API_KEY".to_owned(),
         )],
         prepare_secrets: Vec::new(),
+        prepare_variables: Vec::new(),
         finish_secrets: Vec::new(),
+        finish_variables: Vec::new(),
         label: Some(format!("mw:stage:{id}")),
         prepare: BTreeSet::from(["issues:write".to_owned()]),
         finish: BTreeSet::from(["issues:write".to_owned(), "contents:write".to_owned()]),
@@ -409,4 +411,27 @@ fn hook_secrets_reach_only_the_job_that_runs_the_hook() {
     let notify = text.find("NOTIFY_TOKEN: ${{").expect("finish secret");
     assert!(preflight < agent_at, "the prepare secret is in prepare");
     assert!(notify > finish_at, "the finish secret is in finish");
+}
+
+#[test]
+fn hook_variables_reach_only_the_job_that_runs_the_hook() {
+    let mut hooked = stage("coder");
+    hooked.prepare_variables = vec!["PREFLIGHT_URL".to_owned()];
+    hooked.finish_variables = vec!["NOTIFY_URL".to_owned()];
+    let workflows = generate(&spec(), &[hooked]).expect("generates");
+    let text = &workflows
+        .iter()
+        .find(|workflow| workflow.name == "mw-stage-coder")
+        .expect("stage workflow")
+        .text;
+    let agent_at = text.find("\n  agent:").expect("agent job");
+    let finish_at = text.find("\n  finish:").expect("finish job");
+    let preflight = text
+        .find("PREFLIGHT_URL: ${{ vars.PREFLIGHT_URL }}")
+        .expect("prepare variable");
+    let notify = text
+        .find("NOTIFY_URL: ${{ vars.NOTIFY_URL }}")
+        .expect("finish variable");
+    assert!(preflight < agent_at, "the prepare variable is in prepare");
+    assert!(notify > finish_at, "the finish variable is in finish");
 }
