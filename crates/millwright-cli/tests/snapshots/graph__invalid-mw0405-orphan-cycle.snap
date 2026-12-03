@@ -149,7 +149,7 @@ error[MW0405]: `b` is never started
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.27",
+  "mw_version": "0.0.28",
   "directory": ".millwright/agents",
   "stages": [
     {
