@@ -6,6 +6,7 @@ mod automation;
 mod cursor;
 mod hooks;
 mod lock;
+mod managed;
 mod policy;
 mod prompt;
 mod summary;
@@ -25,7 +26,7 @@ use millwright_adapters::app::{
     stage_permissions,
 };
 use millwright_adapters::github::GitHubClient;
-use millwright_adapters::http::Method;
+use millwright_adapters::http::{Method, block_on};
 use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::outputs::{Grant, Landing, apply as apply_outputs_step};
 use millwright_adapters::pull::{self, FileChange};
@@ -336,6 +337,7 @@ struct StageEnv<'a> {
     config: &'a StageConfig<'a>,
     grant: Grant,
     now: u64,
+    repo_token: Option<SecretString>,
 }
 
 fn run_phase_with_factory<O: Write, E: Write>(
@@ -407,6 +409,7 @@ fn run_phase_with_factory<O: Write, E: Write>(
         routes: &routes,
     };
     let grant = grant_from_token(minted_token.as_ref());
+    let repo_token = repo_token(ctx, minted_token.as_ref());
     let env = StageEnv {
         client: &client,
         adapter: &adapter,
@@ -414,6 +417,7 @@ fn run_phase_with_factory<O: Write, E: Write>(
         config: &stage_config,
         grant,
         now,
+        repo_token,
     };
 
     match ctx.phase {
@@ -451,10 +455,20 @@ fn run_agent_phase<O: Write, E: Write>(
     env: &StageEnv<'_>,
     output: &mut Output<O, E>,
 ) -> u8 {
-    let outcome = match task::run_async(execute_agent(ctx, env), output) {
+    let ran = {
+        let mut log = |line: &str| output.hint(line);
+        block_on(execute_agent(ctx, env, &mut log))
+    };
+    let outcome = match ran {
         Ok(Ok(out)) => out,
         Ok(Err(error)) => return fail_stage(&error, output),
-        Err(code) => return code,
+        Err(error) => {
+            output.diagnostic(
+                &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
+                    .note(error.to_string()),
+            );
+            return task::RUNTIME;
+        }
     };
     if let Some(summary) = &outcome.summary {
         write_step_summary(ctx.deps, summary);
@@ -584,6 +598,20 @@ fn acquire_client<O: Write, E: Write>(
     }
     let client = plan::client(ctx.global, ctx.deps)?;
     Ok((client.client, None))
+}
+
+/// The token that a claude-managed session mounts the repository with: the stage's read-only
+/// App token, or in token-only mode the job's own token. Never a person's token.
+fn repo_token(ctx: &PhaseRunArgs<'_>, minted: Option<&MintedToken>) -> Option<SecretString> {
+    if let Some(minted) = minted {
+        return Some(SecretString::new(minted.token.expose().to_owned()));
+    }
+    let in_job = ctx.deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true");
+    (in_job && ctx.shape.identity.kind == IdentityKind::ActionsToken)
+        .then(|| ctx.deps.env.var("GH_TOKEN"))
+        .flatten()
+        .filter(|token| !token.trim().is_empty())
+        .map(SecretString::new)
 }
 
 fn mint_diagnostic(error: &MintError) -> Box<Diagnostic> {
@@ -1084,6 +1112,7 @@ struct AgentPhaseOutcome {
 async fn execute_agent(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
+    log: &mut dyn FnMut(&str),
 ) -> Result<AgentPhaseOutcome, StageError> {
     let cx = RunCx::factory();
     let task_id = TaskId::new(ctx.item.to_string());
@@ -1150,6 +1179,14 @@ async fn execute_agent(
     let rendered_prompt = prompt::render(&body_template, &vars).map_err(StageError::Runtime)?;
     if cursor::is_cursor(ctx) {
         return execute_cursor_agent(ctx, env, &record, &branch, &rendered_prompt).await;
+    }
+    if managed::is_managed(ctx) {
+        let run = AgentRun {
+            record: &record,
+            branch: &branch,
+            prompt: &rendered_prompt,
+        };
+        return execute_managed_agent(ctx, env, &run, log).await;
     }
     let claude_args = prompt::claude_args(ctx.effective, &env.config.limits);
     write_agent_outputs(
@@ -1244,6 +1281,83 @@ async fn execute_cursor_agent(
         summary: Some(&format!(
             "Cursor agent `{}`{link} ended with `{}`",
             ended.agent, ended.conclusion
+        )),
+        cost_usd: None,
+        writes: &[],
+        note: None,
+    });
+    Ok(AgentPhaseOutcome {
+        status: "running".to_owned(),
+        ignored: None,
+        summary: Some(md),
+    })
+}
+
+struct AgentRun<'a> {
+    record: &'a TaskRecord,
+    branch: &'a str,
+    prompt: &'a str,
+}
+
+async fn execute_managed_agent(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    run: &AgentRun<'_>,
+    log: &mut dyn FnMut(&str),
+) -> Result<AgentPhaseOutcome, StageError> {
+    let AgentRun {
+        record,
+        branch,
+        prompt,
+    } = *run;
+    if ctx.args.run.dry_run {
+        return Ok(AgentPhaseOutcome {
+            status: "running".to_owned(),
+            ignored: None,
+            summary: Some(format!(
+                "dry run: would start a Claude Managed Agents session for `{}`",
+                ctx.args.id
+            )),
+        });
+    }
+    let ran = managed::run(ctx, env, record, branch, prompt, log).await?;
+    let mut result = normalize_agent_result(ran.conclusion, &ran.output);
+    if let Some(message) = &ran.message {
+        result.summary = Some(format!("the session failed: {message}"));
+        result.failure_reason = ran.failure.map(str::to_owned);
+    }
+    let root = workspace_root(ctx.found, ctx.global);
+    write_result_files(&root, &result, &ran.output);
+    let intent = IntentFile {
+        stage: ctx.args.id.clone(),
+        item: ctx.item,
+        attempt: record.attempt,
+        branch: Some(branch.to_owned()),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&intent) {
+        let _ = write_local_file(root.join(INTENT_PATH), &json);
+    }
+
+    let cx = RunCx::factory();
+    let task_id = TaskId::new(ctx.item.to_string());
+    let mut noted = record.clone();
+    let stage = noted.current_mut();
+    stage.provider = Some(millwright_config::plan::MANAGED_PROVIDER.to_owned());
+    stage.run = Some(ran.session.clone());
+    stage.branch = Some(branch.to_owned());
+    env.adapter.write_record(&cx, &task_id, &noted).await?;
+
+    let md = summary::render(&summary::SummaryInput {
+        factory: ctx.shape.name.as_deref().unwrap_or("factory"),
+        stage: &ctx.args.id,
+        phase: "agent",
+        item: ctx.item,
+        attempt: record.attempt,
+        status: "running",
+        outcome: Some(&result.outcome),
+        summary: Some(&format!(
+            "Claude Managed Agents session `{}` ended with `{}`",
+            ran.session, ran.conclusion
         )),
         cost_usd: None,
         writes: &[],

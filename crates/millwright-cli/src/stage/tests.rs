@@ -23,6 +23,7 @@ use millwright_run::{Status, TaskRecord};
 use millwright_testkit::SyncClock;
 use millwright_testkit::cursor::FakeCursor;
 use millwright_testkit::github::FakeGitHub;
+use millwright_testkit::managed::{self as fake_managed, FakeManagedAgents};
 use serde_json::{Value as Json, json};
 
 use super::admit::{admit, admit_factory_run};
@@ -60,6 +61,7 @@ struct StageTransport {
     reviews: Mutex<Vec<(u64, Json)>>,
     installation_perms: Mutex<Option<Json>>,
     cursor: Mutex<Option<FakeCursor>>,
+    managed: Mutex<Option<FakeManagedAgents>>,
     refs: Mutex<Vec<String>>,
 }
 
@@ -76,8 +78,13 @@ impl StageTransport {
             reviews: Mutex::new(Vec::new()),
             installation_perms: Mutex::new(None),
             cursor: Mutex::new(None),
+            managed: Mutex::new(None),
             refs: Mutex::new(Vec::new()),
         }
+    }
+
+    fn set_managed(&self, managed: FakeManagedAgents) {
+        *self.managed.lock().expect("lock") = Some(managed);
     }
 
     fn set_cursor(&self, cursor: FakeCursor) {
@@ -307,6 +314,12 @@ impl StageTransport {
 impl HttpTransport for StageTransport {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
         Box::pin(async move {
+            let managed = self.managed.lock().expect("lock").clone();
+            if FakeManagedAgents::serves(&request.url)
+                && let Some(managed) = managed
+            {
+                return managed.send(request).await;
+            }
             let cursor = self.cursor.lock().expect("lock").clone();
             if request.url.starts_with("https://api.cursor.com")
                 && let Some(cursor) = cursor
@@ -2281,4 +2294,210 @@ fn a_stage_whose_files_match_the_lock_runs() {
     let (doc, _) = prepare_under_lock(&digest);
     assert_eq!(doc["next"], "agent");
     assert_eq!(doc["status"], "running");
+}
+
+fn managed_coder() -> &'static str {
+    r"---
+description: Implement the task.
+trigger: intake
+provider: claude-managed
+limits:
+  timeout: 15m
+  budget: 5usd
+outputs:
+  open-pr:
+    max: 1
+    draft: false
+approval:
+  after:
+    wait-for: pr-merged
+---
+Implement {{ item.key }}.
+"
+}
+
+struct ManagedRun {
+    res: RunOutput,
+    fake: FakeGitHub,
+    transport: Arc<StageTransport>,
+    temp: PathBuf,
+}
+
+fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) -> ManagedRun {
+    let fake = tasks::repository();
+    let pem = fake.register_app(
+        4242,
+        "acme-web-factory",
+        &[("contents", "write"), ("issues", "write")],
+    );
+    tasks::seed(
+        &fake,
+        &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+    );
+    if inventory {
+        let agent = managed.put_agent(json!({ "name": "mw-acme-web-coder" }));
+        let environment = managed.put_environment(json!({ "name": "mw-acme-web" }));
+        fake.put_inventory(
+            &json!({
+                "inventory_version": 1,
+                "factory": "acme-web",
+                "resources": [
+                    { "address": "claude-managed.agent.coder", "ownership": "owned", "id": agent },
+                    { "address": "claude-managed.environment.mw-acme-web", "ownership": "owned", "id": environment },
+                ],
+                "journal": null,
+            })
+            .to_string(),
+        );
+    }
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_managed(managed.clone());
+    let temp = root.join("runner-temp");
+    fs::create_dir_all(&temp).expect("runner temp");
+    let identity = temp.join("mw-anthropic-identity.jwt").display().to_string();
+    let env = vec![
+        ("MW_APP_ID", "4242".to_owned()),
+        ("MW_APP_PRIVATE_KEY", pem),
+        ("GITHUB_ACTIONS", "true".to_owned()),
+        ("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_test".to_owned()),
+        ("ANTHROPIC_ORGANIZATION_ID", "org-test".to_owned()),
+        ("ANTHROPIC_IDENTITY_TOKEN_FILE", identity),
+        ("ACTIONS_ID_TOKEN_REQUEST_URL", fake_managed::OIDC_URL.to_owned()),
+        (
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+            fake_managed::OIDC_REQUEST_TOKEN.to_owned(),
+        ),
+        ("RUNNER_TEMP", temp.display().to_string()),
+    ];
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &env,
+        1_796_172_000,
+    );
+    let res = run_stage(
+        root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "agent",
+        ],
+        &deps,
+    );
+    ManagedRun {
+        res,
+        fake,
+        transport,
+        temp,
+    }
+}
+
+#[test]
+fn a_managed_session_runs_with_workload_identity_and_its_message_becomes_the_result() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", managed_coder()),
+    ]);
+    let managed = FakeManagedAgents::new("unused-key").with_rule("fdrl_test");
+    managed.script(vec![
+        json!({ "type": "session.status_running" }),
+        json!({ "type": "agent.tool_use", "name": "bash", "input": { "command": "cargo test" } }),
+        json!({ "type": "agent.message", "content": [{ "type": "text", "text":
+            "Done.\n```json\n{\"outcome\":\"done\",\"summary\":\"Added it\",\"writes\":[{\"kind\":\"open-pr\",\"title\":\"Add it\",\"body\":\"Adds it\",\"files\":[{\"path\":\"src/it.rs\",\"text\":\"pub fn it() {}\\n\"}]}]}\n```" }] }),
+        json!({ "type": "session.status_idle", "stop_reason": { "type": "end_turn" } }),
+    ]);
+    let ran = run_managed_agent(&root, &managed, true);
+    assert_eq!(ran.res.code, 0, "{}", ran.res.err);
+
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "done");
+    let raw: Json =
+        serde_json::from_str(&fs::read_to_string(root.join(".mw/result/raw.json")).expect("raw"))
+            .expect("json");
+    assert_eq!(raw["writes"][0]["files"][0]["path"], "src/it.rs");
+
+    assert_eq!(managed.audiences(), ["https://api.anthropic.com"]);
+    let exchange = &managed.exchanges()[0];
+    assert_eq!(exchange["federation_rule_id"], "fdrl_test");
+    assert_eq!(exchange["organization_id"], "org-test");
+    let identity = ran.temp.join("mw-anthropic-identity.jwt");
+    assert_eq!(
+        fs::read_to_string(&identity).expect("identity file"),
+        fake_managed::IDENTITY_TOKEN
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&identity).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    let sessions = managed.sessions();
+    assert_eq!(sessions.len(), 1, "one session per run");
+    let session = &sessions[0];
+    let repository = &session["resources"][0];
+    assert_eq!(repository["type"], "github_repository");
+    assert_eq!(repository["url"], "https://github.com/acme/web");
+    let mounted = repository["authorization_token"].as_str().expect("token");
+    assert_eq!(mounted, fake_token(), "the token minted for the agent job");
+    let minted = ran.transport.token_requests.lock().expect("lock").clone();
+    assert_eq!(minted.len(), 1);
+    assert!(
+        minted[0].values().all(|level| level == "read"),
+        "the agent job's token is read-only: {minted:?}"
+    );
+    assert_eq!(session["budget"]["max_list_cost"]["amount"], "500");
+    assert_eq!(session["metadata"]["mw_stage"], "coder");
+    let prompt = session["initial_events"][0]["content"][0]["text"]
+        .as_str()
+        .expect("prompt");
+    assert!(prompt.starts_with("Implement #7."), "{prompt}");
+    assert!(prompt.contains("```json"), "the result instructions follow");
+
+    let id = "sesn_00000003";
+    assert!(managed.archived(id));
+    assert!(ran.res.err.contains(&format!("session: {id} started with workload identity federation")), "{}", ran.res.err);
+    assert!(ran.res.err.contains("tool: bash"), "{}", ran.res.err);
+    for secret in [fake_managed::ACCESS_TOKEN, fake_managed::IDENTITY_TOKEN, mounted] {
+        assert!(!ran.res.out.contains(secret) && !ran.res.err.contains(secret));
+    }
+
+    let record = tasks::record_of(&ran.fake).expect("record");
+    let stage = record.stages.get("coder").expect("stage");
+    assert_eq!(stage.provider.as_deref(), Some("claude-managed"));
+    assert_eq!(stage.run.as_deref(), Some(id));
+}
+
+#[test]
+fn a_managed_stage_without_an_applied_agent_says_to_run_apply() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", managed_coder()),
+    ]);
+    let managed = FakeManagedAgents::new("unused-key").with_rule("fdrl_test");
+    let ran = run_managed_agent(&root, &managed, false);
+    assert_ne!(ran.res.code, 0);
+    assert!(ran.res.err.contains("run `mw apply`"), "{}", ran.res.err);
+    assert!(managed.sessions().is_empty());
+}
+
+#[test]
+fn a_managed_session_that_reaches_its_budget_fails_with_the_budget_reason() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", managed_coder()),
+    ]);
+    let managed = FakeManagedAgents::new("unused-key").with_rule("fdrl_test");
+    managed.script(vec![json!({
+        "type": "session.status_idle",
+        "stop_reason": { "type": "budget_reached" },
+    })]);
+    let ran = run_managed_agent(&root, &managed, true);
+    assert_eq!(ran.res.code, 0, "{}", ran.res.err);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "failed");
+    assert_eq!(saved["failure_reason"], "budget");
 }

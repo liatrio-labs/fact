@@ -12,6 +12,7 @@ pub mod fixture;
 pub mod github;
 pub mod http;
 pub mod ids;
+pub mod managed;
 mod issues;
 mod secrets;
 
