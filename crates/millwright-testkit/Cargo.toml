@@ -13,7 +13,7 @@ publish = false
 [dependencies]
 millwright-adapters = { path = "../millwright-adapters" }
 millwright-diag = { path = "../millwright-diag" }
-millwright-run = { version = "0.0.26", path = "../millwright-run" }
+millwright-run = { version = "0.0.27", path = "../millwright-run" }
 aws-lc-rs = "1"
 base64 = "0.23"
 dryoc = { version = "2", default-features = false }
