@@ -14,11 +14,6 @@ const PREPARE_MINUTES: u32 = 5;
 const FINISH_MINUTES: u32 = 10;
 const AGENT_EXTRA_MINUTES: u32 = 5;
 
-/// The `GITHUB_TOKEN` scopes of every generated job. The setup action verifies the release
-/// attestation, which needs `attestations: read` when the release repository is private. The
-/// scope is read only, so it is safe on public repositories too.
-const READ_ONLY_TOKEN: [(&str, &str); 2] = [("attestations", "read"), ("contents", "read")];
-
 /// A string that is safe to put into a workflow.
 struct Value<'a>(&'a str);
 

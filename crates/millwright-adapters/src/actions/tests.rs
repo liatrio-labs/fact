@@ -165,7 +165,7 @@ fn write_access_to_attestations_is_reported() {
     workflows[0].jobs[0]
         .token
         .insert("attestations".to_owned(), "write".to_owned());
-    let found = excess(&workflows, &stages);
+    let found = excess(&workflows, &stages, false);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].scope, "attestations");
     assert_eq!(found[0].has, "write");

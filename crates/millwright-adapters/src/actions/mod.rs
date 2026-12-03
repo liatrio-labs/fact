@@ -264,7 +264,10 @@ pub(crate) fn job_permissions(
     if job_token {
         token_ceiling(kind, stage)
     } else {
-        BTreeMap::from([("contents".to_owned(), "read".to_owned())])
+        BTreeMap::from([
+            ("attestations".to_owned(), "read".to_owned()),
+            ("contents".to_owned(), "read".to_owned()),
+        ])
     }
 }
 
