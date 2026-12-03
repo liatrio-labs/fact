@@ -13,6 +13,7 @@ use crate::inherit::{EffectiveAgent, Layer, Plain, Setting, Value};
 use crate::node::Node;
 use crate::shape::key_range;
 use crate::source::Source;
+use crate::targets;
 
 /// How far a provider enforces a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,11 +158,33 @@ pub fn token_only(
     let mut findings = Vec::new();
     if let Some(factory) = factory {
         findings.extend(project_field(factory));
+        findings.extend(several_repositories(factory));
     }
     for (agent, settings) in agents.iter().zip(effective) {
         findings.extend(agent_needs(agent, factory, settings));
     }
     findings
+}
+
+fn several_repositories(factory: &FactoryFile) -> Option<Diagnostic> {
+    if targets::read(&factory.entries).len() < 2 {
+        return None;
+    }
+    let repos = factory
+        .section("repository")
+        .iter()
+        .find(|entry| entry.key.value == "repos")?;
+    Some(
+        factory
+            .source
+            .finding(
+                &codes::MW0416,
+                "`repository.repos` lists several repositories, and token-only mode works in one",
+                key_range(&factory.source, repos),
+            )
+            .note("the job's own `GITHUB_TOKEN` reads and writes only the repository that runs it, so the forwarding jobs cannot reach the home repository or the other targets")
+            .help("list one repository, or set `identities.github.kind: github-app`"),
+    )
 }
 
 fn project_field(factory: &FactoryFile) -> Option<Diagnostic> {
