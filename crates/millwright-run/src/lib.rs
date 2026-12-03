@@ -6,6 +6,7 @@
 //! tracker: the stage runner (slice 24) reads the current state, asks these functions what is
 //! legal, and writes the result.
 
+pub mod automation;
 pub mod comment;
 pub mod guard;
 pub mod limits;
