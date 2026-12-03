@@ -212,6 +212,10 @@ fn output_schema() -> String {
     .to_string()
 }
 
+pub(super) fn model_of(agent: &EffectiveAgent) -> Option<String> {
+    scalar_text(agent.get("model"))
+}
+
 fn scalar_text(setting: Option<&Setting>) -> Option<String> {
     match setting.map(|s| &s.value) {
         Some(Value::Plain(Plain::Text(text))) => Some(text.clone()),
