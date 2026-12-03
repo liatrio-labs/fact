@@ -41,7 +41,7 @@ workspace = true
 anstream = "1.0.0"
 clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
 terminal_size = "0.4"
-millwright-adapters = { path = "../millwright-adapters" }
+millwright-adapters = { version = "0.0.28", path = "../millwright-adapters" }
 millwright-run = { version = "0.0.28", path = "../millwright-run" }
 millwright-config = { version = "0.0.28", path = "../millwright-config" }
 millwright-diag = { version = "0.0.28", path = "../millwright-diag" }

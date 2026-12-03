@@ -1,0 +1,47 @@
+---
+source: crates/millwright-cli/tests/graph.rs
+expression: drawn
+---
+$ mw graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: `acme/web` is listed twice in `repository.repos`
+ --> .millwright/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/web]
+  |                     ^^^^^^^^
+  |
+  = help: remove the second entry
+  = help: for the long form, run `mw explain MW0424`
+
+$ mw graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: `acme/web` is listed twice in `repository.repos`
+ --> .millwright/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/web]
+  |                     ^^^^^^^^
+  |
+  = help: remove the second entry
+  = help: for the long form, run `mw explain MW0424`
+
+$ mw graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: `acme/web` is listed twice in `repository.repos`
+ --> .millwright/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/web]
+  |                     ^^^^^^^^
+  |
+  = help: remove the second entry
+  = help: for the long form, run `mw explain MW0424`
+
+$ mw graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: `acme/web` is listed twice in `repository.repos`
+ --> .millwright/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/web]
+  |                     ^^^^^^^^
+  |
+  = help: remove the second entry
+  = help: for the long form, run `mw explain MW0424`

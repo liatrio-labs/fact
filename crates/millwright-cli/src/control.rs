@@ -10,7 +10,7 @@ use std::io::Write;
 use millwright_adapters::issues::RecordState;
 use millwright_adapters::{ProviderError, RunCx, TaskId, TaskRecord};
 use millwright_diag::{Diagnostic, codes};
-use millwright_run::{Context, Incoming, Permission, decide};
+use millwright_run::{Context, Incoming, Permission, Target, decide};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
@@ -147,6 +147,7 @@ async fn act(facts: &Facts<'_>, id: &TaskId, verb: Verb) -> Result<Done, Provide
         rejected_routes: false,
         changes_routes: false,
         now: facts.now,
+        target: Target::Home,
     };
     let incoming = Incoming::Comment {
         by,

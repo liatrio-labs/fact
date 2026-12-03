@@ -411,7 +411,8 @@ Examples:
 const RUN_GROUP_EXAMPLES: &str = "\
 Examples:
   mw run stage coder --phase prepare
-  mw run signal";
+  mw run signal
+  mw run forward --home acme/factory";
 
 const RUN_STAGE_EXAMPLES: &str = "\
 Examples:
@@ -422,6 +423,11 @@ const RUN_SIGNAL_EXAMPLES: &str = "\
 Examples:
   mw run signal
   mw run signal --local --dry-run";
+
+const RUN_FORWARD_EXAMPLES: &str = "\
+Examples:
+  mw run forward --home acme/factory
+  mw run forward --home acme/factory --dry-run";
 
 const SELF_GROUP_EXAMPLES: &str = "\
 Examples:
@@ -929,6 +935,9 @@ pub(crate) enum RunCommand {
     /// Route an event from the tracker or code host.
     #[command(after_help = RUN_SIGNAL_EXAMPLES)]
     Signal(RunSignalArgs),
+    /// Tell the factory repository about a pull request event in a target repository.
+    #[command(after_help = RUN_FORWARD_EXAMPLES)]
+    Forward(RunForwardArgs),
 }
 
 impl RunCommand {
@@ -936,6 +945,7 @@ impl RunCommand {
         match self {
             Self::Stage(_) => "run stage",
             Self::Signal(_) => "run signal",
+            Self::Forward(_) => "run forward",
         }
     }
 }
@@ -969,6 +979,17 @@ pub(crate) struct RunSignalArgs {
     /// Print the number of the task that the event is about, and stop.
     #[arg(long)]
     pub(crate) resolve: bool,
+
+    #[command(flatten)]
+    pub(crate) run: RunModeArgs,
+}
+
+/// Flags of `mw run forward`.
+#[derive(Debug, Args)]
+pub(crate) struct RunForwardArgs {
+    /// The factory repository, as owner/name, that receives the event.
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub(crate) home: String,
 
     #[command(flatten)]
     pub(crate) run: RunModeArgs,

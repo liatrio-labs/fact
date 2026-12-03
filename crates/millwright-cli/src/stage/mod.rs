@@ -1,6 +1,7 @@
 //! `mw run stage <id>`: executes one job phase (`prepare`, `agent`, `collect`, `finish`) of one
 //! stage for one task (`docs/specs/0004-providers.md`, `docs/specs/0005-state-and-reconcile.md`).
 
+mod admit;
 mod cursor;
 mod hooks;
 mod prompt;
@@ -37,9 +38,7 @@ use millwright_config::plan::{AgentShape, FactoryShape};
 use millwright_config::policy::RepoName;
 use millwright_config::{Resolved, frontmatter};
 use millwright_diag::{Diagnostic, codes};
-use millwright_run::limits::{
-    FactoryLimits, FactoryUsage, RunLimits, Seconds, admit_run, enforce_run_limits,
-};
+use millwright_run::limits::{RunLimits, Seconds, enforce_run_limits};
 use millwright_run::outputs::{
     Item as OutputItem, Policy as OutputPolicy, check as check_outputs, parse as parse_result_doc,
     slug as output_slug,
@@ -845,15 +844,17 @@ async fn prepare_before_hooks(
     let steps = hooks::parse(ctx.effective, "before");
     let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
     let branch = branch_for_task(ctx.item, &item_meta.title, &intent);
-    let hook_out = match admit_factory_run(ctx.shape.max_runs_per_item, &intent) {
-        Err(summary) => hooks::HookRunOutcome {
-            passed: false,
-            failure_summary: Some(summary),
-            executed: 0,
-            masks: Vec::new(),
-        },
-        Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
-    };
+    let hook_out =
+        match admit::admit_factory_run(env.adapter, cx, ctx.shape, task_id, &intent, env.now).await
+        {
+            Err(summary) => hooks::HookRunOutcome {
+                passed: false,
+                failure_summary: Some(summary),
+                executed: 0,
+                masks: Vec::new(),
+            },
+            Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
+        };
     let (after_hooks, next) = complete_before_hooks(
         &intent,
         hook_out.passed,
@@ -897,22 +898,6 @@ async fn prepare_before_hooks(
         ignored: None,
         summary: Some(md),
     })
-}
-
-/// Refuses a run that the factory limits do not admit, with the summary that the stage records.
-fn admit_factory_run(max_runs_per_item: Option<u64>, record: &TaskRecord) -> Result<(), String> {
-    let limits = FactoryLimits {
-        max_items_in_flight: None,
-        max_runs_per_item,
-        // Day limits need the history of finished tasks, which the adapter does not list yet.
-        max_runs_per_day: None,
-        budget_per_day: None,
-    };
-    let usage = FactoryUsage {
-        runs_for_item: u64::from(record.agent_runs),
-        ..FactoryUsage::default()
-    };
-    admit_run(&limits, &usage).map_err(|stop| stop.summary(&limits))
 }
 
 /// Turns a run that spent more than its budget into a `budget` failure. The finish time is later

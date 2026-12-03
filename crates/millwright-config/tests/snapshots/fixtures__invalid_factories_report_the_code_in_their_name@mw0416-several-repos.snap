@@ -1,0 +1,13 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0416]: `repository.repos` lists several repositories, and token-only mode works in one
+ --> .millwright/agents/_factory.md:7:3
+  |
+7 |   repos: [acme/web, acme/api]
+  |   ^^^^^
+  |
+  = note: the job's own `GITHUB_TOKEN` reads and writes only the repository that runs it, so the forwarding jobs cannot reach the home repository or the other targets
+  = help: list one repository, or set `identities.github.kind: github-app`
+  = help: for the long form, run `mw explain MW0416`

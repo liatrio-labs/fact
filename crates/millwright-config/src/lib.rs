@@ -28,6 +28,7 @@ pub mod schema;
 mod semantics;
 pub mod shape;
 pub mod source;
+pub mod targets;
 pub mod trigger;
 
 pub use layers::{Report, Resolved, SourceFile, resolve, resolve_with, validate};

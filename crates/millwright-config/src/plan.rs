@@ -10,12 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::factory::FactoryFile;
-use crate::grammar::parse_duration;
+use crate::grammar::{Amount, parse_amount, parse_duration};
 use crate::graph::{Edge, Graph, State};
 use crate::identity::{IdentityShape, Needs, identity};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
 use crate::node::{Entry, Node};
 use crate::references::{RefKind, RefScope, references};
+use crate::targets;
 
 /// The branch template of an `open-pr` write that does not set `branch`.
 pub const DEFAULT_BRANCH: &str = "mw/{item.key}-{item.slug}";
@@ -24,8 +25,8 @@ pub const DEFAULT_BRANCH: &str = "mw/{item.key}-{item.slug}";
 /// (`docs/specs/0002-agent-files.md`, "Authority keys").
 pub const AUTHORITY_KEYS: &[&str] = &["outputs", "limits", "approval", "auth", "hooks"];
 
-const DEFAULT_INTAKE_LABEL: &str = "factory";
-const DEFAULT_LABEL_PREFIX: &str = "mw:";
+pub(crate) const DEFAULT_INTAKE_LABEL: &str = "factory";
+pub(crate) const DEFAULT_LABEL_PREFIX: &str = "mw:";
 
 /// Why the status labels exist. `mw plan` folds the creation of all of them into one line.
 pub const WHY_STATUS: &str = "task status";
@@ -76,6 +77,9 @@ pub enum LabelRole {
     Status(&'static str),
     /// A label that an agent file names: an output allowlist, a hook, or an approval signal.
     Referenced,
+    /// The task targets this repository (`owner/name`). Only a factory repository with more than
+    /// one target has these.
+    Target(String),
 }
 
 /// A label that the files imply.
@@ -239,6 +243,12 @@ pub struct FactoryShape {
     pub max_items_in_flight: Option<u64>,
     /// `limits.max-runs-per-item`: agent runs for one task, or `None` for no limit.
     pub max_runs_per_item: Option<u64>,
+    /// `limits.max-runs-per-day`: agent runs across the factory in 24 hours, or `None` for no
+    /// limit.
+    pub max_runs_per_day: Option<u64>,
+    /// `limits.budget-per-day`: reported spend across the factory in 24 hours, or `None` for no
+    /// limit.
+    pub budget_per_day: Option<Amount>,
     /// `events.runner`: the `runs-on` labels of generated jobs.
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
@@ -249,6 +259,12 @@ pub struct FactoryShape {
     pub identity: IdentityShape,
     /// What the factory needs from its GitHub App, by permission scope.
     pub app_permissions: BTreeMap<String, String>,
+    /// `repository.repos`: the target repositories of a factory repository, as `owner/name`.
+    /// Empty for a factory that works on its home repository alone.
+    pub repos: Vec<String>,
+    /// Whether each target gets a forwarding workflow: a factory repository with
+    /// `events.forward` not set to `false`.
+    pub forwards: bool,
 }
 
 /// A secret that agent files refer to as `{ secret: NAME }`.
@@ -302,6 +318,8 @@ pub fn shape(
         Some("project-field") => StageMarker::ProjectField,
         _ => StageMarker::Label,
     };
+    let repos = targets::read(entries);
+    let forwards = !repos.is_empty() && flag_or(entries, &["events", "forward"], true);
     let order = flow_order(agents, graph);
     let ordered: Vec<&EffectiveAgent> = order
         .iter()
@@ -320,6 +338,15 @@ pub fn shape(
             LabelRole::Queued,
             "queued tasks",
         );
+    }
+    if repos.len() > 1 {
+        for repo in &repos {
+            labels.add(
+                &format!("{label_prefix}repo:{}", repo_name(repo)),
+                LabelRole::Target(repo.clone()),
+                "target repository",
+            );
+        }
     }
     for status in STATUSES {
         labels.add(
@@ -352,15 +379,15 @@ pub fn shape(
             .collect(),
         max_items_in_flight: max_items_in_flight(entries),
         max_runs_per_item: max_runs_per_item(entries),
+        max_runs_per_day: Some(max_runs_per_day(entries)),
+        budget_per_day: budget_per_day(entries),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
         identity: identity(entries, text_in(entries, &["name"]).as_deref()),
-        app_permissions: app_permissions(
-            &ordered,
-            stage_marker,
-            flag_in(entries, &["events", "forward"]),
-        ),
+        app_permissions: app_permissions(&ordered, stage_marker, forwards),
+        repos,
+        forwards,
     }
 }
 
@@ -404,18 +431,24 @@ fn reads_ci_logs(agent: &EffectiveAgent) -> bool {
     )
 }
 
-fn flag_in(entries: &[Entry], path: &[&str]) -> bool {
+fn flag_or(entries: &[Entry], path: &[&str], default: bool) -> bool {
     let Some((first, rest)) = path.split_first() else {
-        return false;
+        return default;
     };
     let Some(entry) = entries.iter().find(|entry| entry.key.value == *first) else {
-        return false;
+        return default;
     };
     match (&entry.value.value, rest.is_empty()) {
         (Node::Other(serde_json::Value::Bool(flag)), true) => *flag,
-        (Node::Map(inner), false) => flag_in(inner, rest),
-        _ => false,
+        (Node::Map(inner), false) => flag_or(inner, rest, default),
+        _ => default,
     }
+}
+
+/// The part of `owner/name` after the slash, which names the target in a label.
+#[must_use]
+pub fn repo_name(repo: &str) -> &str {
+    repo.split_once('/').map_or(repo, |(_, name)| name)
 }
 
 fn secret_needs(agents: &[&EffectiveAgent]) -> Vec<SecretNeed> {
@@ -734,6 +767,20 @@ fn max_runs_per_item(entries: &[Entry]) -> Option<u64> {
     }
     let number = number_in(entries, &["limits", "max-runs-per-item"]);
     Some(number.unwrap_or(DEFAULT_MAX_RUNS_PER_ITEM))
+}
+
+const DEFAULT_MAX_RUNS_PER_DAY: u64 = 50;
+
+/// `limits.max-runs-per-day`: the built-in 50 when unset.
+fn max_runs_per_day(entries: &[Entry]) -> u64 {
+    number_in(entries, &["limits", "max-runs-per-day"]).unwrap_or(DEFAULT_MAX_RUNS_PER_DAY)
+}
+
+/// `limits.budget-per-day`: no limit when unset or `none`. A text that is not an amount is a
+/// finding of `mw validate`, so it reads as no limit here.
+fn budget_per_day(entries: &[Entry]) -> Option<Amount> {
+    let text = text_in(entries, &["limits", "budget-per-day"])?;
+    parse_amount(&text).ok()
 }
 
 fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
@@ -1176,7 +1223,7 @@ fn plain_texts(plain: &Plain) -> Vec<String> {
 }
 
 /// The text at a path of keys in `_factory.md`.
-fn text_in(entries: &[Entry], path: &[&str]) -> Option<String> {
+pub(crate) fn text_in(entries: &[Entry], path: &[&str]) -> Option<String> {
     let (first, rest) = path.split_first()?;
     let entry = entries.iter().find(|entry| entry.key.value == *first)?;
     match (&entry.value.value, rest.is_empty()) {
@@ -1468,6 +1515,25 @@ mod tests {
     }
 
     #[test]
+    fn factory_day_limits_default_to_fifty_runs_and_no_budget() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.max_runs_per_day, Some(50));
+        assert_eq!(shape.budget_per_day, None);
+    }
+
+    #[test]
+    fn the_factory_file_sets_the_day_limits() {
+        let factory = "---\nversion: 1\nname: acme\nlimits:\n  max-runs-per-day: 8\n  budget-per-day: 12usd\n---\nShared.\n";
+        let shape = shape_of(&[("_factory.md", factory), ("planner.md", PLANNER)]);
+        assert_eq!(shape.max_runs_per_day, Some(8));
+        assert_eq!(shape.budget_per_day, Some(Amount::from_cents(1200)));
+    }
+
+    #[test]
     fn authority_changes_name_the_key_and_both_values() {
         let before = shape_of(&[
             ("planner.md", PLANNER),
@@ -1640,11 +1706,50 @@ mod tests {
 
     #[test]
     fn forwarding_signals_needs_write_access_to_actions() {
-        let factory = "---\nversion: 1\nname: acme\nevents:\n  forward: true\n---\nShared.\n";
+        let factory = "---\nversion: 1\nname: acme\nrepository:\n  repos: [acme/web, acme/api]\nevents:\n  forward: true\n---\nShared.\n";
         insta::assert_snapshot!(
             "app_permissions_forwarding",
             permissions_of(&[("_factory.md", factory), ("solo.md", SOLO)])
         );
+    }
+
+    #[test]
+    fn forwarding_is_on_by_default_in_a_factory_repository_and_never_in_the_default_layout() {
+        let layout = |repository: &str, events: &str| {
+            let factory =
+                format!("---\nversion: 1\nname: acme\n{repository}{events}---\nShared.\n");
+            shape_of(&[("_factory.md", &factory), ("solo.md", SOLO)])
+        };
+        let repos = "repository:\n  repos: [acme/web, acme/api]\n";
+        assert!(layout(repos, "").forwards);
+        assert!(layout(repos, "events:\n  forward: true\n").forwards);
+        assert!(!layout(repos, "events:\n  forward: false\n").forwards);
+        assert!(!layout("", "").forwards);
+        assert!(!layout("", "events:\n  forward: true\n").forwards);
+        assert_eq!(
+            layout(repos, "events:\n  forward: false\n").app_permissions,
+            layout("", "").app_permissions
+        );
+    }
+
+    #[test]
+    fn a_task_target_label_exists_only_with_more_than_one_target() {
+        let labels = |repos: &str| {
+            let factory = format!(
+                "---\nversion: 1\nname: acme\nrepository:\n  repos: {repos}\n---\nShared.\n"
+            );
+            shape_of(&[("_factory.md", &factory), ("solo.md", SOLO)])
+                .labels
+                .into_iter()
+                .filter(|label| matches!(label.role, LabelRole::Target(_)))
+                .map(|label| label.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels("[acme/web, acme/api]"),
+            ["mw:repo:web", "mw:repo:api"]
+        );
+        assert_eq!(labels("[acme/web]"), [] as [String; 0]);
     }
 
     #[test]

@@ -116,7 +116,7 @@ fn versionless(text: &str) -> String {
     // release.
     for change in document["changes"].as_array_mut().into_iter().flatten() {
         let workflow = change["address"].as_str().is_some_and(|address| {
-            address.starts_with("github-actions.") || address.starts_with("millwright.lock.")
+            address.starts_with("github-actions") || address.starts_with("millwright.lock.")
         });
         if workflow {
             for field in change["fields"].as_array_mut().into_iter().flatten() {
@@ -800,5 +800,72 @@ mod pull_request_setting {
         let github = repo();
         let (_, out, _) = against(&github, "factory", &[]);
         assert!(!out.contains("create-pull-requests"), "{out}");
+    }
+}
+
+mod targets {
+    use millwright_testkit::github::FakeOrganization;
+
+    use super::*;
+
+    fn organization() -> (FakeGitHub, FakeGitHub, FakeGitHub, Arc<dyn HttpTransport>) {
+        let home = repo();
+        for name in ["MW_ANTHROPIC_API_KEY", "MW_CURSOR_API_KEY"] {
+            home.put_secret(name, "a value");
+        }
+        let api = FakeGitHub::new("acme", "api");
+        let docs = FakeGitHub::new("acme", "docs");
+        let transport: Arc<dyn HttpTransport> = Arc::new(FakeOrganization::new(vec![
+            home.clone(),
+            api.clone(),
+            docs.clone(),
+        ]));
+        (home, api, docs, transport)
+    }
+
+    fn against(transport: &Arc<dyn HttpTransport>, args: &[&str]) -> (u8, String, String) {
+        plan(
+            args,
+            "targets",
+            &crate::testing::deps(true, Some(Arc::clone(transport))),
+        )
+    }
+
+    #[test]
+    fn each_target_gets_a_section_that_creates_its_forwarding_workflow() {
+        let (_, _, _, transport) = organization();
+        let (code, out, err) = against(&transport, &["--exit-code"]);
+        assert_eq!(code, 8, "{out}{err}");
+        assert!(
+            out.contains("  Repository acme/api (apply opens a pull request there; a human merges it)\n  + create   workflow mw-forward"),
+            "{out}"
+        );
+        insta::assert_snapshot!("targets_human", out);
+        assert!(out.contains("  Repository acme/docs ("), "{out}");
+        assert!(out.contains("mw:repo:api"), "{out}");
+        assert!(out.contains("mw:repo:docs"), "{out}");
+    }
+
+    #[test]
+    fn json_addresses_a_target_resource_with_its_repository() {
+        let (_, _, _, transport) = organization();
+        let (code, out, err) = against(&transport, &["--format", "json"]);
+        assert_eq!(code, 0, "{out}{err}");
+        insta::assert_snapshot!("targets_json", versionless(&out));
+        let document: serde_json::Value = serde_json::from_str(&out).expect("stdout is JSON");
+        let addresses: Vec<&str> = document["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|change| change["address"].as_str())
+            .filter(|address| address.contains('['))
+            .collect();
+        assert_eq!(
+            addresses,
+            [
+                "github-actions[acme/api].workflow.mw-forward",
+                "github-actions[acme/docs].workflow.mw-forward"
+            ]
+        );
     }
 }

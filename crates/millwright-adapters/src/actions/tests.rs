@@ -436,3 +436,73 @@ fn hook_variables_reach_only_the_job_that_runs_the_hook() {
     assert!(preflight < agent_at, "the prepare variable is in prepare");
     assert!(notify > finish_at, "the finish variable is in finish");
 }
+
+#[test]
+fn the_forwarding_workflow_is_the_same_bytes_every_time_and_holds_no_token() {
+    let first = generate_forward(&spec(), "acme/factory").expect("generates");
+    assert_eq!(
+        first,
+        generate_forward(&spec(), "acme/factory").expect("generates")
+    );
+    assert_eq!(first.name, "mw-forward");
+    assert_eq!(first.path, ".github/workflows/mw-forward.yml");
+    assert_eq!(first.jobs.len(), 1);
+    assert!(first.jobs[0].token.is_empty());
+    assert!(first.text.contains("permissions: {}"));
+    assert!(!first.text.contains("actions/checkout"));
+    assert!(first.text.contains("mw run forward --home acme/factory"));
+    insta::assert_snapshot!("forward_workflow", first.text);
+}
+
+#[test]
+fn a_forwarding_job_never_exceeds_the_token_ceiling() {
+    let forward = generate_forward(&spec(), "acme/factory").expect("generates");
+    assert_eq!(excess(&[forward], &[], spec().job_token), []);
+}
+
+#[test]
+fn the_home_repository_goes_into_the_workflow_only_when_it_is_a_plain_name() {
+    for bad in [
+        "",
+        "acme",
+        "acme/",
+        "/factory",
+        "a/b c",
+        "a/b;rm",
+        "a/${{ x }}",
+        "a/b/c",
+    ] {
+        assert!(
+            generate_forward(&spec(), bad).is_err(),
+            "{bad:?} must not reach a script"
+        );
+    }
+    assert!(generate_forward(&spec(), "acme/factory.v2_x-1").is_ok());
+}
+
+#[test]
+fn a_changed_home_repository_is_an_update_of_the_forwarding_file_and_not_an_adoption() {
+    let wanted = [generate_forward(&spec(), "acme/factory").expect("generates")];
+    let moved = generate_forward(&spec(), "acme/home").expect("generates");
+    let plan = compare("acme-web", &wanted, &[file(&moved)]);
+    assert_eq!(plan.changes.len(), 1);
+    assert_eq!(plan.changes[0].action, Action::Update);
+    assert_eq!(plan.not_managed, Vec::new());
+}
+
+#[test]
+fn an_unreadable_target_is_blocked_whether_or_not_forwarding_is_wanted() {
+    let target = target::Target {
+        repository: "acme/api".to_owned(),
+        read: target::Read::Unreadable {
+            reason: "no access".to_owned(),
+        },
+    };
+    let wanted = generate_forward(&spec(), "acme/factory").expect("generates");
+    for wanted in [Some(&wanted), None] {
+        let plan = target::plan("acme-web", &target, wanted);
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(plan.changes[0].action, Action::Blocked);
+        assert!(plan.changes[0].why[0].contains("acme/api cannot be read: no access"));
+    }
+}

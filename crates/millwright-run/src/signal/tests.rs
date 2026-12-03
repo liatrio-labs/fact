@@ -25,6 +25,7 @@ fn cx(gate: Option<&Gate>) -> Context<'_> {
         rejected_routes: false,
         changes_routes: false,
         now: 1_796_000_000,
+        target: Target::Home,
     }
 }
 
@@ -117,6 +118,79 @@ fn intake_at_capacity_queues() {
     assert_eq!(d.record.expect("record").status, Status::Queued);
     assert!(!d.retrigger);
     assert!(d.replies[0].contains("queued"));
+}
+
+fn target_of(record: &TaskRecord) -> Option<&str> {
+    record.target.as_deref()
+}
+
+#[test]
+fn intake_for_one_repository_records_it() {
+    let mut context = cx(None);
+    context.target = Target::One("acme/api");
+    let d = decide(None, &Incoming::Intake { by: writer() }, &context);
+    let record = d.record.expect("a record");
+    assert_eq!(target_of(&record), Some("acme/api"));
+    assert_eq!(record.status, Status::Running);
+    assert!(d.retrigger);
+}
+
+#[test]
+fn intake_without_a_repository_waits_and_lists_the_choices() {
+    let choices = ["mw:repo:api".to_owned(), "mw:repo:docs".to_owned()];
+    let mut context = cx(None);
+    context.target = Target::Missing(&choices);
+    let d = decide(None, &Incoming::Intake { by: writer() }, &context);
+    let record = d.record.expect("a record");
+    assert_eq!((record.status, target_of(&record)), (Status::Waiting, None));
+    assert!(!d.retrigger);
+    assert!(d.replies[0].contains("`mw:repo:api`") && d.replies[0].contains("`mw:repo:docs`"));
+}
+
+fn without_repository() -> TaskRecord {
+    let mut record = TaskRecord::new("acme", "acme/app#7", "planner");
+    record.status = Status::Waiting;
+    record
+}
+
+fn chosen(by: Person) -> Incoming {
+    Incoming::Target {
+        by,
+        repository: "acme/docs".to_owned(),
+    }
+}
+
+#[test]
+fn a_writer_who_chooses_the_repository_starts_the_task() {
+    let record = without_repository();
+    let d = decide(Some(&record), &chosen(writer()), &cx(None));
+    let next = d.record.expect("a record");
+    assert_eq!(target_of(&next), Some("acme/docs"));
+    assert_eq!(next.status, Status::Running);
+    assert!(d.retrigger);
+}
+
+#[test]
+fn the_choice_of_a_repository_below_write_is_refused() {
+    let record = without_repository();
+    let d = decide(
+        Some(&record),
+        &chosen(person("rae", Permission::Read)),
+        &cx(None),
+    );
+    assert!(d.record.is_none());
+    assert!(d.replies[0].contains("@rae needs write access"));
+}
+
+#[test]
+fn the_choice_of_a_repository_changes_nothing_when_one_is_set_or_the_task_runs() {
+    let mut set = without_repository();
+    set.target = Some("acme/api".to_owned());
+    let running = TaskRecord::new("acme", "acme/app#7", "planner");
+    for record in [&set, &running] {
+        let d = decide(Some(record), &chosen(writer()), &cx(None));
+        assert!(d.record.is_none() && d.replies.is_empty() && d.ignored.is_some());
+    }
 }
 
 #[test]

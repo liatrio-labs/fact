@@ -21,6 +21,7 @@ use millwright_adapters::plan::{Action, Address, Desired, labels};
 use millwright_adapters::pull::{self, FileChange};
 use millwright_config::Resolved;
 use millwright_config::plan::FactoryShape;
+use millwright_config::policy::RepoName;
 use millwright_diag::{Diagnostic, codes};
 
 use self::document::ApplyDocument;
@@ -75,7 +76,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         let local = if args.skip_local {
             Local::none()
         } else {
-            match workflows::prepare(found, shape, repo.name()) {
+            match workflows::prepare(found, shape, &repo) {
                 Ok(local) => local,
                 Err(diagnostics) => {
                     for diagnostic in &diagnostics {
@@ -117,7 +118,7 @@ struct Session<'a> {
     deps: &'a AuthDeps,
     found: &'a Discovered,
     resolved: &'a Resolved,
-    repo: &'a millwright_config::policy::RepoName,
+    repo: &'a RepoName,
     shape: &'a FactoryShape,
     graph: &'a millwright_config::graph::Graph,
     local: Local,
@@ -322,6 +323,7 @@ impl Session<'_> {
             false,
             app_check.as_ref(),
             plan::needs_pull_request_setting(self.shape),
+            &self.shape.repos,
         );
         for line in client.traces() {
             output.hint(&line);
@@ -523,12 +525,17 @@ impl Session<'_> {
     ) -> u8 {
         let started = self.deps.clock.now();
         let apply_id = clock::apply_id(now, &self.repo.to_string());
+        let (targets, steps): (Vec<Step>, Vec<Step>) = steps
+            .iter()
+            .cloned()
+            .partition(|step| step.change.address.repository().is_some());
         let (files, labels): (Vec<Step>, Vec<Step>) = steps
             .iter()
             .cloned()
             .partition(|step| is_file(&step.change.address));
         let width = steps
             .iter()
+            .chain(&targets)
             .map(|step| step.change.address.short().len())
             .max()
             .unwrap_or(0);
@@ -544,6 +551,12 @@ impl Session<'_> {
         }
         if !files.is_empty() {
             match self.write_files(client, &files, width, output) {
+                Ok(done) => reports.extend(done),
+                Err(code) => return code,
+            }
+        }
+        if !targets.is_empty() {
+            match self.write_targets(client, &targets, width, output) {
                 Ok(done) => reports.extend(done),
                 Err(code) => return code,
             }
@@ -715,6 +728,86 @@ impl Session<'_> {
         Ok(reports)
     }
 
+    /// Opens one pull request in each target repository that needs its forwarding workflow
+    /// written or removed. A target has no working tree, and the credential of the factory never
+    /// pushes to a default branch, so a human merges each pull request.
+    fn write_targets<O: Write, E: Write>(
+        &self,
+        client: Option<&GitHubClient>,
+        steps: &[Step],
+        width: usize,
+        output: &mut Output<O, E>,
+    ) -> Result<Vec<StepReport>, u8> {
+        let mut reports = Vec::new();
+        let mut repositories: Vec<&str> = Vec::new();
+        for step in steps {
+            if let Some(repository) = step.change.address.repository()
+                && !repositories.contains(&repository)
+            {
+                repositories.push(repository);
+            }
+        }
+        for repository in repositories {
+            let own: Vec<&Step> = steps
+                .iter()
+                .filter(|step| step.change.address.repository() == Some(repository))
+                .collect();
+            let mut jobs: Vec<&Step> = Vec::new();
+            for step in own {
+                let skipped = match step.change.action {
+                    Action::Adopt if !step.adopt => Some(Outcome::Skipped(
+                        "not written by mw; use --adopt to replace it".to_owned(),
+                    )),
+                    Action::Blocked | Action::Manual => Some(Outcome::Blocked(
+                        "cannot be read; `mw plan` says why".to_owned(),
+                    )),
+                    _ => None,
+                };
+                let Some(outcome) = skipped else {
+                    jobs.push(step);
+                    continue;
+                };
+                let report = StepReport {
+                    address: step.change.address.clone(),
+                    action: step.change.action,
+                    outcome,
+                };
+                self.show(&report, width, output);
+                reports.push(report);
+            }
+            if jobs.is_empty() {
+                continue;
+            }
+            let Some(client) = client else {
+                return Err(RUNTIME);
+            };
+            let files: Vec<FileChange> = jobs
+                .iter()
+                .map(|step| FileChange {
+                    path: Self::path_of(&step.change.address),
+                    text: match step.change.action {
+                        Action::Delete => None,
+                        _ => self.local.forward.as_ref().map(|flow| flow.text.clone()),
+                    },
+                })
+                .collect();
+            let Some(name) = RepoName::parse(repository) else {
+                continue;
+            };
+            let place = Self::open_pull_request_in(client, &name, &files, output)?;
+            for step in jobs {
+                let report = StepReport {
+                    address: step.change.address.clone(),
+                    action: step.change.action,
+                    outcome: Outcome::Done(place.clone()),
+                };
+                self.show(&report, width, output);
+                reports.push(report);
+            }
+        }
+        Ok(reports)
+    }
+
     fn warn_of_moved_tags<O: Write, E: Write>(
         client: &GitHubClient,
         workflows: &[actions::Workflow],
@@ -757,10 +850,19 @@ impl Session<'_> {
         files: &[FileChange],
         output: &mut Output<O, E>,
     ) -> Result<String, u8> {
+        Self::open_pull_request_in(client, self.repo, files, output)
+    }
+
+    fn open_pull_request_in<O: Write, E: Write>(
+        client: &GitHubClient,
+        repo: &RepoName,
+        files: &[FileChange],
+        output: &mut Output<O, E>,
+    ) -> Result<String, u8> {
         let branch = deploy_branch(files);
         let title = "chore: update millwright workflows";
         let mut body = String::from(
-            "These files are generated by `mw apply --pr` from the factory files. Do not edit them; change the factory files and run `mw apply` again.\n\n",
+            "These files are generated by `mw apply` from the factory files. Do not edit them; change the factory files and run `mw apply` again.\n\n",
         );
         for file in files {
             let verb = if file.text.is_some() {
@@ -772,8 +874,8 @@ impl Session<'_> {
         }
         let opened = block_on(pull::open(
             client,
-            self.repo.owner(),
-            self.repo.name(),
+            repo.owner(),
+            repo.name(),
             &branch,
             files,
             title,
@@ -874,7 +976,14 @@ fn line(report: &StepReport, width: usize) -> String {
         (Outcome::Skipped(why), action) => ("–", skipped_verb(action), why.as_str()),
         (Outcome::Blocked(why), _) => ("!", "blocked", why.as_str()),
     };
-    let name = format!("{} {}", report.address.kind(), report.address.name());
+    let name = match report.address.repository() {
+        Some(repository) => format!(
+            "{} {} in {repository}",
+            report.address.kind(),
+            report.address.name()
+        ),
+        None => format!("{} {}", report.address.kind(), report.address.name()),
+    };
     if detail.is_empty() {
         format!("  {mark} {verb:<8} {name}")
     } else {

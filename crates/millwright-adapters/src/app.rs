@@ -34,7 +34,7 @@ pub const KIND: &str = "app";
 
 /// The static page of the millwright site. It builds the form that GitHub needs and, as the
 /// redirect target, shows the code that GitHub returns. The same file is what `--html` writes.
-pub const PAGE: &str = include_str!("../../../site/app/index.html");
+pub const PAGE: &str = include_str!("../assets/app/index.html");
 /// Where the site publishes [`PAGE`].
 pub const PAGE_URL: &str = "https://liatrio-labs.github.io/millwright/app/";
 

@@ -206,6 +206,12 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+      - name: Verify the attestations before the release is created
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.verify-tag.outputs.tag }}
+        run: .github/scripts/verify-artifacts.sh dist "$REPOSITORY" "$TAG"
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

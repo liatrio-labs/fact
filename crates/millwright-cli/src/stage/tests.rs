@@ -14,17 +14,19 @@ use millwright_adapters::github::DEFAULT_GITHUB_API_URL;
 use millwright_adapters::http::{
     BoxFuture, HttpRequest, HttpResponse, HttpTransport, Method, TransportError, ZeroJitter,
 };
-use millwright_run::limits::RunLimits;
+use millwright_run::limits::{FactoryLimits, RunLimits};
 use millwright_run::phase::Phase as RunPhase;
 use millwright_run::record::WriteRecord;
 use millwright_run::stage::AgentResult;
+use millwright_run::time::format_utc;
 use millwright_run::{Status, TaskRecord};
 use millwright_testkit::SyncClock;
 use millwright_testkit::cursor::FakeCursor;
 use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value as Json, json};
 
-use super::{admit_factory_run, apply_spend_limit};
+use super::admit::{admit, admit_factory_run};
+use super::apply_spend_limit;
 use crate::auth::AuthDeps;
 use crate::cli::{Cli, Command, RunCommand};
 use crate::output::Output;
@@ -1364,17 +1366,234 @@ fn finish_resumed_in_hooks_after_does_not_apply_the_outputs_again() {
     assert!(!fake.issue_labels(7).contains("ready-for-review"));
 }
 
+const ADMIT_NOW: u64 = 1_796_172_012;
+
+fn no_factory_limits() -> FactoryLimits {
+    FactoryLimits {
+        max_items_in_flight: None,
+        max_runs_per_item: None,
+        max_runs_per_day: None,
+        budget_per_day: None,
+    }
+}
+
+/// A record of task `number` whose agent started once for each of `runs_ago` seconds before now.
+fn task_with_runs(number: u64, status: Status, runs_ago: &[u64], cost: f64) -> TaskRecord {
+    let mut record = TaskRecord::new("acme-web", &format!("acme/web#{number}"), "coder");
+    record.status = status;
+    for ago in runs_ago {
+        record.log(&format_utc(ADMIT_NOW - ago), "agent_started", "");
+    }
+    record.agent_runs = u32::try_from(runs_ago.len()).unwrap_or(u32::MAX);
+    record.cost_usd_today = cost;
+    record
+}
+
+fn shape_with_limits(lines: &str) -> millwright_config::plan::FactoryShape {
+    use millwright_config::layers::{SourceFile, resolve};
+    let factory = format!("---\nversion: 1\nname: acme\nlimits:\n{lines}---\nShared.\n");
+    let solo = "---\ndescription: Answer.\nprovider: claude-code-action\ntrigger: intake\ntools: [Read]\noutputs:\n  comment: { max: 1 }\n---\nGo.\n";
+    let files: Vec<SourceFile> = [("_factory.md", factory.as_str()), ("solo.md", solo)]
+        .iter()
+        .map(|(name, text)| SourceFile {
+            path: format!(".millwright/agents/{name}"),
+            text: (*text).to_owned(),
+        })
+        .collect();
+    let resolved = resolve(&files);
+    resolved.shape.unwrap_or_else(|| {
+        panic!(
+            "no shape: {:?}",
+            resolved
+                .report
+                .findings
+                .iter()
+                .map(|finding| finding.summary().to_owned())
+                .collect::<Vec<_>>()
+        )
+    })
+}
+
+fn issues_over(transport: Arc<dyn HttpTransport>) -> millwright_adapters::issues::GitHubIssues {
+    let client = millwright_adapters::github::GitHubClient::with_transport(
+        millwright_adapters::secret::SecretString::new(fake_token()),
+        transport,
+    );
+    millwright_adapters::issues::GitHubIssues::new(client, "acme", "web", tasks::BOT)
+}
+
+fn seed_day(fake: &FakeGitHub) {
+    let seeded = [
+        task_with_runs(8, Status::Running, &[1_200, 900], 0.0),
+        task_with_runs(9, Status::Done, &[7_200, 3_600], 0.0),
+        task_with_runs(10, Status::Done, &[90_000, 100_000], 0.0),
+    ];
+    for (number, record) in (8..).zip(&seeded) {
+        fake.put_issue(number, "A task");
+        tasks::seed_task(fake, number, record);
+    }
+}
+
+fn admit_on(
+    adapter: &millwright_adapters::issues::GitHubIssues,
+    shape: &millwright_config::plan::FactoryShape,
+    record: &TaskRecord,
+) -> Result<(), String> {
+    millwright_adapters::http::block_on(admit_factory_run(
+        adapter,
+        &millwright_adapters::RunCx::factory(),
+        shape,
+        &millwright_adapters::TaskId::new("7"),
+        record,
+        ADMIT_NOW,
+    ))
+    .expect("runtime")
+}
+
 #[test]
 fn factory_admits_a_run_until_the_item_reaches_max_runs_per_item() {
+    let limits = FactoryLimits {
+        max_runs_per_item: Some(10),
+        ..no_factory_limits()
+    };
     let mut record = TaskRecord::new("acme-web", "38", "coder");
     record.agent_runs = 9;
-    assert!(admit_factory_run(Some(10), &record).is_ok());
+    assert!(admit(&limits, &record, &[], ADMIT_NOW).is_ok());
 
     record.agent_runs = 10;
-    let refused = admit_factory_run(Some(10), &record).expect_err("refused");
+    let refused = admit(&limits, &record, &[], ADMIT_NOW).expect_err("refused");
     assert_eq!(refused, "limit max-runs-per-item (10)");
 
-    assert!(admit_factory_run(None, &record).is_ok());
+    let unlimited = FactoryLimits {
+        max_runs_per_item: None,
+        ..limits
+    };
+    assert!(admit(&unlimited, &record, &[], ADMIT_NOW).is_ok());
+}
+
+#[test]
+fn the_day_limit_counts_the_runs_of_every_task_in_the_last_24_hours() {
+    let current = task_with_runs(7, Status::Running, &[600], 0.0);
+    let history = [
+        task_with_runs(8, Status::Running, &[1_200, 900], 0.0),
+        task_with_runs(9, Status::Done, &[7_200, 3_600], 0.0),
+        task_with_runs(10, Status::Done, &[90_000, 100_000], 0.0),
+    ];
+    let five = FactoryLimits {
+        max_runs_per_day: Some(5),
+        ..no_factory_limits()
+    };
+    let refused = admit(&five, &current, &history, ADMIT_NOW).expect_err("refused");
+    assert_eq!(refused, "limit max-runs-per-day (5)");
+
+    let six = FactoryLimits {
+        max_runs_per_day: Some(6),
+        ..no_factory_limits()
+    };
+    assert!(admit(&six, &current, &history, ADMIT_NOW).is_ok());
+}
+
+#[test]
+fn the_daily_budget_adds_up_the_spend_that_tasks_reported_today() {
+    let current = task_with_runs(7, Status::Running, &[600], 1.5);
+    let history = [
+        task_with_runs(8, Status::Running, &[1_200], 2.0),
+        task_with_runs(9, Status::Done, &[3_600], 1.5),
+        task_with_runs(10, Status::Done, &[90_000], 100.0),
+    ];
+    let five_dollars = FactoryLimits {
+        budget_per_day: Some(millwright_config::grammar::Amount::from_cents(500)),
+        ..no_factory_limits()
+    };
+    let refused = admit(&five_dollars, &current, &history, ADMIT_NOW).expect_err("refused");
+    assert_eq!(refused, "limit budget-per-day (5usd)");
+
+    let more = FactoryLimits {
+        budget_per_day: Some(millwright_config::grammar::Amount::from_cents(501)),
+        ..no_factory_limits()
+    };
+    assert!(admit(&more, &current, &history, ADMIT_NOW).is_ok());
+}
+
+#[test]
+fn the_run_history_comes_from_tasks_in_flight_and_tasks_done_in_the_last_day() {
+    let fake = tasks::repository();
+    seed_day(&fake);
+    let adapter = issues_over(Arc::new(fake.clone()));
+    let current = task_with_runs(7, Status::Running, &[600], 0.0);
+
+    let refused = admit_on(
+        &adapter,
+        &shape_with_limits("  max-runs-per-day: 5\n"),
+        &current,
+    )
+    .expect_err("one run over");
+    assert_eq!(refused, "limit max-runs-per-day (5)");
+
+    assert!(
+        admit_on(
+            &adapter,
+            &shape_with_limits("  max-runs-per-day: 6\n"),
+            &current
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_history_is_not_read_when_no_day_limit_is_set() {
+    let fake = tasks::repository();
+    seed_day(&fake);
+    let adapter = issues_over(Arc::new(fake.clone()));
+    let current = task_with_runs(7, Status::Running, &[600], 0.0);
+    let mut shape = shape_with_limits("  max-runs-per-day: 50\n");
+    shape.max_runs_per_day = None;
+
+    assert!(admit_on(&adapter, &shape, &current).is_ok());
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|request| !request.starts_with("GET /search/issues")),
+        "{:?}",
+        fake.requests()
+    );
+}
+
+#[derive(Debug)]
+struct SearchDenied(FakeGitHub);
+
+impl HttpTransport for SearchDenied {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        Box::pin(async move {
+            if request.url.contains("/search/issues") {
+                return Ok(HttpResponse {
+                    status: 403,
+                    headers: BTreeMap::new(),
+                    body: r#"{"message":"Resource not accessible by integration"}"#.to_owned(),
+                });
+            }
+            self.0.send(request).await
+        })
+    }
+}
+
+#[test]
+fn a_run_is_refused_when_the_history_of_the_day_cannot_be_read() {
+    let fake = tasks::repository();
+    seed_day(&fake);
+    let adapter = issues_over(Arc::new(SearchDenied(fake)));
+    let current = task_with_runs(7, Status::Running, &[600], 0.0);
+
+    let refused = admit_on(
+        &adapter,
+        &shape_with_limits("  max-runs-per-day: 50\n"),
+        &current,
+    )
+    .expect_err("refused");
+    assert!(
+        refused.starts_with("could not read the runs of the last day"),
+        "{refused}"
+    );
 }
 
 #[test]

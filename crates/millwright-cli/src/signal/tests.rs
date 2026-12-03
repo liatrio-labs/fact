@@ -61,11 +61,31 @@ fn signal_in(
     global: &[&str],
     extra: &[&str],
 ) -> Outcome {
+    signal_over(
+        factory,
+        more_env,
+        Arc::new(fake.clone()) as Arc<dyn HttpTransport>,
+        name,
+        payload,
+        global,
+        extra,
+    )
+}
+
+fn signal_over(
+    factory: &str,
+    more_env: &[(&str, &str)],
+    transport: Arc<dyn HttpTransport>,
+    name: &str,
+    payload: &Value,
+    global: &[&str],
+    extra: &[&str],
+) -> Outcome {
     let dir = scratch();
     let event = dir.join("event.json");
     std::fs::write(&event, payload.to_string()).expect("write the event");
     let output_file = dir.join("output");
-    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    let mut deps = testing::deps(true, Some(transport));
     let mut env = BTreeMap::from([
         ("GH_TOKEN".to_owned(), testing::fake_token()),
         ("GITHUB_EVENT_NAME".to_owned(), name.to_owned()),
@@ -710,4 +730,248 @@ fn in_token_only_mode_a_record_from_another_workflow_does_not_count() {
     let done = in_actions(&fake, "issue_comment", &comment("/mw approve", "alice"));
     assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
     assert!(fake.dispatches().is_empty(), "nothing started");
+}
+
+mod targets {
+    use millwright_run::TaskRecord;
+    use millwright_testkit::github::FakeOrganization;
+
+    use super::*;
+
+    struct Org {
+        home: FakeGitHub,
+        api: FakeGitHub,
+        docs: FakeGitHub,
+        transport: Arc<dyn HttpTransport>,
+    }
+
+    fn organization() -> Org {
+        let home = repository();
+        let api = FakeGitHub::new("acme", "api");
+        let docs = FakeGitHub::new("acme", "docs");
+        let transport: Arc<dyn HttpTransport> = Arc::new(FakeOrganization::new(vec![
+            home.clone(),
+            api.clone(),
+            docs.clone(),
+        ]));
+        Org {
+            home,
+            api,
+            docs,
+            transport,
+        }
+    }
+
+    fn run(org: &Org, name: &str, payload: &Value, extra: &[&str]) -> Outcome {
+        signal_over(
+            "targets",
+            &[],
+            Arc::clone(&org.transport),
+            name,
+            payload,
+            &[],
+            extra,
+        )
+    }
+
+    fn dispatched(repository: &str, number: u64, event: &str) -> Value {
+        json!({
+            "repository": { "full_name": "acme/web" },
+            "sender": { "login": BOT },
+            "inputs": { "repository": repository, "number": number.to_string(), "event": event },
+        })
+    }
+
+    fn task_for(target: &str, stage: &str, status: Status, phase: Option<Phase>) -> TaskRecord {
+        let mut record = at(stage, status, phase);
+        record.target = Some(target.to_owned());
+        record
+    }
+
+    #[test]
+    fn a_task_with_one_repo_label_works_on_that_repository() {
+        let org = organization();
+        org.home.label_issue(7, "mw:repo:docs");
+        let done = run(&org, "issues", &labeled("factory", "alice"), &[]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let record = record_of(&org.home).expect("a record");
+        assert_eq!(record.target.as_deref(), Some("acme/docs"));
+        assert_eq!(record.status, Status::Running);
+    }
+
+    #[test]
+    fn a_task_with_no_repo_label_waits_and_asks_for_one() {
+        let org = organization();
+        let done = run(&org, "issues", &labeled("factory", "alice"), &[]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let record = record_of(&org.home).expect("a record");
+        assert_eq!((record.status, record.target), (Status::Waiting, None));
+        let replies = plain_replies(&org.home);
+        assert!(
+            replies[0].contains("`mw:repo:api`") && replies[0].contains("`mw:repo:docs`"),
+            "{replies:?}"
+        );
+    }
+
+    #[test]
+    fn a_task_with_two_repo_labels_is_asked_to_choose() {
+        let org = organization();
+        org.home.label_issue(7, "mw:repo:api");
+        org.home.label_issue(7, "mw:repo:docs");
+        run(&org, "issues", &labeled("factory", "alice"), &[]);
+        assert_eq!(
+            record_of(&org.home).map(|r| r.status),
+            Some(Status::Waiting)
+        );
+    }
+
+    #[test]
+    fn the_label_that_a_waiting_task_asked_for_starts_it() {
+        let org = organization();
+        run(&org, "issues", &labeled("factory", "alice"), &[]);
+        org.home.label_issue(7, "mw:repo:api");
+        let done = run(&org, "issues", &labeled("mw:repo:api", "alice"), &[]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let record = record_of(&org.home).expect("a record");
+        assert_eq!(record.target.as_deref(), Some("acme/api"));
+        assert_eq!(record.status, Status::Running);
+    }
+
+    #[test]
+    fn a_repo_label_on_a_task_that_has_a_repository_changes_nothing() {
+        let org = organization();
+        org.home.label_issue(7, "mw:repo:api");
+        run(&org, "issues", &labeled("factory", "alice"), &[]);
+        let before = record_of(&org.home).expect("a record");
+        org.home.label_issue(7, "mw:repo:docs");
+        run(&org, "issues", &labeled("mw:repo:docs", "alice"), &[]);
+        assert_eq!(record_of(&org.home), Some(before));
+    }
+
+    #[test]
+    fn a_forwarded_merge_is_read_from_the_target_and_advances_the_task() {
+        let org = organization();
+        seed(
+            &org.home,
+            &task_for(
+                "acme/api",
+                "reviewer",
+                Status::Waiting,
+                Some(Phase::ApprovalAfter),
+            ),
+        );
+        org.api
+            .put_pull(12, "mw/7-add-a-thing", "Closes #7\n<!-- mw:item 7 -->");
+        org.api.close_pull(12, true);
+        let event = dispatched("acme/api", 12, "pull_request");
+        let resolved = run(&org, "workflow_dispatch", &event, &["--resolve"]);
+        assert_eq!(
+            (resolved.code, resolved.out.trim()),
+            (0, "7"),
+            "{}",
+            resolved.err
+        );
+        let done = run(&org, "workflow_dispatch", &event, &["--item", "7"]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let record = record_of(&org.home).expect("record");
+        assert_eq!(record.status, Status::Running);
+        assert!(record.stages["reviewer"].approval_after.is_some());
+    }
+
+    #[test]
+    fn a_forwarded_review_is_read_from_the_target_not_from_the_event() {
+        let org = organization();
+        seed(
+            &org.home,
+            &task_for("acme/api", "coder", Status::Running, Some(Phase::Agent)),
+        );
+        org.api
+            .put_pull(12, "mw/7-add-a-thing", "<!-- mw:item 7 -->");
+        org.api.put_review(12, "alice", "CHANGES_REQUESTED");
+        let mut event = dispatched("acme/api", 12, "pull_request_review");
+        event["inputs"]["state"] = json!("APPROVED");
+        event["review"] = json!({ "state": "APPROVED", "user": { "login": "alice" } });
+        let done = run(&org, "workflow_dispatch", &event, &["--item", "7"]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let requests = org.api.requests();
+        assert!(
+            requests
+                .iter()
+                .any(|r| r == "GET /repos/acme/api/pulls/12/reviews"),
+            "{requests:?}"
+        );
+    }
+
+    #[test]
+    fn a_forward_from_a_repository_outside_repos_is_ignored_without_reading_it() {
+        let org = organization();
+        seed(
+            &org.home,
+            &task_for(
+                "acme/api",
+                "reviewer",
+                Status::Waiting,
+                Some(Phase::ApprovalAfter),
+            ),
+        );
+        let before = record_of(&org.home);
+        let event = dispatched("evil/repo", 12, "pull_request");
+        let resolved = run(&org, "workflow_dispatch", &event, &["--resolve"]);
+        assert_eq!((resolved.code, resolved.out.as_str()), (0, ""));
+        let done = run(&org, "workflow_dispatch", &event, &["--item", "7"]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        assert_eq!(record_of(&org.home), before);
+        assert!(
+            org.api.requests().is_empty() && org.docs.requests().is_empty(),
+            "no target was read"
+        );
+    }
+
+    #[test]
+    fn a_forged_forward_for_a_pull_request_that_is_not_the_factorys_changes_nothing() {
+        let org = organization();
+        seed(
+            &org.home,
+            &task_for(
+                "acme/api",
+                "reviewer",
+                Status::Waiting,
+                Some(Phase::ApprovalAfter),
+            ),
+        );
+        let before = record_of(&org.home);
+        org.api.put_pull(12, "feature/x", "<!-- mw:item 7 -->");
+        org.api.close_pull(12, true);
+        let event = dispatched("acme/api", 12, "pull_request");
+        let done = run(&org, "workflow_dispatch", &event, &["--item", "7"]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        assert_eq!(record_of(&org.home), before);
+    }
+
+    #[test]
+    fn a_pull_request_of_another_target_does_not_advance_the_task() {
+        let org = organization();
+        seed(
+            &org.home,
+            &task_for(
+                "acme/api",
+                "reviewer",
+                Status::Waiting,
+                Some(Phase::ApprovalAfter),
+            ),
+        );
+        let before = record_of(&org.home);
+        org.docs
+            .put_pull(12, "mw/7-add-a-thing", "<!-- mw:item 7 -->");
+        org.docs.close_pull(12, true);
+        let event = dispatched("acme/docs", 12, "pull_request");
+        let done = run(&org, "workflow_dispatch", &event, &["--item", "7"]);
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        assert_eq!(record_of(&org.home), before);
+        assert!(
+            done.out.contains("the task does not work on acme/docs"),
+            "{}",
+            done.out
+        );
+    }
 }

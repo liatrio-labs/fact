@@ -7,6 +7,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address {
     adapter: String,
+    repository: Option<String>,
     kind: String,
     name: String,
 }
@@ -21,20 +22,52 @@ impl Address {
     ) -> Self {
         Self {
             adapter: adapter.into(),
+            repository: None,
             kind: kind.into(),
             name: name.into(),
         }
     }
 
-    /// Reads `adapter.kind.name`. The name may hold dots and colons.
+    /// The same thing in a target repository of a factory repository: `github[acme/api].label.mw`.
+    #[must_use]
+    pub fn in_repository(mut self, repository: impl Into<String>) -> Self {
+        self.repository = Some(repository.into());
+        self
+    }
+
+    /// Reads `adapter.kind.name` or `adapter[owner/name].kind.name`. The name may hold dots and
+    /// colons.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let (adapter, rest) = text.split_once('.')?;
+        let (head, repository, rest) = match (text.find('['), text.find('.')) {
+            (Some(open), Some(dot)) if open < dot => {
+                let close = text.find("].")?;
+                (
+                    &text[..open],
+                    Some(&text[open + 1..close]),
+                    &text[close + 2..],
+                )
+            }
+            _ => {
+                let (head, rest) = text.split_once('.')?;
+                (head, None, rest)
+            }
+        };
         let (kind, name) = rest.split_once('.')?;
-        if adapter.is_empty() || kind.is_empty() || name.is_empty() {
+        if head.is_empty() || kind.is_empty() || name.is_empty() || repository == Some("") {
             return None;
         }
-        Some(Self::new(adapter, kind, name))
+        let address = Self::new(head, kind, name);
+        Some(match repository {
+            Some(repository) => address.in_repository(repository),
+            None => address,
+        })
+    }
+
+    /// The target repository, as `owner/name`, or `None` for the home repository.
+    #[must_use]
+    pub fn repository(&self) -> Option<&str> {
+        self.repository.as_deref()
     }
 
     /// The adapter, for example `github-issues`.
@@ -55,10 +88,14 @@ impl Address {
         &self.name
     }
 
-    /// The short form, without the adapter: `label.mw:running`.
+    /// The short form, without the adapter: `label.mw:running`. A target repository stays in it:
+    /// `[acme/api].workflow.mw-forward`.
     #[must_use]
     pub fn short(&self) -> String {
-        format!("{}.{}", self.kind, self.name)
+        match &self.repository {
+            Some(repository) => format!("[{repository}].{}.{}", self.kind, self.name),
+            None => format!("{}.{}", self.kind, self.name),
+        }
     }
 
     /// The key that says two addresses name the same thing. GitHub treats label names as
@@ -87,7 +124,14 @@ impl Address {
 
 impl fmt::Display for Address {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}.{}.{}", self.adapter, self.kind, self.name)
+        match &self.repository {
+            Some(repository) => write!(
+                formatter,
+                "{}[{repository}].{}.{}",
+                self.adapter, self.kind, self.name
+            ),
+            None => write!(formatter, "{}.{}.{}", self.adapter, self.kind, self.name),
+        }
     }
 }
 
@@ -127,6 +171,26 @@ mod tests {
         assert_eq!(address.short(), "label.mw:stage:planner");
         let dotted = Address::parse("github.secret.A.B").expect("parses");
         assert_eq!(dotted.name(), "A.B");
+    }
+
+    #[test]
+    fn an_address_in_a_target_repository_names_it_in_brackets() {
+        let address =
+            Address::new("github-actions", "workflow", "mw-forward").in_repository("acme/api.v2");
+        assert_eq!(
+            address.to_string(),
+            "github-actions[acme/api.v2].workflow.mw-forward"
+        );
+        assert_eq!(address.short(), "[acme/api.v2].workflow.mw-forward");
+        assert_eq!(address.repository(), Some("acme/api.v2"));
+        assert_eq!(Address::parse(&address.to_string()), Some(address.clone()));
+        assert_ne!(
+            address,
+            Address::new("github-actions", "workflow", "mw-forward")
+        );
+        assert!(!address.matches("workflow.mw-forward"));
+        assert!(address.matches("*[acme/api.v2]*"));
+        assert_eq!(Address::parse("github[].label.x"), None);
     }
 
     #[test]

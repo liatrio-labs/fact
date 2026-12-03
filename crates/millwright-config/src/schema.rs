@@ -90,6 +90,10 @@ impl Transform for ExtensionKeys {
 }
 
 const ID_PATTERN: &str = "^[a-z][a-z0-9-]{0,23}$";
+/// `owner/name`: letters, digits, `_`, `.`, and `-` on both sides.
+const REPO_PATTERN: &str = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
+const MAX_REPOS: usize = crate::targets::MAX_REPOS;
+
 const NAME_PATTERN: &str = "^[a-z][a-z0-9-]{0,31}$";
 const DURATION_PATTERN: &str = r"^(\d+(s|m|h|d)|none)$";
 const AMOUNT_PATTERN: &str = r"^(\d+(\.\d{1,2})?usd|none)$";
@@ -169,6 +173,23 @@ fn labels_allowlist(_: &mut SchemaGenerator) -> Schema {
 
 fn open_object(_: &mut SchemaGenerator) -> Schema {
     json_schema!({ "type": ["object", "null"] })
+}
+
+fn repository_object(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": ["object", "null"],
+        "properties": {
+            "repo": { "type": "string", "pattern": REPO_PATTERN },
+            "repos": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_REPOS,
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": REPO_PATTERN }
+            }
+        },
+        "not": { "required": ["repo", "repos"] }
+    })
 }
 
 fn open_list(_: &mut SchemaGenerator) -> Schema {
@@ -424,7 +445,7 @@ pub struct FactoryFrontmatter {
     #[serde(default)]
     pub coordination: Option<BTreeMap<String, Value>>,
     /// The code host adapter and its settings.
-    #[schemars(schema_with = "open_object")]
+    #[schemars(schema_with = "repository_object")]
     #[serde(default)]
     pub repository: Option<BTreeMap<String, Value>>,
     /// The event source adapter and its settings.
