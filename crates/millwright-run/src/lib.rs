@@ -12,6 +12,7 @@ pub mod guard;
 pub mod limits;
 pub mod outputs;
 pub mod phase;
+pub mod reconcile;
 pub mod record;
 pub mod signal;
 pub mod stage;

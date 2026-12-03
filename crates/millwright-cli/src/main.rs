@@ -17,6 +17,7 @@ mod lockfile;
 mod output;
 mod plan;
 mod policy;
+mod reconcile;
 mod schema;
 mod secrets;
 mod signal;

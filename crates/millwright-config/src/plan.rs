@@ -178,6 +178,8 @@ pub struct AgentShape {
     pub max_turns: Option<u32>,
     /// `limits.budget` in cents, or `None` when the file sets none or says `none`.
     pub budget_cents: Option<u64>,
+    /// `limits.cooldown` in seconds, `0` for `none`. It is 60 when the file does not say.
+    pub cooldown_seconds: u64,
     /// The names of the secrets that the agent job reads: its credentials and, for example, the
     /// headers of its MCP servers.
     pub secrets: Vec<String>,
@@ -659,6 +661,7 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         budget_cents: limit_text(agent, "budget")
             .and_then(|text| crate::grammar::parse_amount(&text).ok())
             .map(crate::grammar::Amount::cents),
+        cooldown_seconds: cooldown_seconds(agent),
         secrets: secrets_outside(agent, &["hooks", "approval"]),
         credentials: credentials(agent),
         prepare_secrets: phase_refs(agent, "before", "secret"),
@@ -742,6 +745,7 @@ fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
 }
 
 const DEFAULT_TIMEOUT_MINUTES: u32 = 30;
+const DEFAULT_COOLDOWN_SECONDS: u64 = 60;
 const DEFAULT_RECONCILE_MINUTES: u32 = 30;
 const MIN_RECONCILE_MINUTES: u32 = 5;
 
@@ -751,6 +755,14 @@ fn timeout_minutes(agent: &EffectiveAgent) -> u32 {
         .map_or(DEFAULT_TIMEOUT_MINUTES, |duration| {
             u32::try_from(duration.as_secs().div_ceil(60)).unwrap_or(u32::MAX)
         })
+}
+
+fn cooldown_seconds(agent: &EffectiveAgent) -> u64 {
+    match text_at(agent, &["limits", "cooldown"]) {
+        Some("none") => 0,
+        Some(text) => parse_duration(text).map_or(DEFAULT_COOLDOWN_SECONDS, |d| d.as_secs()),
+        None => DEFAULT_COOLDOWN_SECONDS,
+    }
 }
 
 fn credentials(agent: &EffectiveAgent) -> Vec<(String, String)> {
@@ -1311,6 +1323,32 @@ mod tests {
             .collect();
         assert_eq!(mw.len(), 1);
         assert_eq!(mw.first().map(|label| label.why.len()), Some(2));
+    }
+
+    #[test]
+    fn the_cooldown_is_in_seconds_with_a_default_and_a_none() {
+        let with = |cooldown: &str| {
+            let coder = CODER.replacen(
+                "provider:",
+                &format!("limits: {{ cooldown: {cooldown} }}\nprovider:"),
+                1,
+            );
+            shape_of(&[
+                ("planner.md", PLANNER),
+                ("coder.md", &coder),
+                ("reviewer.md", REVIEWER),
+            ])
+            .agent("coder")
+            .map(|agent| agent.cooldown_seconds)
+        };
+        assert_eq!(with("5m"), Some(300));
+        assert_eq!(with("none"), Some(0));
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.agent("coder").map(|a| a.cooldown_seconds), Some(60));
     }
 
     #[test]

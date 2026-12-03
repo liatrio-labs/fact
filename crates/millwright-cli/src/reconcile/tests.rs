@@ -1,0 +1,466 @@
+//! `mw reconcile` end to end, against a stateful fake of GitHub and the records that the stage
+//! runner will write.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
+
+use anstream::{AutoStream, ColorChoice};
+use clap::Parser;
+use millwright_adapters::http::{Clock, HttpTransport};
+use millwright_run::phase::Phase;
+use millwright_run::time::format_utc;
+use millwright_run::{Status, TaskRecord};
+use millwright_testkit::github::FakeGitHub;
+use serde_json::Value;
+
+use super::*;
+use crate::cli::{Cli, Command};
+use crate::testing::tasks::{at, plain_replies_on, record_on, repository, seed_task};
+use crate::testing::{self, Env, factory_path};
+
+const NOW: u64 = 1_796_172_012;
+
+struct Outcome {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+#[derive(Debug)]
+struct Ticking(AtomicU64);
+
+impl Clock for Ticking {
+    fn now(&self) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(self.0.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Writes a record on a task after the first time reconcile reads its comments, like a signal
+/// job that runs at the same moment.
+#[derive(Debug)]
+struct Racing {
+    fake: FakeGitHub,
+    number: u64,
+    rival: TaskRecord,
+    fired: std::sync::atomic::AtomicBool,
+}
+
+impl Racing {
+    fn rewrite(&self) {
+        let id = self.fake.issue_comments(self.number)[0].id;
+        let body = millwright_run::comment::render(
+            &self.rival,
+            &millwright_run::comment::View {
+                rows: &[],
+                description: "",
+                intent: "",
+            },
+        );
+        let patch = millwright_adapters::http::HttpRequest {
+            method: millwright_adapters::http::Method::Patch,
+            url: format!("https://api.github.com/repos/acme/web/issues/comments/{id}"),
+            headers: BTreeMap::new(),
+            body: Some(serde_json::json!({ "body": body }).to_string()),
+        };
+        drop(self.fake.send(patch));
+    }
+}
+
+impl HttpTransport for Racing {
+    fn send(
+        &self,
+        request: millwright_adapters::http::HttpRequest,
+    ) -> millwright_adapters::http::BoxFuture<
+        '_,
+        Result<millwright_adapters::http::HttpResponse, millwright_adapters::http::TransportError>,
+    > {
+        let reads = request.method == millwright_adapters::http::Method::Get
+            && request
+                .url
+                .contains(&format!("/issues/{}/comments", self.number));
+        let answer = self.fake.send(request);
+        if reads && !self.fired.swap(true, Ordering::SeqCst) {
+            self.rewrite();
+        }
+        answer
+    }
+}
+
+fn reconcile_with(fake: &FakeGitHub, global: &[&str], extra: &[&str], ticking: bool) -> Outcome {
+    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    if ticking {
+        deps.clock = Arc::new(Ticking(AtomicU64::new(NOW)));
+    }
+    let directory = factory_path("reconcile");
+    let mut args = vec!["mw", "--directory", &directory, "--repo", "acme/web"];
+    args.extend_from_slice(global);
+    args.push("reconcile");
+    args.extend_from_slice(extra);
+    let cli = Cli::try_parse_from(&args).expect("the command line parses");
+    let Command::Reconcile(command) = &cli.command else {
+        panic!("not a reconcile command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    let code = run_with_deps(command, &cli.global, &deps, &mut output);
+    let (out, err) = output.into_parts();
+    Outcome {
+        code,
+        out: String::from_utf8(out.into_inner()).expect("stdout is text"),
+        err: String::from_utf8(err.into_inner()).expect("stderr is text"),
+    }
+}
+
+fn reconcile(fake: &FakeGitHub) -> Outcome {
+    reconcile_with(fake, &[], &[], false)
+}
+
+fn ago(seconds: u64) -> String {
+    format_utc(NOW - seconds)
+}
+
+fn task(fake: &FakeGitHub, number: u64, stage: &str, status: Status) -> TaskRecord {
+    fake.put_issue(number, &format!("Task {number}"));
+    let mut record = at(stage, status, Some(Phase::Agent));
+    record.item = format!("acme/web#{number}");
+    record.log(&ago(7200), "intake", "alice");
+    record
+}
+
+fn seed(fake: &FakeGitHub, number: u64, record: &TaskRecord) {
+    seed_task(fake, number, record);
+}
+
+fn running(fake: &FakeGitHub, number: u64) {
+    let mut record = task(fake, number, "coder", Status::Running);
+    record.current_mut().started_at = Some(ago(600));
+    record.current_mut().deadline = Some(format_utc(NOW + 1800));
+    seed(fake, number, &record);
+}
+
+fn queued(fake: &FakeGitHub, number: u64, ended_ago: Option<u64>) {
+    let mut record = task(fake, number, "coder", Status::Queued);
+    record.phase = None;
+    if let Some(seconds) = ended_ago {
+        record.current_mut().last_run_ended_at = Some(ago(seconds));
+    }
+    seed(fake, number, &record);
+}
+
+fn labels(fake: &FakeGitHub, number: u64) -> Vec<String> {
+    fake.issue_labels(number).into_iter().collect()
+}
+
+fn writes(fake: &FakeGitHub) -> Vec<String> {
+    fake.requests()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect()
+}
+
+#[test]
+fn a_stage_past_its_deadline_fails_and_says_why() {
+    let fake = repository();
+    let mut record = task(&fake, 41, "coder", Status::Running);
+    record.current_mut().started_at = Some(ago(3000));
+    record.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &record);
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let record = record_on(&fake, 41).expect("a record");
+    assert_eq!(record.status, Status::Failed);
+    assert_eq!(record.events.last().map(|e| e.1.as_str()), Some("timeout"));
+    assert_eq!(labels(&fake, 41), ["mw:failed", "mw:stage:coder"]);
+    let replies = plain_replies_on(&fake, 41);
+    assert_eq!(replies.len(), 1);
+    assert!(replies[0].contains("ran past its deadline"), "{replies:?}");
+}
+
+#[test]
+fn a_second_run_changes_nothing() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    let mut idle = task(&fake, 40, "coder", Status::Running);
+    idle.events.clear();
+    idle.log(&ago(1200), "intake", "alice");
+    seed(&fake, 40, &idle);
+    queued(&fake, 39, None);
+    assert_eq!(reconcile(&fake).code, 0);
+    let before = writes(&fake).len();
+    let again = reconcile(&fake);
+    assert_eq!(again.code, 0, "{}", again.err);
+    assert_eq!(writes(&fake).len(), before, "{:?}", writes(&fake));
+    assert_eq!(again.out, "  Checked 3 tasks, changed 0.\n");
+}
+
+#[test]
+fn a_task_that_shows_no_run_is_started_again_and_a_run_that_is_recorded_is_left_alone() {
+    let fake = repository();
+    let mut idle = task(&fake, 40, "coder", Status::Running);
+    idle.events.clear();
+    idle.log(&ago(1200), "intake", "alice");
+    seed(&fake, 40, &idle);
+    running(&fake, 38);
+    let done = reconcile(&fake);
+    assert_eq!(
+        done.out,
+        "  #40: restarted, now running at coder\n  Checked 2 tasks, changed 1.\n"
+    );
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|r| r == "DELETE /repos/acme/web/issues/40/labels/mw%3Astage%3Acoder"),
+        "{:?}",
+        fake.requests()
+    );
+    assert_eq!(labels(&fake, 40), ["mw:running", "mw:stage:coder"]);
+    let record = record_on(&fake, 40).expect("a record");
+    assert_eq!(
+        record.events.last().map(|e| e.1.as_str()),
+        Some("restarted")
+    );
+    assert_eq!(record_on(&fake, 38).map(|r| r.events.len()), Some(1));
+}
+
+#[test]
+fn queued_tasks_start_oldest_first_while_there_is_room() {
+    let fake = repository();
+    running(&fake, 30);
+    queued(&fake, 33, None);
+    queued(&fake, 32, None);
+    let done = reconcile(&fake);
+    assert_eq!(
+        done.out,
+        "  #32: started, now running at coder\n  Checked 3 tasks, changed 1.\n"
+    );
+    assert_eq!(labels(&fake, 32), ["mw:running", "mw:stage:coder"]);
+    assert_eq!(labels(&fake, 33), ["mw:stage:queued"]);
+    assert_eq!(
+        record_on(&fake, 32).map(|r| r.status),
+        Some(Status::Running)
+    );
+    assert_eq!(record_on(&fake, 33).map(|r| r.status), Some(Status::Queued));
+}
+
+#[test]
+fn a_queued_task_waits_for_the_cooldown_of_its_agent() {
+    let fake = repository();
+    queued(&fake, 33, Some(120));
+    assert_eq!(reconcile(&fake).out, "  Checked 1 tasks, changed 0.\n");
+    let fake = repository();
+    queued(&fake, 33, Some(300));
+    assert_eq!(
+        reconcile(&fake).out,
+        "  #33: started, now running at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+}
+
+#[test]
+fn tasks_that_wait_for_a_person_are_left_alone() {
+    let fake = repository();
+    for (number, status) in [
+        (20, Status::Waiting),
+        (21, Status::Paused),
+        (22, Status::Failed),
+    ] {
+        let mut record = task(&fake, number, "coder", status);
+        record.current_mut().deadline = Some(ago(3600));
+        seed(&fake, number, &record);
+    }
+    let done = reconcile(&fake);
+    assert_eq!(done.out, "  Checked 3 tasks, changed 0.\n");
+    assert!(writes(&fake).is_empty(), "{:?}", writes(&fake));
+}
+
+#[test]
+fn a_dry_run_says_what_would_change_and_writes_nothing() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    let before = writes(&fake).len();
+    let done = reconcile_with(&fake, &[], &["--dry-run"], false);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, would change 1.\n"
+    );
+    assert_eq!(writes(&fake).len(), before);
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Running)
+    );
+}
+
+#[test]
+fn a_task_without_a_readable_record_is_skipped_and_the_rest_goes_on() {
+    let fake = repository();
+    fake.put_issue(50, "Labelled by hand");
+    fake.label_issue(50, "mw:stage:coder");
+    fake.label_issue(50, "mw:running");
+    let mut late = task(&fake, 51, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 51, &late);
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(
+        done.out,
+        "  #51: timed-out, now failed at coder\n  Checked 2 tasks, changed 1.\n"
+    );
+    assert!(
+        done.err.contains("#50: skipped (no task record)"),
+        "{}",
+        done.err
+    );
+}
+
+#[test]
+fn the_time_budget_stops_the_run_and_the_next_run_goes_on() {
+    let fake = repository();
+    for number in 60..66 {
+        let mut late = task(&fake, number, "coder", Status::Running);
+        late.current_mut().deadline = Some(ago(60));
+        seed(&fake, number, &late);
+    }
+    let done = reconcile_with(&fake, &["--json"], &["--time-budget", "3s"], true);
+    assert_eq!(done.code, 0);
+    let first: Value = serde_json::from_str(&done.out).expect("one JSON document");
+    assert_eq!(first["stopped"], true);
+    let checked = first["checked"].as_u64().expect("a count");
+    assert!(checked > 0 && checked < 6, "{first}");
+    assert_eq!(first["changed"][0]["item"], "60");
+    assert_eq!(reconcile(&fake).code, 0);
+    for number in 60..66 {
+        assert_eq!(
+            record_on(&fake, number).map(|r| r.status),
+            Some(Status::Failed),
+            "#{number}"
+        );
+    }
+}
+
+#[test]
+fn json_says_what_changed() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    let done = reconcile_with(&fake, &["--json"], &[], false);
+    let document: Value = serde_json::from_str(&done.out).expect("one JSON document");
+    assert_eq!(document["schema"], "mw.reconcile/v1");
+    assert_eq!(document["dry_run"], false);
+    assert_eq!(document["checked"], 1);
+    assert_eq!(document["stopped"], false);
+    assert_eq!(
+        document["changed"][0],
+        serde_json::json!({"item": "41", "action": "timed-out", "stage": "coder", "status": "failed"})
+    );
+}
+
+#[test]
+fn the_time_budget_must_be_a_duration_of_at_least_a_second() {
+    for bad in ["soon", "0s"] {
+        assert!(
+            Cli::try_parse_from(["mw", "reconcile", "--time-budget", bad]).is_err(),
+            "{bad}"
+        );
+    }
+    let cli = Cli::try_parse_from(["mw", "reconcile", "--time-budget", "90s"]).expect("parses");
+    let Command::Reconcile(args) = cli.command else {
+        panic!("not a reconcile command");
+    };
+    assert_eq!(args.time_budget, Some(Duration::from_secs(90)));
+}
+
+#[test]
+fn offline_reconcile_says_it_needs_github() {
+    let fake = repository();
+    let done = reconcile_with(&fake, &["--offline"], &[], false);
+    assert_eq!(done.code, 7);
+    assert!(done.err.contains("cannot run offline"), "{}", done.err);
+}
+
+#[test]
+fn a_task_that_changes_between_the_read_and_the_write_is_left_to_the_next_run() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    let mut rival = late.clone();
+    rival.status = Status::Paused;
+    rival.log(&ago(1), "pause", "alice");
+    let racing = Racing {
+        fake: fake.clone(),
+        number: 41,
+        rival,
+        fired: std::sync::atomic::AtomicBool::new(false),
+    };
+    let mut deps = testing::deps(true, Some(Arc::new(racing) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    let directory = factory_path("reconcile");
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &directory,
+        "--repo",
+        "acme/web",
+        "reconcile",
+    ])
+    .expect("parses");
+    let Command::Reconcile(command) = &cli.command else {
+        panic!("not a reconcile command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    assert_eq!(run_with_deps(command, &cli.global, &deps, &mut output), 0);
+    let (out, err) = output.into_parts();
+    let out = String::from_utf8(out.into_inner()).expect("text");
+    let err = String::from_utf8(err.into_inner()).expect("text");
+    assert_eq!(out, "  Checked 1 tasks, changed 0.\n");
+    assert!(
+        err.contains("changed while reconcile was reading it"),
+        "{err}"
+    );
+    assert_eq!(record_on(&fake, 41).map(|r| r.status), Some(Status::Paused));
+    assert_eq!(plain_replies_on(&fake, 41).len(), 0);
+}
+
+#[test]
+fn a_stage_label_that_a_person_moved_is_left_for_a_signal() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    fake.unlabel_issue(41, "mw:stage:coder");
+    fake.label_issue(41, "mw:stage:planner");
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert!(
+        done.err
+            .contains("#41: skipped (its stage marker does not match its record)"),
+        "{}",
+        done.err
+    );
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Running)
+    );
+    assert_eq!(labels(&fake, 41), ["mw:running", "mw:stage:planner"]);
+    assert_eq!(plain_replies_on(&fake, 41).len(), 0);
+}
