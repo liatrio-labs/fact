@@ -73,7 +73,7 @@ error[MW0201]: `hooks.before[0].env.API_TOKEN` is a plain string, not a secret r
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.31",
+  "mw_version": "0.0.32",
   "directory": ".millwright/agents",
   "stages": [
     {
