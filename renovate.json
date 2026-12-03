@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "labels": ["dependencies", "renovatebot"],
+  "schedule": ["before 5am"],
+  "dependencyDashboard": true,
+  "vulnerabilityAlerts": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 5am on monday"]
+  },
+  "minimumReleaseAge": "3 days",
+  "packageRules": [
+    {
+      "description": "Rust crates are on rust-version 1.89 (the MSRV in Cargo.toml). Renovate does not check it, so CI's msrv (1.89) job must pass before a crate update merges.",
+      "matchManagers": ["cargo"],
+      "prBodyNotes": [
+        ":warning: The MSRV is 1.89 (`rust-version` in `Cargo.toml`). The `msrv (1.89)` CI job checks it; a failing job means the update needs a new MSRV decision, not a merge."
+      ]
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "rust minor and patch",
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["major"],
+      "addLabels": ["dependency-major-update"],
+      "automerge": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "pinDigests": true
+    }
+  ]
+}
