@@ -16,6 +16,7 @@ use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::task::login_of;
 use crate::cli::{Cli, Command, RunCommand};
 use crate::testing::{self, Env, factory_path};
 

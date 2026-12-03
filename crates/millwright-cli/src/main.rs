@@ -19,6 +19,7 @@ mod policy;
 mod schema;
 mod secrets;
 mod signal;
+mod task;
 #[cfg(test)]
 mod testing;
 mod validate;
