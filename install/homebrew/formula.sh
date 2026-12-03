@@ -72,7 +72,8 @@ class Millwright < Formula
   end
 
   def install
-    bin.install "mw"
+    # Homebrew enters a lone top-level directory of the archive; look in both places to be safe.
+    bin.install Dir["{.,*}/mw"].first
   end
 
   test do
