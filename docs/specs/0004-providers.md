@@ -216,7 +216,7 @@ Adapter id `github-actions`. mw generates these workflows in the factory's home 
 | `mw-reconcile.yml` | `schedule` (from `events.reconcile-every`), `workflow_dispatch` | `mw reconcile`. |
 | `mw-forward.yml` (factory repository layout, in each target) | `pull_request`, `pull_request_review`, `check_suite`, and `issue_comment` on pull requests, filtered to `mw/` branches | Mints a token for the home repository with only `actions: write` and calls `workflow_dispatch` on `mw-signal.yml` there with the repository, pull request number, and event name. No checkout, no agent secrets. Generated only with `events.forward: true`. |
 
-Built in slice 18: `mw-signal.yml`, `mw-stage-<id>.yml`, and `mw-reconcile.yml`. `mw-forward.yml` is not built yet. `events.reconcile-every` becomes a cron line; a cadence that cron cannot say (90m, 45m) is rounded up to the next interval that divides the hour or the day, so reconcile never runs more often than asked, and a comment on the schedule line says so. A secret that a stage names is the one that reaches it: the Claude action gets `auth.anthropic-api-key` (or `auth.claude-code-oauth-token`) by the name in the file, MCP secrets reach the agent job's `mw` step, and the secrets of `hooks.before` and `approval.before` reach only `prepare`, those of `hooks.after` and `approval.after` only `finish`. The generator writes the same bytes for the same files, and `mw plan` compares them with `.github/workflows/mw-*.yml` in the working tree. The signal job gets the task number in the `MW_ITEM` environment variable and not in the command line. The setup step has no `sha256` input yet: the lock exists (slice 21) but does not record the checksums of the `mw` binaries, which need the release checksums. Every action is pinned to a full commit SHA with its tag in a comment. The `issue_comment` trigger carries a `zizmor: ignore[dangerous-triggers]` comment: the job holds no secret except the app credentials it needs to read and no job checks out or runs pull request code. Lint `MW-S012` compares each job's `permissions` with the stage's computed set (`contents: read`, plus what its hooks and outputs would need if they used the job's own token) and fails the generation if a job asks for more.
+Built in slice 18: `mw-signal.yml`, `mw-stage-<id>.yml`, and `mw-reconcile.yml`. `mw-forward.yml` is not built yet. `events.reconcile-every` becomes a cron line; a cadence that cron cannot say (90m, 45m) is rounded up to the next interval that divides the hour or the day, so reconcile never runs more often than asked, and a comment on the schedule line says so. A secret that a stage names is the one that reaches it: the Claude action gets `auth.anthropic-api-key` (or `auth.claude-code-oauth-token`) by the name in the file, MCP secrets reach the agent job's `mw` step, and the secrets of `hooks.before` and `approval.before` reach only `prepare`, those of `hooks.after` and `approval.after` only `finish`. The generator writes the same bytes for the same files, and `mw plan` compares them with `.github/workflows/mw-*.yml` in the working tree. The signal job gets the task number in the `MW_ITEM` environment variable and not in the command line. The setup step has no `sha256` input yet: the lock exists (slice 21) but does not record the checksums of the `mw` binaries, which need the release checksums. Every action is pinned to a full commit SHA with its tag in a comment. The `issue_comment` trigger carries a `zizmor: ignore[dangerous-triggers]` comment: the job holds no secret except the app credentials it needs to read and no job checks out or runs pull request code. Lint `MW-S012` compares each job's `permissions` with the stage's computed set (`attestations: read` and `contents: read`, plus what its hooks and outputs would need if they used the job's own token) and fails the generation if a job asks for more.
 
 Stage labels live on the issue (the task), never on its pull request, even for pull-request-scoped stages. The stage reads the linked pull request from the task record. This keeps one place to look for a task's stage, and it lets every stage workflow key its concurrency group on the issue number straight from the event.
 
@@ -228,7 +228,7 @@ Events about a pull request (opened, review submitted, check suite) do not carry
 jobs:
   resolve:
     runs-on: ubuntu-latest
-    permissions: { contents: read }
+    permissions: { attestations: read, contents: read }
     outputs:
       item: ${{ steps.r.outputs.item }}
     steps:
@@ -246,7 +246,7 @@ jobs:
       group: mw-acme-web-item-${{ needs.resolve.outputs.item }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    permissions: { contents: read }
+    permissions: { attestations: read, contents: read }
     steps:
       - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
         with: { version: 0.1.0, sha256: 9f2c... }
@@ -295,7 +295,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'mw:stage:coder'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: { contents: read }
+    permissions: { attestations: read, contents: read }
     outputs:
       next: ${{ steps.mw.outputs.next }}
     steps:
@@ -312,7 +312,7 @@ jobs:
     if: needs.prepare.outputs.next == 'agent'
     runs-on: ubuntu-latest
     timeout-minutes: 50                      # limits.timeout + 5m
-    permissions: { contents: read }
+    permissions: { attestations: read, contents: read }
     steps:
       - uses: actions/checkout@<sha>
         with: { persist-credentials: false }
@@ -346,7 +346,7 @@ jobs:
     if: always() && needs.prepare.outputs.next != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: { contents: read }
+    permissions: { attestations: read, contents: read }
     steps:
       - uses: liatrio-labs/millwright/setup@<sha> # v0.1.0
         with: { version: 0.1.0, sha256: 9f2c... }
@@ -361,7 +361,7 @@ jobs:
 
 Notes on that file:
 
-- `permissions: {}` at the top and `contents: read` on jobs: the job's own `GITHUB_TOKEN` is not used for writes. mw mints a short-lived installation token for the factory app in each job, scoped to this repository and to the permissions that job needs (installation tokens accept a `permissions` subset and a `repositories` list). Writes made with that token trigger the next workflow, which writes made with `GITHUB_TOKEN` would not.
+- `permissions: {}` at the top and `attestations: read` plus `contents: read` on jobs: the job's own `GITHUB_TOKEN` is not used for writes. `attestations: read` is there for the setup step, which verifies the release attestation (it is needed when the release repository is private and does nothing on a public one). mw mints a short-lived installation token for the factory app in each job, scoped to this repository and to the permissions that job needs (installation tokens accept a `permissions` subset and a `repositories` list). Writes made with that token trigger the next workflow, which writes made with `GITHUB_TOKEN` would not.
 - `concurrency` serializes all work on one task across all mw workflows, without cancelling (`serialize.per_task: native`). This is the lock that makes read-modify-write of task state safe. See [0005](0005-state-and-reconcile.md#concurrency).
 - The `agent` job checks out the repository without persisted credentials, so the agent can commit locally but not push. `--phase collect` writes the result document and, for `open-pr`, the agent's commits as a git bundle. The `finish` job verifies the bundle (base commit, size, no factory paths), pushes it to the `mw/` branch, and opens the pull request.
 - The setup action lives in the millwright repository (`liatrio-labs/millwright/setup`). It downloads the exact `mw` release in the lockfile, checks its SHA-256 against the lock, and verifies the release's Sigstore signature (a GitHub artifact attestation) with `gh attestation verify`, before `mw` runs. A failed check stops the job. See [0007](0007-security.md#supply-chain-of-mw-itself). For local installs, release artifacts carry `cargo binstall` metadata, so `cargo binstall millwright-cli` fetches the same signed binaries.
