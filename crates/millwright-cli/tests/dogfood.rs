@@ -247,6 +247,7 @@ fn make_signal_cx<'a>(
         changes_routes: false,
         now,
         target: millwright_run::Target::Home,
+        starts: &[],
     }
 }
 

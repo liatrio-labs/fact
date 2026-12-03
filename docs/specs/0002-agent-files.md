@@ -174,7 +174,7 @@ That is the whole list. Any other key is an error with a did-you-mean suggestion
 | `intake` | A task entered the factory through the coordination adapter's intake rule. Exactly one agent file must have it. |
 | `<id>.<outcome>` | Another stage finished with that outcome, for example `planner.done` or `reviewer.changes-requested`. |
 | `{ on: <id>.<outcome>, max-loops: <n> }` | The same, with a bound on how many times this edge fires for one task. Required on any edge that closes a cycle. |
-| `{ command: "/mw <word>" }` | A trusted commenter posted the command on a task already in the pipeline. `/mw approve`, `/mw reject`, `/mw retry`, `/mw pause`, `/mw resume`, and `/mw cancel` are built in and reserved. |
+| `{ command: "/mw <word>" }` | A trusted commenter posted the command on a task already in the pipeline. `/mw approve`, `/mw reject`, `/mw retry`, `/mw pause`, `/mw resume`, and `/mw cancel` are built in and reserved. Any other `/mw <word>` that a stage names starts that stage when the task waits at an `approval.after` gate with `wait-for: command` (the gate's approvers apply, and the comment counts as the approval of the stage the task leaves); at any other point the command is only reported. |
 | `{ event: <adapter-event> }` | Advanced. A raw event from the event or repository adapter for a task already in the pipeline. Each adapter lists the events it supports. |
 | `{ schedule: "<cron>" }` | For every task currently waiting on this stage's other triggers, on a schedule. Rare. |
 
