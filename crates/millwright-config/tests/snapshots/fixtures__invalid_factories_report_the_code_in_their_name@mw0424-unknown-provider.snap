@@ -8,5 +8,5 @@ error[MW0424]: `gpt` is not an adapter
 3 | provider: gpt
   | ^^^^^^^^
   |
-  = help: use one of: claude-code-action, cursor
+  = help: use one of: claude-managed, claude-code-action, cursor
   = help: for the long form, run `mw explain MW0424`

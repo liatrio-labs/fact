@@ -15,7 +15,7 @@ use millwright_run::outputs::{Policy, result_schema};
 use millwright_run::record::TaskRecord;
 
 use super::{PhaseRunArgs, StageEnv, StageError};
-use crate::anthropic;
+use crate::anthropic::{self, factory_name};
 
 /// How the session ended, in the terms of the Actions step that the Claude path reads.
 pub(super) struct Ran {
@@ -28,11 +28,6 @@ pub(super) struct Ran {
 
 pub(super) fn is_managed(ctx: &PhaseRunArgs<'_>) -> bool {
     ctx.agent_shape.provider == MANAGED_PROVIDER
-}
-
-/// The factory name that the plan addresses of its Managed Agents resources use.
-pub(crate) fn factory_name(shape: &millwright_config::plan::FactoryShape) -> &str {
-    shape.name.as_deref().unwrap_or("factory")
 }
 
 async fn ids(ctx: &PhaseRunArgs<'_>, env: &StageEnv<'_>) -> Result<(String, String), StageError> {

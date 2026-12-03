@@ -82,6 +82,7 @@ impl FakeManagedAgents {
     }
 
     /// An agent that exists already. Returns its id.
+    #[must_use]
     pub fn put_agent(&self, body: Value) -> String {
         let mut state = self.lock();
         let id = next_id(&mut state, "agent");
@@ -92,7 +93,17 @@ impl FakeManagedAgents {
         id
     }
 
+    /// Changes a field of the agent `id` outside mw, as a person in the Console would.
+    pub fn edit_agent(&self, id: &str, field: &str, value: Value) {
+        if let Some(agent) = self.lock().agents.get_mut(id) {
+            agent[field] = value;
+            let version = agent.get("version").and_then(Value::as_u64).unwrap_or(1);
+            agent["version"] = json!(version + 1);
+        }
+    }
+
     /// An environment that exists already. Returns its id.
+    #[must_use]
     pub fn put_environment(&self, body: Value) -> String {
         let mut state = self.lock();
         let id = next_id(&mut state, "env");
@@ -164,10 +175,7 @@ impl FakeManagedAgents {
 
     fn answer(&self, request: &HttpRequest) -> HttpResponse {
         let mut state = self.lock();
-        if let Some(query) = request
-            .url
-            .strip_prefix("https://oidc.actions.test/token")
-        {
+        if let Some(query) = request.url.strip_prefix("https://oidc.actions.test/token") {
             state.requests.push("GET oidc".to_owned());
             return oidc(&mut state, request, query);
         }
@@ -239,9 +247,10 @@ fn oidc(state: &mut State, request: &HttpRequest, query: &str) -> HttpResponse {
 }
 
 fn exchange(state: &mut State, body: Value) -> HttpResponse {
-    let rule_ok = state.rule.as_deref().is_some_and(|rule| {
-        body.get("federation_rule_id").and_then(Value::as_str) == Some(rule)
-    });
+    let rule_ok = state
+        .rule
+        .as_deref()
+        .is_some_and(|rule| body.get("federation_rule_id").and_then(Value::as_str) == Some(rule));
     let assertion_ok = body.get("assertion").and_then(Value::as_str) == Some(IDENTITY_TOKEN);
     state.exchanges.push(body);
     if !(rule_ok && assertion_ok) {
@@ -258,7 +267,7 @@ fn exchange(state: &mut State, body: Value) -> HttpResponse {
     )
 }
 
-fn list(items: Vec<Value>) -> HttpResponse {
+fn list(items: &[Value]) -> HttpResponse {
     reply(200, &json!({ "data": items, "next_page": null }))
 }
 
@@ -266,7 +275,9 @@ fn route(state: &mut State, method: Method, path: &str, body: Value) -> HttpResp
     let (path, _query) = path.split_once('?').unwrap_or((path, ""));
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
-        (Method::Get, ["v1", "agents"]) => list(state.agents.values().cloned().collect()),
+        (Method::Get, ["v1", "agents"]) => {
+            list(&state.agents.values().cloned().collect::<Vec<_>>())
+        }
         (Method::Post, ["v1", "agents"]) => {
             let id = next_id(state, "agent");
             let mut created = body;
@@ -275,13 +286,13 @@ fn route(state: &mut State, method: Method, path: &str, body: Value) -> HttpResp
             state.agents.insert(id, created.clone());
             reply(200, &created)
         }
-        (Method::Get, ["v1", "agents", id]) => state
-            .agents
-            .get(*id)
-            .map_or_else(|| error(404, "not_found_error", "no such agent"), |a| reply(200, a)),
+        (Method::Get, ["v1", "agents", id]) => state.agents.get(*id).map_or_else(
+            || error(404, "not_found_error", "no such agent"),
+            |a| reply(200, a),
+        ),
         (Method::Post, ["v1", "agents", id]) => update_agent(state, id, body),
         (Method::Get, ["v1", "environments"]) => {
-            list(state.environments.values().cloned().collect())
+            list(&state.environments.values().cloned().collect::<Vec<_>>())
         }
         (Method::Post, ["v1", "environments"]) => {
             let id = next_id(state, "env");
@@ -312,11 +323,7 @@ fn route(state: &mut State, method: Method, path: &str, body: Value) -> HttpResp
             let interrupt = body
                 .get("events")
                 .and_then(Value::as_array)
-                .is_some_and(|events| {
-                    events
-                        .iter()
-                        .any(|event| event["type"] == "user.interrupt")
-                });
+                .is_some_and(|events| events.iter().any(|event| event["type"] == "user.interrupt"));
             if interrupt {
                 session.interrupted = true;
             }
@@ -327,7 +334,10 @@ fn route(state: &mut State, method: Method, path: &str, body: Value) -> HttpResp
                 return error(404, "not_found_error", "no such session");
             };
             session.archived = true;
-            reply(200, &json!({ "id": id, "archived_at": "2026-12-03T00:00:00Z" }))
+            reply(
+                200,
+                &json!({ "id": id, "archived_at": "2026-12-03T00:00:00Z" }),
+            )
         }
         _ => error(404, "not_found_error", "no such route"),
     }
@@ -353,7 +363,10 @@ fn update_agent(state: &mut State, id: &str, body: Value) -> HttpResponse {
 }
 
 fn start(state: &mut State, body: Value) -> HttpResponse {
-    let agent = body.get("agent").and_then(Value::as_str).unwrap_or_default();
+    let agent = body
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let environment = body
         .get("environment_id")
         .and_then(Value::as_str)
@@ -393,5 +406,5 @@ fn events(state: &mut State, id: &str) -> HttpResponse {
         return error(404, "not_found_error", "no such session");
     };
     session.served = (session.served + 1).min(session.events.len());
-    list(session.events[..session.served].to_vec())
+    list(&session.events[..session.served])
 }

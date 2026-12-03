@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use millwright_adapters::actions::{
     self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow,
 };
+use millwright_adapters::managed;
 use millwright_config::graph::Graph;
 use millwright_config::identity::IdentityKind;
 use millwright_config::lock::{self, PolicyLock};
-use millwright_adapters::managed;
 use millwright_config::plan::{AgentShape, FactoryShape, MANAGED_PROVIDER};
 use millwright_config::policy::RepoName;
 use millwright_diag::{Diagnostic, codes};

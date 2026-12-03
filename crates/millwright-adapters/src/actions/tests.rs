@@ -621,9 +621,10 @@ fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_
             ..text.find("\n  finish:").expect("a finish job")];
         assert!(agent.contains("    environment: mw-agents "), "{agent}");
         assert!(agent.contains("id-token: write"), "{agent}");
-        assert!(agent.contains(
-            "ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}"
-        ));
+        assert!(
+            agent
+                .contains("ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}")
+        );
         assert!(agent.contains("ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}"));
         assert!(agent.contains("ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}"));
         assert!(agent.contains(
@@ -634,7 +635,10 @@ fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_
         assert!(!agent.contains("claude-code-action"), "{agent}");
         assert!(!text.contains("GITHUB_OUTPUT"));
         let prepare = &text[..text.find("\n  agent:").expect("an agent job")];
-        assert!(!prepare.contains("id-token"), "only the agent job asks for OIDC");
+        assert!(
+            !prepare.contains("id-token"),
+            "only the agent job asks for OIDC"
+        );
         assert_eq!(excess(&workflows, &stages, job_token), []);
         let job = coder
             .jobs
@@ -644,6 +648,14 @@ fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_
         assert_eq!(job.token.get("id-token").map(String::as_str), Some("write"));
     }
     let plain = generate(&spec(), &[stage("coder")]).expect("generates");
-    assert!(plain.iter().all(|workflow| !workflow.text.contains("id-token")));
-    assert!(plain.iter().all(|workflow| !workflow.text.contains("environment:")));
+    assert!(
+        plain
+            .iter()
+            .all(|workflow| !workflow.text.contains("id-token"))
+    );
+    assert!(
+        plain
+            .iter()
+            .all(|workflow| !workflow.text.contains("environment:"))
+    );
 }

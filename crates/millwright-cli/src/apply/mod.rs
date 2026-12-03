@@ -364,7 +364,9 @@ impl Session<'_> {
             output.hint(&line);
         }
         match remote {
-            Ok(remote) => {
+            Ok(mut remote) => {
+                remote.managed =
+                    plan::managed::read(self.shape, self.repo, &client.client, self.deps);
                 output.hint(&plan::read_line(self.repo, started, &client.client));
                 if remote.secrets.is_none() && !self.shape.secrets.is_empty() {
                     output.hint(plan::UNCHECKED_SECRETS);
@@ -414,7 +416,8 @@ impl Session<'_> {
 
     fn steps(&self, computed: &Computed, remote: Option<&Remote>) -> Vec<Step> {
         let wanted: Vec<_> = self.shape.labels.iter().map(plan::wanted).collect();
-        let desired: Vec<Desired> = labels::desired(&wanted);
+        let mut desired: Vec<Desired> = labels::desired(&wanted);
+        desired.extend(plan::managed::desired(self.shape));
         computed
             .plan
             .changes
@@ -662,9 +665,15 @@ impl Session<'_> {
             .unwrap_or_default();
         let clock = self.deps.clock.clone();
         let stamp = move || rfc3339(clock.now());
+        let executor = plan::managed::Executor {
+            shape: self.shape,
+            repo: self.repo,
+            github: client,
+            read: remote.managed.as_ref(),
+        };
         let mut shown = |report: &StepReport| self.show(report, width, output);
-        let outcome = block_on(apply::run(
-            client, &context, steps, &entries, &stamp, &mut shown,
+        let outcome = block_on(apply::run_with(
+            client, &context, steps, &entries, &stamp, &mut shown, &executor,
         ));
         match outcome {
             Ok(Ok(reports)) => Ok(reports),

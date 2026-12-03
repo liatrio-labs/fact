@@ -126,13 +126,11 @@ pub struct Followed {
 pub fn ending_of(event: &Value) -> Option<Ending> {
     let kind = event.get("type").and_then(Value::as_str)?;
     match kind {
-        "session.status_idle" => {
-            match event.pointer("/stop_reason/type").and_then(Value::as_str) {
-                Some("budget_reached") => Some(Ending::BudgetReached),
-                Some("requires_action") => Some(Ending::NeedsAction),
-                _ => Some(Ending::Finished),
-            }
-        }
+        "session.status_idle" => match event.pointer("/stop_reason/type").and_then(Value::as_str) {
+            Some("budget_reached") => Some(Ending::BudgetReached),
+            Some("requires_action") => Some(Ending::NeedsAction),
+            _ => Some(Ending::Finished),
+        },
         "session.status_terminated" => Some(Ending::Failed("the session terminated".to_owned())),
         "session.error" => Some(Ending::Failed(
             event
@@ -282,11 +280,7 @@ impl Follow<'_> {
                 page = Some(next.to_owned());
                 continue;
             }
-            let waited = self
-                .clock
-                .now()
-                .duration_since(started)
-                .unwrap_or_default();
+            let waited = self.clock.now().duration_since(started).unwrap_or_default();
             if self.timeout.is_some_and(|limit| waited >= limit) {
                 interrupt(self.client, session).await?;
                 log("session: interrupted at limits.timeout");

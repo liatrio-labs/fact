@@ -7,6 +7,7 @@
 //! one would give.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -45,7 +46,7 @@ pub fn tool_name(listed: &str) -> Option<&'static str> {
     let base = listed.split('(').next().unwrap_or_default().trim();
     let folded: String = base
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .collect::<String>()
         .to_ascii_lowercase();
     match folded.as_str() {
@@ -135,16 +136,23 @@ pub struct StageInput<'a> {
 /// The model of a stage whose file names none.
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
+/// The model that `model: opus` names.
+pub const OPUS_MODEL: &str = "claude-opus-5-5";
+
 impl AgentSpec {
     /// The agent for one stage.
     #[must_use]
     pub fn new(input: &StageInput<'_>) -> Self {
         let model = match input.model.trim() {
-            "" | "inherit" => DEFAULT_MODEL.to_owned(),
+            "" | "inherit" | "sonnet" => DEFAULT_MODEL.to_owned(),
+            "opus" => OPUS_MODEL.to_owned(),
             model => model.to_owned(),
         };
         let description = if input.description.trim().is_empty() {
-            format!("The {} stage of the {} factory.", input.stage, input.factory)
+            format!(
+                "The {} stage of the {} factory.",
+                input.stage, input.factory
+            )
         } else {
             input.description.trim().to_owned()
         };
@@ -365,7 +373,7 @@ pub fn environment_fields(environment: &Value) -> BTreeMap<String, String> {
             summary.push_str("+packages");
         }
         if hosts > 0 {
-            summary.push_str(&format!("+{hosts} hosts"));
+            let _ = write!(summary, "+{hosts} hosts");
         }
     }
     BTreeMap::from([
@@ -385,7 +393,10 @@ pub fn environment_fields(environment: &Value) -> BTreeMap<String, String> {
 #[must_use]
 pub fn digest(text: &str) -> String {
     let hash = Sha256::digest(text.as_bytes());
-    let hex: String = hash.iter().take(6).map(|byte| format!("{byte:02x}")).collect();
+    let hex = hash.iter().take(6).fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    });
     format!("sha256:{hex}")
 }
 
@@ -422,7 +433,10 @@ fn of_factory(body: &Value, factory: &str) -> bool {
 ///
 /// The call fails for another reason.
 pub async fn agent(client: &ManagedClient, id: &str) -> Result<Option<Remote>, ApiError> {
-    match client.request(Method::Get, &format!("/v1/agents/{id}"), None).await {
+    match client
+        .request(Method::Get, &format!("/v1/agents/{id}"), None)
+        .await
+    {
         Ok(body) => Ok(remote(body)),
         Err(error) if error.status == 404 => Ok(None),
         Err(error) => Err(error),

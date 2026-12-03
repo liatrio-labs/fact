@@ -24,6 +24,11 @@ const AUTH_TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 const IDENTITY_FILE_NAME: &str = "mw-anthropic-identity.jwt";
 
+/// The factory name that the Managed Agents resources and their plan addresses use.
+pub(crate) fn factory_name(shape: &millwright_config::plan::FactoryShape) -> &str {
+    shape.name.as_deref().unwrap_or("factory")
+}
+
 pub(crate) fn in_actions(deps: &AuthDeps) -> bool {
     deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true")
 }
@@ -88,9 +93,9 @@ fn actions_credential(
             managed::ORGANIZATION_VARIABLE
         ));
     };
-    let file = set(deps, managed::IDENTITY_FILE_ENV).map(PathBuf::from).or_else(|| {
-        set(deps, "RUNNER_TEMP").map(|dir| Path::new(&dir).join(IDENTITY_FILE_NAME))
-    });
+    let file = set(deps, managed::IDENTITY_FILE_ENV)
+        .map(PathBuf::from)
+        .or_else(|| set(deps, "RUNNER_TEMP").map(|dir| Path::new(&dir).join(IDENTITY_FILE_NAME)));
     let identity: Box<dyn IdentityToken> = match (set(deps, OIDC_URL), set(deps, OIDC_TOKEN)) {
         (Some(url), Some(token)) => Box::new(GitHubOidc::new(
             Arc::clone(transport),
@@ -196,8 +201,7 @@ mod tests {
     }
 
     fn kind(deps: &AuthDeps) -> Result<&'static str, String> {
-        let transport: Arc<dyn HttpTransport> =
-            Arc::new(millwright_testkit::ReplayTransport::new(
+        let transport: Arc<dyn HttpTransport> = Arc::new(millwright_testkit::ReplayTransport::new(
             millwright_testkit::Cassette {
                 version: 1,
                 exchanges: Vec::new(),
@@ -213,7 +217,10 @@ mod tests {
             ("ANTHROPIC_API_KEY", "placeholder"),
         ];
         let missing = kind(&with(&base)).expect_err("no rule");
-        assert!(missing.contains("ANTHROPIC_FEDERATION_RULE_ID"), "{missing}");
+        assert!(
+            missing.contains("ANTHROPIC_FEDERATION_RULE_ID"),
+            "{missing}"
+        );
         assert!(!missing.contains("placeholder"));
 
         let ids = [

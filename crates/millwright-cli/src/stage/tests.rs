@@ -2362,7 +2362,10 @@ fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) 
         ("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_test".to_owned()),
         ("ANTHROPIC_ORGANIZATION_ID", "org-test".to_owned()),
         ("ANTHROPIC_IDENTITY_TOKEN_FILE", identity),
-        ("ACTIONS_ID_TOKEN_REQUEST_URL", fake_managed::OIDC_URL.to_owned()),
+        (
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            fake_managed::OIDC_URL.to_owned(),
+        ),
         (
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
             fake_managed::OIDC_REQUEST_TOKEN.to_owned(),
@@ -2456,9 +2459,19 @@ fn a_managed_session_runs_with_workload_identity_and_its_message_becomes_the_res
 
     let id = "sesn_00000003";
     assert!(managed.archived(id));
-    assert!(ran.res.err.contains(&format!("session: {id} started with workload identity federation")), "{}", ran.res.err);
+    assert!(
+        ran.res.err.contains(&format!(
+            "session: {id} started with workload identity federation"
+        )),
+        "{}",
+        ran.res.err
+    );
     assert!(ran.res.err.contains("tool: bash"), "{}", ran.res.err);
-    for secret in [fake_managed::ACCESS_TOKEN, fake_managed::IDENTITY_TOKEN, mounted] {
+    for secret in [
+        fake_managed::ACCESS_TOKEN,
+        fake_managed::IDENTITY_TOKEN,
+        mounted,
+    ] {
         assert!(!ran.res.out.contains(secret) && !ran.res.err.contains(secret));
     }
 
@@ -2478,7 +2491,7 @@ fn a_managed_stage_without_an_applied_agent_says_to_run_apply() {
     let ran = run_managed_agent(&root, &managed, false);
     assert_ne!(ran.res.code, 0);
     assert!(ran.res.err.contains("run `mw apply`"), "{}", ran.res.err);
-    assert!(managed.sessions().is_empty());
+    assert_eq!(managed.sessions().len(), 0);
 }
 
 #[test]

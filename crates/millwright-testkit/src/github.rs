@@ -124,6 +124,7 @@ struct State {
     issues: IssueStore,
     run_paths: BTreeMap<String, String>,
     can_create_pull_requests: bool,
+    environments: BTreeSet<String>,
 }
 
 impl State {
@@ -398,6 +399,17 @@ impl FakeGitHub {
             .app
             .variables
             .insert(name.to_owned(), value.to_owned());
+    }
+
+    /// Whether the repository has the deployment environment `name`.
+    #[must_use]
+    pub fn environment(&self, name: &str) -> bool {
+        self.lock().environments.contains(name)
+    }
+
+    /// Creates the deployment environment `name`, as if a person had.
+    pub fn put_environment(&self, name: &str) {
+        self.lock().environments.insert(name.to_owned());
     }
 
     /// Makes reading secret names fail with `403`, as it does for a credential without access.
@@ -1005,6 +1017,20 @@ fn route(
         ),
         (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
             workflow_run(state, method, &other["/actions/runs/".len()..])
+        }
+        (Method::Get | Method::Put, other) if other.starts_with("/environments/") => {
+            let name = other["/environments/".len()..].to_owned();
+            if method == Method::Put {
+                if state.read_only {
+                    return reply(403, &json!({ "message": "Must have admin rights" }));
+                }
+                state.environments.insert(name.clone());
+            }
+            if state.environments.contains(&name) {
+                reply(200, &json!({ "name": name }))
+            } else {
+                not_found()
+            }
         }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state

@@ -61,7 +61,9 @@ struct StepClock(Mutex<SystemTime>);
 
 impl StepClock {
     fn new() -> Self {
-        Self(Mutex::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)))
+        Self(Mutex::new(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+        ))
     }
 
     fn advance(&self, by: Duration) {
@@ -136,8 +138,16 @@ fn federation_exchanges_a_fresh_oidc_token_and_refreshes_before_expiry() {
         200,
         json!({ "access_token": "access-one", "token_type": "Bearer", "expires_in": 600 }),
     );
-    script.answer("GET https://api.anthropic.com/v1/agents/agent_1", 200, json!({ "id": "agent_1" }));
-    script.answer("GET https://api.anthropic.com/v1/agents/agent_1", 200, json!({ "id": "agent_1" }));
+    script.answer(
+        "GET https://api.anthropic.com/v1/agents/agent_1",
+        200,
+        json!({ "id": "agent_1" }),
+    );
+    script.answer(
+        "GET https://api.anthropic.com/v1/agents/agent_1",
+        200,
+        json!({ "id": "agent_1" }),
+    );
     block_on(client.request(Method::Get, "/v1/agents/agent_1", None)).expect("first call");
     block_on(client.request(Method::Get, "/v1/agents/agent_1", None)).expect("cached token");
 
@@ -148,7 +158,11 @@ fn federation_exchanges_a_fresh_oidc_token_and_refreshes_before_expiry() {
         200,
         json!({ "access_token": "access-two", "expires_in": 600 }),
     );
-    script.answer("GET https://api.anthropic.com/v1/agents/agent_1", 200, json!({ "id": "agent_1" }));
+    script.answer(
+        "GET https://api.anthropic.com/v1/agents/agent_1",
+        200,
+        json!({ "id": "agent_1" }),
+    );
     block_on(client.request(Method::Get, "/v1/agents/agent_1", None)).expect("refreshed");
 
     let seen = script.seen();
@@ -170,7 +184,7 @@ fn federation_exchanges_a_fresh_oidc_token_and_refreshes_before_expiry() {
     assert_eq!(header(&seen[2], "authorization"), "Bearer access-one");
     assert_eq!(header(&seen[2], "anthropic-beta"), BETA);
     assert_eq!(header(&seen[2], "anthropic-version"), API_VERSION);
-    assert!(header(&seen[2], "x-api-key").is_empty());
+    assert_eq!(header(&seen[2], "x-api-key"), "");
     assert_eq!(header(&seen[3], "authorization"), "Bearer access-one");
     assert_eq!(body_of(&seen[5])["assertion"], "jwt-two");
     assert_eq!(header(&seen[6], "authorization"), "Bearer access-two");
@@ -225,7 +239,7 @@ fn a_local_key_goes_in_x_api_key_and_errors_keep_the_api_type() {
     assert_eq!(error.message, "name is too long");
     let seen = script.seen();
     assert_eq!(header(&seen[0], "x-api-key"), "local-key");
-    assert!(header(&seen[0], "authorization").is_empty());
+    assert_eq!(header(&seen[0], "authorization"), "");
     assert!(!format!("{client:?}").contains("local-key"));
 }
 
@@ -301,7 +315,9 @@ fn the_fields_of_an_agent_as_returned_match_the_spec_that_made_it() {
         environment.fields()
     );
     assert_eq!(
-        control::environment_fields(&json!({ "name": "mw-acme", "config": { "type": "cloud", "networking": { "type": "unrestricted" } } }))["networking"],
+        control::environment_fields(
+            &json!({ "name": "mw-acme", "config": { "type": "cloud", "networking": { "type": "unrestricted" } } })
+        )["networking"],
         "unrestricted"
     );
 }
@@ -386,8 +402,8 @@ fn following_a_session_logs_each_event_once_and_keeps_the_last_message() {
         timeout: Some(Duration::from_secs(600)),
     };
     let mut lines = Vec::new();
-    let followed = block_on(follow.run("sesn_1", &mut |line| lines.push(line.to_owned())))
-        .expect("followed");
+    let followed =
+        block_on(follow.run("sesn_1", &mut |line| lines.push(line.to_owned()))).expect("followed");
     assert_eq!(followed.ending, Ending::Finished);
     assert!(
         followed
@@ -417,7 +433,11 @@ fn a_session_past_its_timeout_is_interrupted_and_budget_and_errors_end_it() {
     );
     script.answer("/events?limit=100", 200, json!({ "data": [] }));
     script.answer("/events?limit=100", 200, json!({ "data": [] }));
-    script.answer("POST https://api.anthropic.com/v1/sessions/sesn_2/events", 200, json!({}));
+    script.answer(
+        "POST https://api.anthropic.com/v1/sessions/sesn_2/events",
+        200,
+        json!({}),
+    );
     let sleeper = AdvancingSleeper(Arc::clone(&clock));
     let follow = Follow {
         client: &client,
@@ -430,7 +450,8 @@ fn a_session_past_its_timeout_is_interrupted_and_budget_and_errors_end_it() {
     let seen = script.seen();
     assert_eq!(body_of(&seen[2])["events"][0]["type"], "user.interrupt");
 
-    let budget = json!({ "type": "session.status_idle", "stop_reason": { "type": "budget_reached" } });
+    let budget =
+        json!({ "type": "session.status_idle", "stop_reason": { "type": "budget_reached" } });
     assert_eq!(session::ending_of(&budget), Some(Ending::BudgetReached));
     let waiting = json!({ "type": "session.status_idle", "stop_reason": { "type": "requires_action", "event_ids": ["e"] } });
     assert_eq!(session::ending_of(&waiting), Some(Ending::NeedsAction));
@@ -449,7 +470,10 @@ fn the_rule_json_matches_the_subject_audience_and_owner_claim() {
         "repo:liatrio-labs/millwright-hello:environment:mw-agents"
     );
     assert_eq!(rule["match"]["audience"], "https://api.anthropic.com");
-    assert_eq!(rule["match"]["claims"], json!({ "repository_owner": "liatrio-labs" }));
+    assert_eq!(
+        rule["match"]["claims"],
+        json!({ "repository_owner": "liatrio-labs" })
+    );
     assert_eq!(rule["oauth_scope"], "workspace:developer");
     assert_eq!(rule["name"], "mw-liatrio-labs-millwright-hello");
     assert_eq!(issuer_json()["issuer_url"], GITHUB_ISSUER);
@@ -458,8 +482,14 @@ fn the_rule_json_matches_the_subject_audience_and_owner_claim() {
 #[test]
 fn the_capability_table_enforces_budget_natively_and_has_no_turn_limit() {
     let table = capabilities();
-    assert_eq!(table.level(Capability::LimitsBudget), CapabilityLevel::Native);
-    assert_eq!(table.level(Capability::LimitsTimeout), CapabilityLevel::Emulated);
+    assert_eq!(
+        table.level(Capability::LimitsBudget),
+        CapabilityLevel::Native
+    );
+    assert_eq!(
+        table.level(Capability::LimitsTimeout),
+        CapabilityLevel::Emulated
+    );
     assert_eq!(
         table.level(Capability::LimitsMaxTurns),
         CapabilityLevel::Unsupported

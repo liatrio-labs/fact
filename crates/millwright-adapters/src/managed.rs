@@ -273,7 +273,11 @@ impl std::fmt::Debug for Federation {
 impl Federation {
     /// A federation that fetches identity tokens from `identity`.
     #[must_use]
-    pub fn new(ids: FederationIds, identity: Box<dyn IdentityToken>, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        ids: FederationIds,
+        identity: Box<dyn IdentityToken>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
             ids,
             identity,

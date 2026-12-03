@@ -8,5 +8,5 @@ error[MW0424]: `devin` is not built into this version of mw
 3 | provider: devin
   | ^^^^^^^^
   |
-  = help: use one of: claude-code-action, cursor
+  = help: use one of: claude-managed, claude-code-action, cursor
   = help: for the long form, run `mw explain MW0424`

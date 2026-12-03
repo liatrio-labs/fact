@@ -17,7 +17,7 @@ use super::engine::{
 use super::inventory::{self, InventoryError, Journal, Stamp, Stored};
 use super::labels::{self, MARKER};
 use crate::github::{GitHubClient, GitHubError};
-use crate::http::Method;
+use crate::http::{BoxFuture, Method};
 
 /// Why a step stopped the apply.
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +31,14 @@ pub enum ApplyError {
     /// A label exists with this name, and mw did not create it.
     #[error("label `{0}` exists and mw did not create it")]
     NotOwned(String),
+    /// Another system refused or did not answer.
+    #[error("{system}: {message}")]
+    Remote {
+        /// The system, for example `Claude Managed Agents`.
+        system: &'static str,
+        /// What it said, without any credential.
+        message: String,
+    },
     /// A step needs a field that the plan does not carry.
     #[error("the plan has no `{field}` for {address}")]
     Incomplete {
@@ -94,6 +102,38 @@ pub struct StepReport {
     pub outcome: Outcome,
 }
 
+/// What an [`Executor`] did for a step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Executed {
+    /// What happened, for the report.
+    pub note: String,
+    /// The system's id for the thing, for the inventory.
+    pub id: Option<String>,
+}
+
+/// Carries out the steps for resources that are not labels, such as the resources of another
+/// system. Apply keeps the journal and the inventory for them as it does for labels.
+pub trait Executor: Sync {
+    /// The work for `step`, or `None` when the step is not about one of its resources.
+    fn carry_out<'a>(
+        &'a self,
+        step: &'a Step,
+        known: Option<&'a InventoryEntry>,
+    ) -> Option<BoxFuture<'a, Result<Executed, ApplyError>>>;
+}
+
+struct LabelsOnly;
+
+impl Executor for LabelsOnly {
+    fn carry_out<'a>(
+        &'a self,
+        _: &'a Step,
+        _: Option<&'a InventoryEntry>,
+    ) -> Option<BoxFuture<'a, Result<Executed, ApplyError>>> {
+        None
+    }
+}
+
 /// Runs the steps in order.
 ///
 /// `entries` is the inventory the plan was made from, to tell who owns what. `now` gives an RFC
@@ -110,6 +150,23 @@ pub async fn run(
     entries: &[InventoryEntry],
     now: &dyn Fn() -> String,
     report: &mut dyn FnMut(&StepReport),
+) -> Result<Vec<StepReport>, (ApplyError, Vec<StepReport>)> {
+    run_with(client, context, steps, entries, now, report, &LabelsOnly).await
+}
+
+/// As [`run`], with `executor` carrying out the steps that are not about labels.
+///
+/// # Errors
+///
+/// As [`run`].
+pub async fn run_with(
+    client: &GitHubClient,
+    context: &Context<'_>,
+    steps: &[Step],
+    entries: &[InventoryEntry],
+    now: &dyn Fn() -> String,
+    report: &mut dyn FnMut(&StepReport),
+    executor: &dyn Executor,
 ) -> Result<Vec<StepReport>, (ApplyError, Vec<StepReport>)> {
     let mut reports = report_left_out(steps, report);
     let runnable: Vec<&Step> = steps
@@ -152,7 +209,7 @@ pub async fn run(
     }
 
     for step in runnable {
-        let outcome = match carry_out(client, context, step, entries).await {
+        let outcome = match carry_out(client, context, step, entries, executor).await {
             Ok(outcome) => outcome,
             Err(error) => return Err((error, reports)),
         };
@@ -293,6 +350,7 @@ async fn carry_out(
     context: &Context<'_>,
     step: &Step,
     entries: &[InventoryEntry],
+    executor: &dyn Executor,
 ) -> Result<Done, ApplyError> {
     let change = &step.change;
     let key = change.address.key();
@@ -306,6 +364,22 @@ async fn carry_out(
             .or_else(|| known.and_then(|known| known.id.clone())),
         digest: digest.clone(),
     };
+    if let Some(work) = executor.carry_out(step, known) {
+        let done = work.await?;
+        let entry = match change.action {
+            Action::Delete | Action::Release => None,
+            Action::Adopt => Some(entry(Ownership::Adopted, done.id)),
+            Action::Update | Action::Blocked | Action::Manual => Some(entry(
+                known.map_or(Ownership::Owned, |known| known.ownership),
+                done.id,
+            )),
+            Action::Create | Action::Reclaim => Some(entry(Ownership::Owned, done.id)),
+        };
+        return Ok(Done {
+            note: done.note,
+            entry,
+        });
+    }
     match change.action {
         Action::Create => {
             let (label, note) = create(client, context, change).await?;

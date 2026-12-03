@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::pins;
-use crate::managed;
 use super::{Error, FactorySpec, Job, JobKind, Provider, Stage, Workflow, text_digest};
+use crate::managed;
 
 const APP_ID: &str = "MW_APP_ID";
 const APP_KEY: &str = "MW_APP_PRIVATE_KEY";
