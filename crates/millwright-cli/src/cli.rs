@@ -623,6 +623,14 @@ pub(crate) struct PlanArgs {
     #[arg(long, value_name = "ADDRESS")]
     pub(crate) target: Vec<String>,
 
+    /// Use this org policy instead of the owner's default.
+    #[arg(long, value_name = "REPO//PATH[@REF]|FILE")]
+    pub(crate) policy: Option<String>,
+
+    /// Show policy status without failing the plan on policy errors.
+    #[arg(long)]
+    pub(crate) ignore_policy: bool,
+
     /// Report drift only; plan no changes.
     #[arg(long)]
     pub(crate) refresh_only: bool,
@@ -670,11 +678,11 @@ pub(crate) struct ApplyArgs {
     #[arg(long, value_name = "ADDRESS")]
     pub(crate) target: Vec<String>,
 
-    /// Use this org policy instead of the owner's default. Accepted; labels do not depend on it.
+    /// Use this org policy instead of the owner's default.
     #[arg(long, value_name = "REPO//PATH[@REF]|FILE")]
     pub(crate) policy: Option<String>,
 
-    /// Apply despite policy errors. Accepted; labels do not depend on it.
+    /// Apply despite policy errors. Recorded in millwright.lock; the required check still applies.
     #[arg(long)]
     pub(crate) ignore_policy: bool,
 

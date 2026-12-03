@@ -26,7 +26,11 @@ fn mw() -> Command {
         .env_remove("MW_DIR")
         .env_remove("MW_REPO")
         .env_remove("MW_OFFLINE")
-        .env_remove("XDG_CACHE_HOME");
+        .env_remove("XDG_CACHE_HOME")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("PATH", "");
     command
 }
 
@@ -305,6 +309,9 @@ fn a_long_title_wraps_between_words_on_a_terminal_100_columns_wide() {
         .env("TERM", "xterm")
         .env("NO_COLOR", "1")
         .env_remove("CI")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .current_dir(factory(UNDER_CAP));
     let output = command.output().expect("script runs");
     let screen = steady(&String::from_utf8_lossy(&output.stdout).replace('\r', ""));

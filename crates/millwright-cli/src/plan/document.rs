@@ -6,9 +6,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use millwright_adapters::plan::{Action, Change, FieldChange, Plan, Reason, digest};
 use millwright_config::graph::Graph;
+use millwright_config::lock::PolicyLock;
 use millwright_config::plan::{AuthorityChange, FactoryShape, Location};
-use millwright_diag::{Diagnostic, json};
+use millwright_diag::{Diagnostic, Severity, json};
 use serde::Serialize;
+
+use crate::policy::{self, Status, WaiverSummary};
 
 pub(crate) const SCHEMA: &str = "mw.plan/v1";
 
@@ -43,11 +46,129 @@ pub(crate) struct PermissionChange {
     pub(crate) loses: Vec<&'static str>,
 }
 
+/// A policy finding summary in a plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PolicyFinding {
+    pub(crate) code: &'static str,
+    pub(crate) severity: Severity,
+    pub(crate) summary: String,
+}
+
+/// The org policy summary carried in [`Model`] and [`PlanDocument`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PlanPolicy {
+    pub(crate) status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) digest: Option<String>,
+    pub(crate) ignored: bool,
+    pub(crate) previously_ignored: bool,
+    pub(crate) changed_since_apply: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_digest: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) waivers: Vec<WaiverSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) findings: Vec<PolicyFinding>,
+}
+
+impl PlanPolicy {
+    pub(crate) fn from_outcome(
+        outcome: &policy::Outcome,
+        previous: Option<&PolicyLock>,
+    ) -> Option<Self> {
+        let previously_ignored = previous.is_some_and(|policy| policy.ignored);
+        let previous_digest = previous.and_then(|policy| policy.digest.clone());
+        match outcome.summary.status {
+            Status::Skipped => None,
+            Status::None => {
+                let prev = previous?;
+                if outcome.unreachable_remote {
+                    return None;
+                }
+                Some(Self {
+                    status: Status::None,
+                    name: None,
+                    source: prev.source.clone(),
+                    commit: None,
+                    digest: None,
+                    ignored: false,
+                    previously_ignored,
+                    changed_since_apply: true,
+                    previous_digest,
+                    waivers: Vec::new(),
+                    findings: Vec::new(),
+                })
+            }
+            Status::Ignored => Some(Self {
+                status: Status::Ignored,
+                name: None,
+                source: outcome
+                    .lock_source
+                    .clone()
+                    .or_else(|| previous.and_then(|policy| policy.source.clone())),
+                commit: None,
+                digest: None,
+                ignored: true,
+                previously_ignored,
+                changed_since_apply: false,
+                previous_digest,
+                waivers: Vec::new(),
+                findings: Vec::new(),
+            }),
+            Status::Applied | Status::NotCovered | Status::Unreadable | Status::Invalid => {
+                let changed_since_apply = match (previous, &outcome.digest, outcome.summary.status)
+                {
+                    (Some(prev), Some(current), Status::Applied) if !prev.ignored => {
+                        prev.digest.as_deref().is_some_and(|old| old != current)
+                    }
+                    (Some(prev), _, Status::NotCovered) => prev.digest.is_some() || prev.ignored,
+                    _ => false,
+                };
+                let findings = outcome
+                    .findings
+                    .iter()
+                    .map(|diagnostic| PolicyFinding {
+                        code: diagnostic.code().id,
+                        severity: diagnostic.severity(),
+                        summary: diagnostic.summary().to_owned(),
+                    })
+                    .collect();
+                Some(Self {
+                    status: outcome.summary.status,
+                    name: outcome.summary.name.clone(),
+                    source: outcome.summary.source.clone(),
+                    commit: outcome.summary.commit.clone(),
+                    digest: outcome.digest.clone(),
+                    ignored: false,
+                    previously_ignored,
+                    changed_since_apply,
+                    previous_digest,
+                    waivers: outcome.summary.waivers.clone(),
+                    findings,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn has_errors(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Error)
+    }
+}
+
 /// Everything the renderers need.
 pub(crate) struct Model<'a> {
     pub(crate) repository: &'a str,
     pub(crate) shape: &'a FactoryShape,
     pub(crate) baseline: &'a Baseline,
+    pub(crate) policy: Option<PlanPolicy>,
     pub(crate) authority: Vec<AuthorityChange>,
     pub(crate) permissions: Vec<PermissionChange>,
     pub(crate) plan: &'a Plan,
@@ -153,6 +274,8 @@ pub(crate) struct PlanDocument {
     graph_changed: bool,
     authority_baseline: &'static str,
     flow: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy: Option<PlanPolicy>,
     authority_changes: Vec<AuthorityJson>,
     permission_changes: Vec<PermissionJson>,
     changes: Vec<ChangeJson>,
@@ -231,11 +354,11 @@ impl From<&Change> for ChangeJson {
 }
 
 impl PlanDocument {
-    pub(crate) fn new(
+    pub(crate) fn new<'a>(
         model: &Model<'_>,
         graph: &Graph,
         observed_at: SystemTime,
-        diagnostics: &[Diagnostic],
+        diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
     ) -> Self {
         let plan = model.plan;
         Self {
@@ -247,6 +370,7 @@ impl PlanDocument {
             graph_changed: model.graph_changed(),
             authority_baseline: model.baseline.name(),
             flow: model.shape.flow.clone(),
+            policy: model.policy.clone(),
             authority_changes: model
                 .authority
                 .iter()
@@ -280,7 +404,7 @@ impl PlanDocument {
             },
             not_managed: plan.not_managed.iter().map(ToString::to_string).collect(),
             observed: plan.observed.clone(),
-            diagnostics: diagnostics.iter().map(json).collect(),
+            diagnostics: diagnostics.into_iter().map(json).collect(),
         }
     }
 }

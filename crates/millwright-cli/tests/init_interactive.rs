@@ -114,6 +114,10 @@ fn wizard(dir: &Path, extra: &str, steps: &[(&str, &[&str])]) -> Ran {
 fn validates(dir: &Path) {
     Cmd::new(assert_cmd::cargo::cargo_bin!("mw"))
         .args(["validate", "--strict"])
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("PATH", "")
         .current_dir(dir)
         .assert()
         .success()

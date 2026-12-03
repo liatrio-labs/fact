@@ -1,0 +1,58 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: md
+---
+## mw plan for `acme/web`
+
+**Flow:** `intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done`
+
+### Authority
+
+```text
+  planner   writes  comment ≤1
+            limits  30m · 50 turns · 5usd · cooldown 1m
+  coder     writes  open-pr ≤1 [mw, draft] · comment ≤1
+            limits  45m · 60 turns · 8usd · cooldown 5m
+            gates   approval before by @acme/web-maintainers
+  reviewer  writes  review ≤1 · comment ≤2
+            limits  20m · 40 turns · 5usd · cooldown 1m
+            gates   approval after: pull request merged
+```
+
+### Policy
+
+```text
+  name     acme-baseline
+  source   acme/.github/millwright/policy.md (3f2a91c)
+  digest   sha256:aadb8b82311c3337e21c61d870d14273d4ab97c691afd8481fa5d41e5f9ec0ae
+  waiver   budget-cap on acme/web (coder): Migration task needs extra budget. (expires 2027-01-01)
+```
+
+### Changes
+
+```text
+mw will make these changes to acme/web:
+
+  Labels
+  + create   label factory
+  + create   label mw:stage:planner    #5319E7
+  + create   label mw:stage:coder      #1D76DB
+  + create   label mw:stage:reviewer   #FBCA04
+  + create   label mw:stage:queued     #C5DEF5
+  + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
+  + create   label mw                  (coder: open-pr labels)
+
+  Workflows (written to your working tree; commit and merge them to take effect)
+  + create   workflow mw-signal           (.github/workflows/mw-signal.yml)
+  + create   workflow mw-stage-planner    (.github/workflows/mw-stage-planner.yml)
+  + create   workflow mw-stage-coder      (.github/workflows/mw-stage-coder.yml)
+  + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
+  + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
+
+  Files (written to your working tree; commit them with the workflows)
+  + create   .millwright/agents/millwright.lock
+
+Plan: 17 to create, 0 to change, 0 to delete.
+
+Next: mw apply
+```

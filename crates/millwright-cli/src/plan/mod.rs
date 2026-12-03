@@ -32,13 +32,13 @@ use millwright_config::policy::RepoName;
 use millwright_config::{Resolved, SourceFile, resolve};
 use millwright_diag::{Diagnostic, codes};
 
-use self::document::{Baseline, Model, PlanDocument, permission_changes};
+use self::document::{Baseline, Model, PlanDocument, PlanPolicy, permission_changes};
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, PlanArgs, PlanFormat};
 use crate::commands;
 use crate::lockfile;
 use crate::output::Output;
-use crate::policy::home_repo;
+use crate::policy::{self, home_repo};
 use crate::validate::{self, Discovered};
 use crate::workflows::{self, Local};
 
@@ -195,7 +195,7 @@ fn plan_factory<O: Write, E: Write>(
         );
         return RUNTIME;
     };
-    let local = match workflows::read(found, shape, graph, repo.name()) {
+    let mut local = match workflows::prepare(found, shape, repo.name()) {
         Ok(local) => local,
         Err(diagnostics) => {
             for diagnostic in &diagnostics {
@@ -208,14 +208,14 @@ fn plan_factory<O: Write, E: Write>(
         args,
         global,
         deps,
+        found,
+        resolved,
         repo: &repo,
         shape,
         graph,
-        findings: &resolved.report.findings,
         format,
-        local: &local,
     };
-    session.run(output)
+    session.run(&mut local, output)
 }
 
 /// The plan and what it was compared with.
@@ -272,6 +272,7 @@ impl Computed {
         &'a self,
         repository: &'a str,
         shape: &'a FactoryShape,
+        policy: Option<PlanPolicy>,
         refresh_only: bool,
         verbose: u8,
     ) -> Model<'a> {
@@ -279,6 +280,7 @@ impl Computed {
             repository,
             shape,
             baseline: &self.baseline,
+            policy,
             authority: self.authority.clone(),
             permissions: self.permissions.clone(),
             plan: &self.plan,
@@ -293,16 +295,16 @@ struct Session<'a> {
     args: &'a PlanArgs,
     global: &'a GlobalArgs,
     deps: &'a AuthDeps,
+    found: &'a Discovered,
+    resolved: &'a Resolved,
     repo: &'a RepoName,
     shape: &'a FactoryShape,
     graph: &'a Graph,
-    findings: &'a [Diagnostic],
     format: PlanFormat,
-    local: &'a Local,
 }
 
 impl Session<'_> {
-    fn run<O: Write, E: Write>(&self, output: &mut Output<O, E>) -> u8 {
+    fn run<O: Write, E: Write>(&self, local: &mut Local, output: &mut Output<O, E>) -> u8 {
         let client = match client(self.global, self.deps) {
             Ok(client) => client,
             Err((diagnostic, exit)) => {
@@ -333,7 +335,13 @@ impl Session<'_> {
             output.hint(UNCHECKED_SECRETS);
         }
 
-        let pins = actions::used_pins(&self.local.workflows);
+        let (policy_outcome, plan_policy) =
+            match self.evaluate_policy(&client.client, local, output) {
+                Ok(outcome) => outcome,
+                Err(code) => return code,
+            };
+
+        let pins = actions::used_pins(&local.workflows);
         for finding in lockfile::moved_tags(&client.client, &pins) {
             output.diagnostic(&finding);
         }
@@ -341,7 +349,7 @@ impl Session<'_> {
         let computed = Computed::new(
             self.shape,
             &remote,
-            self.local,
+            local,
             &self.args.target,
             self.args.refresh_only,
         );
@@ -349,11 +357,22 @@ impl Session<'_> {
         let model = computed.model(
             &repository,
             self.shape,
+            plan_policy,
             self.args.refresh_only,
             self.global.verbose,
         );
         let plan = &computed.plan;
-        let document = PlanDocument::new(&model, self.graph, self.deps.clock.now(), self.findings);
+        let extra = if self.args.ignore_policy {
+            &[][..]
+        } else {
+            &policy_outcome.findings[..]
+        };
+        let document = PlanDocument::new(
+            &model,
+            self.graph,
+            self.deps.clock.now(),
+            self.resolved.report.findings.iter().chain(extra),
+        );
         if let Some(path) = &self.args.out
             && let Err(code) = save(path, &document, output)
         {
@@ -367,11 +386,54 @@ impl Session<'_> {
             PlanFormat::Human => print_lines(&render::human(&model), true, output),
             PlanFormat::Markdown => print_lines(&render::markdown(&model), false, output),
         }
-        if self.args.exit_code && plan.has_changes() {
+        if !self.args.refresh_only && !self.args.ignore_policy && policy_outcome.has_errors() {
+            INVALID_DIRECTORY
+        } else if self.args.exit_code && plan.has_changes() {
             CHANGES
         } else {
             0
         }
+    }
+    fn evaluate_policy<O: Write, E: Write>(
+        &self,
+        client: &GitHubClient,
+        local: &mut Local,
+        output: &mut Output<O, E>,
+    ) -> Result<(policy::Outcome, Option<PlanPolicy>), u8> {
+        let (policy_outcome, previous_policy) = if self.args.refresh_only {
+            (policy::nothing(policy::Status::Skipped), None)
+        } else if let Some(facts) = self.resolved.facts.as_ref() {
+            policy::evaluate_factory(
+                &self.found.dir,
+                facts,
+                self.args.policy.as_deref(),
+                self.args.ignore_policy,
+                self.global,
+                self.deps,
+                Some(client),
+            )
+        } else {
+            (policy::nothing(policy::Status::Skipped), None)
+        };
+        if !self.args.ignore_policy {
+            for finding in &policy_outcome.findings {
+                output.diagnostic(finding);
+            }
+        }
+        if !self.args.refresh_only {
+            let effective_policy_lock =
+                policy_outcome.effective_policy_lock(previous_policy.as_ref());
+            if let Err(diagnostics) =
+                local.attach_lock(self.found, self.graph, effective_policy_lock)
+            {
+                for diagnostic in &diagnostics {
+                    output.diagnostic(diagnostic);
+                }
+                return Err(RUNTIME);
+            }
+        }
+        let plan_policy = PlanPolicy::from_outcome(&policy_outcome, previous_policy.as_ref());
+        Ok((policy_outcome, plan_policy))
     }
 }
 

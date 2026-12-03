@@ -794,3 +794,191 @@ fn a_credential_that_cannot_read_secrets_does_not_block_apply() {
     assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
     assert!(run.err.contains("Secrets not checked"), "{}", run.err);
 }
+
+const COMPLIANT_POLICY: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 10usd
+---
+";
+
+const STRICT_POLICY: &str = "\
+---
+version: 1
+name: acme-baseline
+rules:
+  - id: budget-cap
+    field: agent.limits.budget
+    at-most: 5usd
+---
+";
+
+#[test]
+fn org_policy_violation_refuses_apply_before_writing_anything() {
+    let github = fake();
+    github.put_remote_file(
+        "acme/.github",
+        "millwright/policy.md",
+        None,
+        STRICT_POLICY,
+        "aaaaaaa000000000000000000000000000000000",
+    );
+    let directory = factory_path("factory");
+    let run = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(run.code, 3, "{}\n{}", run.out, run.err);
+    assert!(run.err.contains("MW0500"), "{}", run.err);
+    assert!(run.err.contains("--ignore-policy"), "{}", run.err);
+    assert_eq!(github.writes(), 0);
+    assert!(
+        !std::path::Path::new(&directory)
+            .join(".github/workflows")
+            .exists()
+    );
+    assert_eq!(lock_in(&directory), "");
+}
+
+#[test]
+fn ignore_policy_records_the_override_in_millwright_lock_and_prints_it_in_plan() {
+    let github = fake();
+    github.put_remote_file(
+        "acme/.github",
+        "millwright/policy.md",
+        None,
+        STRICT_POLICY,
+        "aaaaaaa000000000000000000000000000000000",
+    );
+    let directory = factory_path("factory");
+    let run = apply_in(
+        &directory,
+        &["--yes", "--ignore-policy"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    assert!(
+        run.out
+            .contains("  ignored  --ignore-policy is set; the required check still applies"),
+        "{}",
+        run.out
+    );
+    let lock = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("valid lock");
+    let policy = lock.policy.expect("policy table recorded");
+    assert_eq!(
+        policy.source.as_deref(),
+        Some("acme/.github//millwright/policy.md")
+    );
+    assert!(policy.ignored);
+    assert_eq!(policy.commit, None);
+    assert_eq!(policy.digest, None);
+
+    let again = apply_in(
+        &directory,
+        &["--yes", "--ignore-policy"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+    assert!(again.out.contains("No changes"), "{}", again.out);
+}
+
+#[test]
+fn compliant_org_policy_records_lock_is_idempotent_and_updates_when_policy_changes() {
+    let github = fake();
+    github.put_remote_file(
+        "acme/.github",
+        "millwright/policy.md",
+        None,
+        COMPLIANT_POLICY,
+        "1111111000000000000000000000000000000000",
+    );
+    let directory = factory_path("factory");
+
+    let first = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(first.code, 0, "{}\n{}", first.out, first.err);
+    assert!(first.out.contains("Policy\n"), "{}", first.out);
+
+    let lock = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("valid lock");
+    let policy = lock.policy.expect("policy table");
+    assert_eq!(
+        policy.source.as_deref(),
+        Some("acme/.github//millwright/policy.md")
+    );
+    assert_eq!(
+        policy.commit.as_deref(),
+        Some("1111111000000000000000000000000000000000")
+    );
+    assert_eq!(policy.digest, Some(actions::text_digest(COMPLIANT_POLICY)));
+    assert!(!policy.ignored);
+
+    let second = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(second.code, 0, "{}\n{}", second.out, second.err);
+    assert!(second.out.contains("No changes"), "{}", second.out);
+
+    // Offline / --skip-remote without cache preserves [policy] in millwright.lock.
+    let skip_remote = apply_in(
+        &directory,
+        &["--yes", "--skip-remote"],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(
+        skip_remote.code, 0,
+        "{}\n{}",
+        skip_remote.out, skip_remote.err
+    );
+    assert!(
+        skip_remote.out.contains("No changes"),
+        "{}",
+        skip_remote.out
+    );
+
+    // Policy digest updated on GitHub triggers lock update on next apply.
+    let revised = format!("{COMPLIANT_POLICY}\nClarified.\n");
+    github.put_remote_file(
+        "acme/.github",
+        "millwright/policy.md",
+        None,
+        &revised,
+        "2222222000000000000000000000000000000000",
+    );
+    let third = apply_in(&directory, &["--yes"], &github, &mut Script::none());
+    assert_eq!(third.code, 0, "{}\n{}", third.out, third.err);
+    assert!(
+        third.out.contains("the org policy changed"),
+        "{}",
+        third.out
+    );
+
+    let updated = millwright_config::lock::Lock::parse(&lock_in(&directory)).expect("valid lock");
+    assert_eq!(
+        updated.policy.as_ref().and_then(|p| p.commit.as_deref()),
+        Some("2222222000000000000000000000000000000000")
+    );
+    assert_eq!(
+        updated.policy.as_ref().and_then(|p| p.digest.as_deref()),
+        Some(actions::text_digest(&revised).as_str())
+    );
+}
+
+#[test]
+fn skip_remote_with_local_policy_file_refuses_violations() {
+    let github = fake();
+    let directory = factory_path("factory");
+    let policy_file = std::path::Path::new(&directory).join("local-policy.md");
+    fs::write(&policy_file, STRICT_POLICY).expect("write policy");
+    let policy_arg = policy_file.display().to_string();
+
+    let run = apply_in(
+        &directory,
+        &["--yes", "--skip-remote", "--policy", &policy_arg],
+        &github,
+        &mut Script::none(),
+    );
+    assert_eq!(run.code, 3, "{}\n{}", run.out, run.err);
+    assert!(run.err.contains("MW0500"), "{}", run.err);
+    assert_eq!(lock_in(&directory), "");
+}
