@@ -450,12 +450,18 @@ impl FakeGitHub {
     /// A review of a pull request, with its state in capitals: `APPROVED`, `CHANGES_REQUESTED`,
     /// or `COMMENTED`.
     pub fn put_review(&self, number: u64, login: &str, review: &str) {
+        self.put_review_at(number, login, review, "2026-01-01T00:00:00Z");
+    }
+
+    /// A review of a pull request that was submitted at `submitted_at` (UTC, ISO 8601).
+    pub fn put_review_at(&self, number: u64, login: &str, review: &str, submitted_at: &str) {
         for pull in &mut self.lock().pulls {
             if pull.number == number {
                 pull.reviews.push(FakeReview {
                     login: login.to_owned(),
                     state: review.to_owned(),
                     body: String::new(),
+                    submitted_at: submitted_at.to_owned(),
                 });
             }
         }

@@ -484,6 +484,87 @@ fn a_pull_request_that_is_open_or_closed_without_a_merge_is_not_an_approval() {
     assert_eq!(done.out, "  Checked 2 tasks, changed 0.\n");
 }
 
+fn waiting_for_a_review(fake: &FakeGitHub, number: u64, branch: &str) -> u64 {
+    let mut record = task(fake, number, "reviewer", Status::Waiting);
+    record.phase = Some(Phase::ApprovalAfter);
+    record.current_mut().branch = Some(branch.to_owned());
+    seed(fake, number, &record);
+    fake.put_branch(branch);
+    fake.open_pull(branch, "main", "A change", "millwright[bot]")
+}
+
+fn reconcile_review(fake: &FakeGitHub) -> Outcome {
+    reconcile_factory(
+        "reconcile-review",
+        Arc::new(fake.clone()),
+        &NoPoll,
+        &[],
+        &[],
+        false,
+    )
+}
+
+#[test]
+fn an_approval_review_written_while_no_signal_job_ran_approves_the_gate() {
+    let fake = repository();
+    let pull = waiting_for_a_review(&fake, 40, "mw/40-change");
+    fake.put_review_at(pull, "alice", "APPROVED", &ago(600));
+    let done = reconcile_review(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#40: caught-up"), "{}", done.out);
+    let record = record_on(&fake, 40).expect("a record");
+    assert_eq!(
+        record.stages["reviewer"]
+            .approval_after
+            .as_ref()
+            .map(|a| a.by.as_str()),
+        Some("alice")
+    );
+    assert_eq!(
+        reconcile_review(&fake).out,
+        "  Checked 1 tasks, changed 0.\n"
+    );
+}
+
+#[test]
+fn a_review_from_someone_who_may_not_decide_or_from_before_the_wait_changes_nothing() {
+    let fake = repository();
+    let pull = waiting_for_a_review(&fake, 41, "mw/41-change");
+    fake.put_review_at(pull, "rae", "APPROVED", &ago(600));
+    fake.put_review_at(pull, "alice", "APPROVED", &ago(9000));
+    fake.put_review_at(pull, "alice", "COMMENTED", &ago(500));
+    let before = writes(&fake).len();
+    let done = reconcile_review(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert_eq!(writes(&fake).len(), before);
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn a_review_that_asks_for_changes_while_no_signal_job_ran_is_routed_as_the_signal_would() {
+    let fake = repository();
+    let pull = waiting_for_a_review(&fake, 42, "mw/42-change");
+    fake.put_review_at(pull, "mia", "CHANGES_REQUESTED", &ago(600));
+    let done = reconcile_review(&fake);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("#42: caught-up"), "{}", done.out);
+    assert_ne!(
+        record_on(&fake, 42).map(|r| r.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn an_open_pull_request_without_a_review_is_left_alone() {
+    let fake = repository();
+    waiting_for_a_review(&fake, 43, "mw/43-change");
+    let done = reconcile_review(&fake);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+}
+
 fn moved_marker(fake: &FakeGitHub, number: u64, actor: &str, label: &str) {
     let mut late = task(fake, number, "coder", Status::Running);
     late.current_mut().deadline = Some(ago(60));
