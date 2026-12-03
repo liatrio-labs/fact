@@ -104,6 +104,8 @@ jobs:
         run: zizmor .github/workflows/
       - name: Validate cliff.toml
         run: git-cliff --config cliff.toml --unreleased -o /dev/null
+      - name: Test the sandbox sweeper
+        run: .github/scripts/test-sweep-sandbox.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
