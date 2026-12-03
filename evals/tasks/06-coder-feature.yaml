@@ -13,7 +13,7 @@ task:
     Add `--shout` option to `greet.sh` so `sh greet.sh --shout Alice` prints `HELLO, ALICE!`.
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/102
   handoffs:
     planner: |

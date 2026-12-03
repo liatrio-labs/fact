@@ -17,7 +17,7 @@ pub mod managed;
 mod secrets;
 
 pub use clock::{Clock, FixedClock, SyncClock};
-pub use fake::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};
+pub use fake::{FakeAgents, FakeEvents, FakeProjectTool, FakeRepository};
 pub use fixture::{Fixture, FixtureError, cases, run_cases};
 pub use http::{
     CASSETTE_VERSION, Cassette, CassetteError, Exchange, RecordTransport, RecordedRequest,

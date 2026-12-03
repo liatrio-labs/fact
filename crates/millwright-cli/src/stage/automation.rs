@@ -6,7 +6,7 @@ use millwright_adapters::cursor::automation::{
     AutomationResult, check_digest, is_author, parse_result_comment, prompt_digest,
 };
 use millwright_adapters::http::Method;
-use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, TaskId};
+use millwright_adapters::{ProjectToolProvider, ProviderError, RunCx, TaskId};
 use millwright_run::automation::{
     Excess, MarkerStep, Observed, audit, marker_step, note_marker, run_marker,
 };
@@ -155,7 +155,7 @@ pub(super) fn stale(ctx: &PhaseRunArgs<'_>, expected: &str, found: &Found) -> Re
         .map_err(|stale| stale.detail)
 }
 
-/// The writes that the automation made, found on the tracker: its comments except the result,
+/// The writes that the automation made, found on the project tool: its comments except the result,
 /// the pull requests it opened for the task, and the labels it added.
 pub(super) async fn observed(
     ctx: &PhaseRunArgs<'_>,

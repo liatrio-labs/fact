@@ -9,7 +9,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use millwright_adapters::issues::RecordState;
-use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, StageStatus};
+use millwright_adapters::{ProjectToolProvider, ProviderError, RunCx, StageStatus};
 use millwright_config::grammar::parse_duration;
 use millwright_run::Command;
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, RunLimits, intake};

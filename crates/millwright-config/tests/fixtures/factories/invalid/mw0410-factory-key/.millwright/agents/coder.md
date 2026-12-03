@@ -1,6 +1,6 @@
 ---
 description: Implement the approved spec.
-coordination:
+project-tool:
   provider: github-issues
 ---
 Implement the spec.

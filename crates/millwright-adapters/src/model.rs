@@ -62,7 +62,7 @@ macro_rules! name_type {
 }
 
 name_type!(
-    /// A task in the tracker.
+    /// A task in the project tool.
     TaskId
 );
 name_type!(
@@ -266,7 +266,7 @@ pub enum StageStatus {
     Done,
     /// A person stopped the task, and it waits to be resumed.
     Paused,
-    /// The task is over without finishing: rejected or cancelled. The tracker shows no marker.
+    /// The task is over without finishing: rejected or cancelled. The project tool shows no marker.
     Closed,
 }
 
@@ -279,7 +279,7 @@ pub struct StageMarker {
     pub status: StageStatus,
 }
 
-/// A task as the tracker shows it.
+/// A task as the project tool shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// The task.
@@ -290,7 +290,7 @@ pub struct Task {
     pub stage: Option<StageMarker>,
     /// Its labels.
     pub labels: BTreeSet<String>,
-    /// Its tracker status, once set.
+    /// Its project tool status, once set.
     pub status: Option<String>,
     /// Who it is assigned to.
     pub assignees: BTreeSet<Actor>,
@@ -319,7 +319,7 @@ pub struct Handoff {
 /// The factory-owned record of a task. Only the factory identity can author it.
 pub use millwright_run::TaskRecord;
 
-/// What a person may do in the tracker.
+/// What a person may do in the project tool.
 pub use millwright_run::Permission;
 
 /// A comment on a task.
@@ -345,7 +345,7 @@ pub enum Trust {
 pub enum HookAction {
     /// Add labels.
     AddLabels(Vec<String>),
-    /// Move the task to a tracker status.
+    /// Move the task to a project tool status.
     SetStatus(String),
     /// Assign people.
     Assign(Vec<Actor>),

@@ -14,7 +14,7 @@ use std::path::Path;
 use millwright_adapters::cursor::automation;
 use millwright_adapters::diff;
 use millwright_adapters::{
-    Actor, Comment, CoordinationProvider, ProviderError, RunCx, TaskId, Trust,
+    Actor, Comment, ProjectToolProvider, ProviderError, RunCx, TaskId, Trust,
 };
 use millwright_config::SourceFile;
 use millwright_config::plan::{authority_changes, repo_name};

@@ -3,7 +3,7 @@
 //! task that the factory touched in the last 24 hours, in flight or done.
 
 use millwright_adapters::issues::{GitHubIssues, RecordState};
-use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, TaskId};
+use millwright_adapters::{ProjectToolProvider, ProviderError, RunCx, TaskId};
 use millwright_config::plan::FactoryShape;
 use millwright_run::TaskRecord;
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Seconds, admit_run};

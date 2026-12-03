@@ -4,7 +4,7 @@ expression: screen(&ran.output)
 ---
 ┌  millwright · set up a software factory for acme/web
 │
-●  Repository: acme/web (from git remote "origin") · Tracker: GitHub Issues · Jobs: GitHub Actions
+●  Repository: acme/web (from git remote "origin") · Project tool: GitHub Issues · Jobs: GitHub Actions
 │
 ■  Which pipeline do you want to start from?
 │  Plan → Code → Review → Human merge

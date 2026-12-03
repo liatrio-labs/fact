@@ -13,7 +13,7 @@ task:
     Running `sh slug.sh "  Hello, World!  "` prints `-hello-world-` instead of `hello-world`.
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/101
   handoffs:
     planner: |

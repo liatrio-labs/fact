@@ -2,7 +2,7 @@
 version: 1
 name: acme-rich
 
-coordination:
+project-tool:
   provider: github-issues
   intake:
     label: factory

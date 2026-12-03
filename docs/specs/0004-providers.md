@@ -7,7 +7,7 @@ An adapter connects millwright's neutral model (tasks, stages, handoffs, agents)
 
 | Kind | Question it answers | First release | Later |
 | --- | --- | --- | --- |
-| `coordination` | Where do tasks live, and how is the stage shown? | GitHub Issues (+ Projects v2) | Linear, Jira, Vercel boards |
+| `project-tool` | Where do tasks live, and how is the stage shown? | GitHub Issues (+ Projects v2) | Linear, Jira, Vercel boards |
 | `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
 | `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; a scheduled-poll mode |
 | `agents` | Who does the work in an agent stage? | Claude Managed Agents (the default), Cursor cloud agents, Claude (claude-code-action) | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
@@ -34,15 +34,15 @@ Capabilities by kind (v1 list; adapters may add more):
 | all | `provision` | Create or update the provider-side resources the factory needs. |
 | all | `drift.read` | Read back provider-side configuration to compare with desired state. |
 | all | `identity` | Act as a dedicated factory identity (see [0006](0006-identity-and-secrets.md)). |
-| coordination | `intake` | Detect that a task entered the factory, and who caused it. |
-| coordination | `intake.permission` | Check the permission of the person who caused intake. |
-| coordination | `stage_marker` | Show and change a task's stage and status where people look. |
-| coordination | `task_record` | Store a factory-owned, machine-readable record per task that only the factory identity can author. |
-| coordination | `handoff` | Post a visible handoff that the next stage can find. |
-| coordination | `comment_filter` | Tell trusted comments from untrusted ones. |
-| coordination | `approval.signal` | Map an approval gate's `wait-for: signal` to a tracker action (label, workflow state). |
-| coordination | `labels`, `status.set`, `assign` | Hook actions: change labels, move the task to a status or workflow state, assign people. |
-| coordination | `events.push` | Deliver task events to the event adapter without polling. |
+| project tool | `intake` | Detect that a task entered the factory, and who caused it. |
+| project tool | `intake.permission` | Check the permission of the person who caused intake. |
+| project tool | `stage_marker` | Show and change a task's stage and status where people look. |
+| project tool | `task_record` | Store a factory-owned, machine-readable record per task that only the factory identity can author. |
+| project tool | `handoff` | Post a visible handoff that the next stage can find. |
+| project tool | `comment_filter` | Tell trusted comments from untrusted ones. |
+| project tool | `approval.signal` | Map an approval gate's `wait-for: signal` to a project tool action (label, workflow state). |
+| project tool | `labels`, `status.set`, `assign` | Hook actions: change labels, move the task to a status or workflow state, assign people. |
+| project tool | `events.push` | Deliver task events to the event adapter without polling. |
 | repository | `branch.create`, `pr.open`, `pr.read`, `pr.review`, `checks.read` | Code host operations stages need. |
 | repository | `events.push` | Deliver repository events (pull request opened, merged, reviewed) to the event adapter. |
 | events | `run.on_event` | Run `mw` in a job when an event arrives. |
@@ -68,7 +68,7 @@ Capabilities by kind (v1 list; adapters may add more):
 | agents | `repository.remote` | Work on a repository other than the one its job runs in. Needed for the [factory repository layout](0002-agent-files.md#factory-repository-layout). |
 | repository | `targets.multiple` | Scope credentials per repository, so one factory can target several repositories. |
 
-Some capabilities are required for a factory to work at all. `serialize.per_task` must be `native` or `emulated`; without it, two jobs could change one task at the same time. If a coordination adapter lacks `events.push`, the event adapter's `run.schedule` must be available, and task intake happens on the reconcile schedule.
+Some capabilities are required for a factory to work at all. `serialize.per_task` must be `native` or `emulated`; without it, two jobs could change one task at the same time. If a project tool adapter lacks `events.push`, the event adapter's `run.schedule` must be available, and task intake happens on the reconcile schedule.
 
 ## Adapter compatibility
 
@@ -112,8 +112,8 @@ pub trait Reconcile: Provider {
     async fn apply(&self, cx: &ApplyCx, change: &Change) -> Result<Applied, ProviderError>;
 }
 
-/// Coordination: where tasks, stage markers, records, and handoffs live.
-pub trait CoordinationProvider: Provider {
+/// Project tool: where tasks, stage markers, records, and handoffs live.
+pub trait ProjectToolProvider: Provider {
     async fn task(&self, cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError>;
     async fn set_stage(&self, cx: &RunCx, id: &TaskId, m: &StageMarker) -> Result<(), ProviderError>;
     async fn post_handoff(&self, cx: &RunCx, id: &TaskId, h: &Handoff) -> Result<HandoffRef, ProviderError>;
@@ -161,7 +161,7 @@ Slice 13 puts the neutral half of the traits in `crates/millwright-adapters` (`c
 - `Reconcile::desired` takes no factory yet, `observe` takes no context, and `diff` is a free function in `model`. `observe` returns each resource with an `Ownership` (`Mine` when a marker or the inventory proves that mw created it, else `Foreign`). `diff` returns creates and updates for resources that do not exist or that mw owns. It never returns a delete, and it never updates a `Foreign` resource: it lists the address as foreign, and plan shows a conflict. `apply` refuses to change a resource that mw did not create.
 - `CapabilitySet` must hold a level for each capability of its kind, and no other level. `CapabilitySet::new` rejects a table that does not.
 - `EventsPush` applies to repository adapters only.
-- `RepositoryProvider::open_pr` returns the open pull request of a branch if one exists. `CoordinationProvider::comment_trust` returns `Untrusted` for every comment when `intake.permission` is not available.
+- `RepositoryProvider::open_pr` returns the open pull request of a branch if one exists. `ProjectToolProvider::comment_trust` returns `Untrusted` for every comment when `intake.permission` is not available.
 - `AgentProvider::completion_from_event` is not in code yet.
 - `claude-code-action` is in code as `millwright_adapters::claude`. `inputs` computes `claude_args` (`--model`, `--allowedTools`, `--max-turns`, `--max-budget-usd`, and `--json-schema` from `millwright_run::outputs::result_schema`) and `allowed_bots`, which is the factory's login and nothing else. `ClaudeCodeAction` implements the agent traits over the workflow runs of the repository: a run is the workflow run of the stage job (`GITHUB_RUN_ID`), `status` reads `GET /actions/runs/{id}`, `cancel` posts to `/cancel` and treats a run that already ended as stopped, and `followup` keeps the message for the next attempt's prompt. `dispatch.idempotent` is the adapter's own ledger within one job; across jobs it is the task record and the per-task concurrency group, which the stage runner checks. `collect` writes the conclusion and the structured output for the finish job.
 - `millwright_adapters::bundle` carries an `open-pr` out of the agent job: `create` packs the commits of one `mw/` branch that the base lacks, and `unpack` refuses anything but exactly one such branch that grows from the base, then lists every path the commits change (a rename counts under both names) and the factory paths among them. `push` publishes the branch with the finish job's token.
@@ -178,7 +178,7 @@ Rules for adapter code:
 - Adapters are built in. v0.1 has no plugin loading: no WASM components and no subprocess protocol. New adapters are contributed upstream. A plugin interface may come after the built-in adapters have shown what the traits must look like.
 - Adapters are Rust code throughout, including `provision`. mw does not drive Terraform providers (for example `cursor/cursor` or the Devin provider): the run-time half (dispatch, status, completion) has no Terraform equivalent, and calling Terraform would add a runtime dependency. Where a vendor has no public API for a resource, the capability is `manual`.
 
-## GitHub Issues coordination adapter
+## GitHub Issues project tool adapter
 
 Adapter id `github-issues`. Tasks are GitHub issues. A pull request belongs to a task when its head branch matches the stage's `branch` template (default `mw/{item.key}-{item.slug}`) and its body contains the task marker `<!-- mw:item 42 -->`. mw adds the marker and a `Closes #42` line if the agent did not.
 
@@ -199,7 +199,7 @@ Adapter id `github-issues`. Tasks are GitHub issues. A pull request belongs to a
 | `identity` | native | The factory GitHub App ([0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app)). |
 | in-flight listing | native | Search API: `repo:acme/web is:open label:mw:running,mw:waiting,mw:failed` plus the stage labels. |
 
-Built in slice 23. The adapter is `GitHubIssues` in `millwright-adapters`; its table declares every capability `native`, except `status.set` in token-only mode, which is `unsupported` because the job's own token cannot reach Projects. `status.set` is a hook that moves the task to the option of the single-select field `project.status-field` (default `Status`) of the project `coordination.project`; the option is matched in any case, a task that is not on the project is added to it first, and a repeat changes nothing. Without `coordination.project` the hook is refused and the call does not reach GitHub; an option the field does not have is `not found`. The status is read back with the task. A task is the issue number (`7`). The marker is a status label and a stage label, and the stage label is written last because its `labeled` event starts the stage's job. A queued task has only `mw:stage:queued`. The permission comes from `role_name` of the collaborator permission answer, so `maintain` is told from `write`; a person who is not a collaborator has `none`. The comment filter asks for the permission of each author instead of reading `author_association`, which says "collaborator" for read-only collaborators. Only comments, records, and handoffs written by the factory login are read as the factory's; a record or handoff by anyone else is ignored, and the adapter refuses to write as any other identity. In-flight listing is the Search API with `label:"<status and queued labels, comma separated>"`, so it sees what the search index has; a done task is not listed, because it no longer holds a place under `max-items-in-flight` while its issue stays open. A forwarded `workflow_dispatch` for an issue resolves to its task by `number`; a forwarded pull request event carries no payload and no task number, so the signal job reads the pull request from the target repository's API (built in slice 33; see [0003](0003-cli-ux.md#mw-run-forward)). A pull request is never a task. The conformance suite and the fake issues API in the test kit cover each call, and the forged-record and forged-handoff cases are tests of their own.
+Built in slice 23. The adapter is `GitHubIssues` in `millwright-adapters`; its table declares every capability `native`, except `status.set` in token-only mode, which is `unsupported` because the job's own token cannot reach Projects. `status.set` is a hook that moves the task to the option of the single-select field `project.status-field` (default `Status`) of the project `project-tool.project`; the option is matched in any case, a task that is not on the project is added to it first, and a repeat changes nothing. Without `project-tool.project` the hook is refused and the call does not reach GitHub; an option the field does not have is `not found`. The status is read back with the task. A task is the issue number (`7`). The marker is a status label and a stage label, and the stage label is written last because its `labeled` event starts the stage's job. A queued task has only `mw:stage:queued`. The permission comes from `role_name` of the collaborator permission answer, so `maintain` is told from `write`; a person who is not a collaborator has `none`. The comment filter asks for the permission of each author instead of reading `author_association`, which says "collaborator" for read-only collaborators. Only comments, records, and handoffs written by the factory login are read as the factory's; a record or handoff by anyone else is ignored, and the adapter refuses to write as any other identity. In-flight listing is the Search API with `label:"<status and queued labels, comma separated>"`, so it sees what the search index has; a done task is not listed, because it no longer holds a place under `max-items-in-flight` while its issue stays open. A forwarded `workflow_dispatch` for an issue resolves to its task by `number`; a forwarded pull request event carries no payload and no task number, so the signal job reads the pull request from the target repository's API (built in slice 33; see [0003](0003-cli-ux.md#mw-run-forward)). A pull request is never a task. The conformance suite and the fake issues API in the test kit cover each call, and the forged-record and forged-handoff cases are tests of their own.
 
 Why the labeler check matters: GitHub sends a `labeled` event for labels attached when an issue is created, and issue templates can attach labels for anyone who opens an issue. Without the check, any stranger could start the factory by using a template. (The eve software factory template documents and handles the same case.)
 
@@ -287,7 +287,7 @@ In [token-only mode](0006-identity-and-secrets.md#token-only-mode) the same file
 
 Why one workflow per agent file: each stage gets only its own permissions and secrets (`scope.per_stage: native`). The reviewer's jobs never see another stage's keys. The Actions UI also shows "mw · coder" runs separately, which makes failures easy to find. The job-level `if:` filters are generated by mw from the stage id; they only skip obvious non-matches to save runner minutes, and `mw run` re-checks everything.
 
-Why three jobs per stage: the same split as GitHub Agentic Workflows' [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/). The `agent` job holds the agent's secrets but only a read-only token, so a steered agent cannot write to the repository or the tracker. The `finish` job holds a write token narrowed to the stage's output kinds and hooks, but none of the agent's secrets, and it never runs agent code: it reads the agent's result artifact, checks every proposed write against `outputs`, and applies the allowed ones.
+Why three jobs per stage: the same split as GitHub Agentic Workflows' [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/). The `agent` job holds the agent's secrets but only a read-only token, so a steered agent cannot write to the repository or the project tool. The `finish` job holds a write token narrowed to the stage's output kinds and hooks, but none of the agent's secrets, and it never runs agent code: it reads the agent's result artifact, checks every proposed write against `outputs`, and applies the allowed ones.
 
 | Job | Token permissions (factory app, this repository only) | Agent secrets | Runs |
 | --- | --- | --- | --- |
@@ -405,7 +405,7 @@ Supported raw events for `trigger: { event: ... }` in v1: `check_suite.completed
 
 ## Cursor cloud agents
 
-Adapter id `cursor`. Uses the [Cloud Agents API v1](https://cursor.com/docs/cloud-agent/api/endpoints) (public beta at the time of writing) from inside the stage job. The adapter is independent of the tracker. It needs a repository that Cursor's GitHub integration can access, which today means a GitHub repository.
+Adapter id `cursor`. Uses the [Cloud Agents API v1](https://cursor.com/docs/cloud-agent/api/endpoints) (public beta at the time of writing) from inside the stage job. The adapter is independent of the project tool. It needs a repository that Cursor's GitHub integration can access, which today means a GitHub repository.
 
 | Capability | Level | How |
 | --- | --- | --- |
@@ -617,7 +617,7 @@ How mw learns that an agent stage finished:
 
 | `adapter.completion` | Behaviour | Cost |
 | --- | --- | --- |
-| `event` (default) | The stage job dispatches and exits. An event from the repository or coordination adapter (pull request opened, comment posted) completes the stage. Reconcile handles failures and timeouts. | Seconds of runner time per stage. Failure detection waits up to the reconcile interval. |
+| `event` (default) | The stage job dispatches and exits. An event from the repository or project tool adapter (pull request opened, comment posted) completes the stage. Reconcile handles failures and timeouts. | Seconds of runner time per stage. Failure detection waits up to the reconcile interval. |
 | `poll` | The stage job dispatches and follows the run (stream or poll) until it ends or the job's timeout. | Runner minutes for the whole run. Faster failure detection. Works without `events.push`. |
 
 Synchronous adapters (claude-code-action) are always complete when the step ends; the setting does not apply.
@@ -626,8 +626,8 @@ Synchronous adapters (claude-code-action) are always complete when the step ends
 
 Notes for design, not v1.
 
-- **Linear coordination.** Tasks are Linear issues; the stage marker is a workflow state or label; handoffs are comments; intake is a state or label change with a permission check on the actor. The task record needs a factory-only location (candidates: an attachment with metadata, or a factory-authored comment). **Deferred past v0.1 (Q-LINEAR-EVENTS, on the roadmap):** Linear sends webhooks, and mw has no server to receive them. Candidates: `events.push: emulated` through scheduled polling in `mw reconcile` (simple, adds intake latency), or a vendor-side automation that calls the event source's dispatch API (for GitHub Actions, `workflow_dispatch`).
-- **Jira coordination.** Tasks are Jira issues; the stage marker is a status or label; handoffs are comments. Jira issue entity properties are a candidate for the task record (hidden JSON on the issue). Events have the same no-server question as Linear; Jira Automation rules that call a dispatch API are a candidate. **Deferred past v0.1 (Q-JIRA, on the roadmap):** needs an adapter spec.
+- **Linear project tool.** Tasks are Linear issues; the stage marker is a workflow state or label; handoffs are comments; intake is a state or label change with a permission check on the actor. The task record needs a factory-only location (candidates: an attachment with metadata, or a factory-authored comment). **Deferred past v0.1 (Q-LINEAR-EVENTS, on the roadmap):** Linear sends webhooks, and mw has no server to receive them. Candidates: `events.push: emulated` through scheduled polling in `mw reconcile` (simple, adds intake latency), or a vendor-side automation that calls the event source's dispatch API (for GitHub Actions, `workflow_dispatch`).
+- **Jira project tool.** Tasks are Jira issues; the stage marker is a status or label; handoffs are comments. Jira issue entity properties are a candidate for the task record (hidden JSON on the issue). Events have the same no-server question as Linear; Jira Automation rules that call a dispatch API are a candidate. **Deferred past v0.1 (Q-JIRA, on the roadmap):** needs an adapter spec.
 - **GitLab repository and GitLab CI events.** Merge requests map to pull requests. GitLab CI pipelines triggered by pipeline triggers or schedules map to `run.on_event` and `run.schedule`. Needs its own identity design (project or group access tokens, or a GitLab application).
 - **Devin.** [Devin Automations](https://docs.devin.ai/product-guides/automations) have triggers, conditions, and actions, an API (`POST /api/v3/organizations/automations`), and a Terraform provider. A Devin adapter could dispatch sessions from a stage job (like Cursor) or use a Devin automation as the trigger (like [Cursor automation mode](#cursor-automation-mode)).
 - **Copilot coding agent.** Assign an issue to `copilot-swe-agent[bot]` with an optional `agent_assignment` (base branch, custom instructions, model). The [agent tasks API and assignment](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api) accept only user-to-server tokens, not GitHub App installation tokens. The factory app cannot dispatch Copilot by itself; the adapter needs a user token stored as a secret (a weaker identity model) or a GitHub App user-to-server token. This needs its own design. **Deferred past v0.1 (Q-COPILOT-IDENTITY, on the roadmap).**

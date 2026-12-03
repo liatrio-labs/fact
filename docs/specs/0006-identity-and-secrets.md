@@ -7,7 +7,7 @@ The first part of this spec is neutral: why the factory needs its own identities
 
 ## Factory identities
 
-The factory acts in each system it writes to (tracker, code host, event source) as a dedicated bot identity, not as a person and not as the event source's default job identity. The reasons are the same in every system:
+The factory acts in each system it writes to (project tool, code host, event source) as a dedicated bot identity, not as a person and not as the event source's default job identity. The reasons are the same in every system:
 
 1. **Chaining.** A write by the factory must be able to start the next step. Some systems deliberately do not start jobs for writes by their default job identity (GitHub's `GITHUB_TOKEN` is the known case).
 2. **Attribution.** Comments, stage changes, and pull requests from the factory show as the factory. Reviewers can tell factory work from human work, and audit logs name the factory.
@@ -25,7 +25,7 @@ Rules that apply to every identity:
 
 | System kind | First release | Later candidates |
 | --- | --- | --- |
-| Tracker and code host on GitHub | GitHub App (below) | — |
+| Project tool and code host on GitHub | GitHub App (below) | — |
 | Linear | — | A Linear OAuth application acting as an app actor, or a dedicated workspace member with an API key (weaker) |
 | Jira | — | An Atlassian service account or OAuth app |
 | GitLab | — | Group or project access tokens, or a GitLab application |
@@ -41,7 +41,7 @@ app_id:  { variable: MW_APP_ID }                     # non-secret variable in th
 api-key: { env: CURSOR_API_KEY }                     # local development only
 ```
 
-References can appear in a profile's `auth`, an agent file's `auth` or `mcp-servers` headers, and a hook's `env`. mw collects them per agent file, so each stage's job gets only the secrets its own file (after inheritance) refers to. References resolve in the secret store of the event adapter, because that is where stage jobs run and read them. Credentials for every other system (tracker API keys, agent keys, identity keys) live there too.
+References can appear in a profile's `auth`, an agent file's `auth` or `mcp-servers` headers, and a hook's `env`. mw collects them per agent file, so each stage's job gets only the secrets its own file (after inheritance) refers to. References resolve in the secret store of the event adapter, because that is where stage jobs run and read them. Credentials for every other system (project tool API keys, agent keys, identity keys) live there too.
 
 How references are used:
 
@@ -136,7 +136,7 @@ Teams that cannot create or install an app can use [token-only mode](#token-only
 | Permission | Level | Needed when |
 | --- | --- | --- |
 | `metadata` | read | Always (GitHub requires it). |
-| `issues` | write | `coordination: github-issues`: stage labels, state comment, handoffs. |
+| `issues` | write | `project-tool: github-issues`: stage labels, state comment, handoffs. |
 | `pull_requests` | write | Any stage is pull-request-scoped or opens pull requests. |
 | `contents` | write | A stage creates branches (Cursor `branch.control`) or mw opens pull requests from pushed branches. Otherwise `read`. |
 | `actions` | read | A stage uses the `ci-logs` context or the `ci-green` check. |

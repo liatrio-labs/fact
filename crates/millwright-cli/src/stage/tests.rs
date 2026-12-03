@@ -522,7 +522,7 @@ Work on {{ item.key }}.
         by: "alice".to_owned(),
         at: "2026-12-03T05:00:00Z".to_owned(),
     });
-    millwright_adapters::http::block_on(millwright_adapters::CoordinationProvider::write_record(
+    millwright_adapters::http::block_on(millwright_adapters::ProjectToolProvider::write_record(
         &adapter,
         &millwright_adapters::RunCx::factory(),
         &millwright_adapters::TaskId::new("7"),
@@ -858,7 +858,7 @@ identities:
   github:
     kind: github-app
     name: acme-web-factory
-coordination:
+project-tool:
   project:
     owner: acme
     number: 3
@@ -1338,7 +1338,7 @@ Review.
     );
     let adapter = millwright_adapters::issues::GitHubIssues::new(client, "acme", "web", tasks::BOT);
     let saved =
-        millwright_adapters::http::block_on(millwright_adapters::CoordinationProvider::record(
+        millwright_adapters::http::block_on(millwright_adapters::ProjectToolProvider::record(
             &adapter,
             &millwright_adapters::RunCx::factory(),
             &millwright_adapters::TaskId::new("7"),

@@ -3,7 +3,7 @@
 - Status: Draft
 - Applies to: v0.1 and later
 
-millwright plans and applies changes to a team's tracker, code host, and event source, and it decides which writes an agent may make. A bug can change the wrong resource, leak a credential, or let an agent write where its file does not allow. So every slice ships with its tests, and the test layers below exist from the first slice that needs them. This spec defines the layers, the shared test kit, evals for agent prompts, the cadence, and the CI jobs.
+millwright plans and applies changes to a team's project tool, code host, and event source, and it decides which writes an agent may make. A bug can change the wrong resource, leak a credential, or let an agent write where its file does not allow. So every slice ships with its tests, and the test layers below exist from the first slice that needs them. This spec defines the layers, the shared test kit, evals for agent prompts, the cadence, and the CI jobs.
 
 ## Principles
 
@@ -79,7 +79,7 @@ A new rule is not done until it has a valid and an invalid fixture.
 `millwright-testkit` is a crate used only by tests.
 
 - **Record and replay.** An HTTP layer that replays recorded request and response pairs, matched on method, path, and a normalized body. Recording is a separate, gated mode that runs against a sandbox and scrubs credentials, then fails if any known token shape remains in a cassette. Replay is strict: an unexpected request fails the test.
-- **Fakes.** In-memory implementations of each provider kind (tracker, code host, event source, agent), built on the same traits as real adapters. Idempotency, drift, and state-machine tests run against them.
+- **Fakes.** In-memory implementations of each provider kind (project tool, code host, event source, agent), built on the same traits as real adapters. Idempotency, drift, and state-machine tests run against them.
 - **Clock and IDs.** An injected clock and ID source, so deadlines, cooldowns, and UUIDv5 dispatch keys are deterministic.
 
 ### Conformance suite
@@ -88,12 +88,12 @@ One suite per provider kind, written once against the trait and run against ever
 
 | Kind | The suite checks |
 | --- | --- |
-| Coordination | Intake with and without permission; stage marker read and write; task record only trusted from the factory identity; handoff discovery; comment filter; `approval.signal`; each hook action the adapter declares; no write without the declared capability. |
+| Project tool | Intake with and without permission; stage marker read and write; task record only trusted from the factory identity; handoff discovery; comment filter; `approval.signal`; each hook action the adapter declares; no write without the declared capability. |
 | Repository | Branch create; pull request open, read, review; checks read; events for opened, merged, reviewed; refusal of non-`mw/` branches. |
 | Events | Rendered jobs: one per agent file, three jobs per stage, read-only agent job, permissions minimal, secrets per stage, concurrency per task; current-event parsing for each supported event. |
 | Agents | Dispatch is idempotent where declared; status and cancel; result parsing; proposals carried, never applied by the adapter; each declared limit enforced or reported as unsupported. |
 
-The suites live in `millwright_testkit::conformance`: `coordination`, `repository`, `events`, `agents`, `reconcile`, and `reconcile_foreign`. Each takes the adapter and a fixtures value that names the facts the suite needs (an existing task, branch, pull request, or run). A check does not depend on the adapter's other capabilities when it can avoid that. Each suite returns a `Report` with one result for each capability.
+The suites live in `millwright_testkit::conformance`: `project-tool`, `repository`, `events`, `agents`, `reconcile`, and `reconcile_foreign`. Each takes the adapter and a fixtures value that names the facts the suite needs (an existing task, branch, pull request, or run). A check does not depend on the adapter's other capabilities when it can avoid that. Each suite returns a `Report` with one result for each capability.
 
 The table drives each check. The check expects `native` and `emulated` capabilities to work, `manual` ones to return `ProviderError::Manual`, and `unsupported` ones to return `ProviderError::Unsupported`. A check is `Skipped` when the adapter refuses a different capability that the check needs first, for example `run.schedule` when `run.on_event` is `manual`. An adapter that does more or less than its table says fails. Tests with faulty adapters check that a suite names each fault: a task record by an outsider that is returned, a `pr.open` that cannot open a pull request on a new branch, and stage jobs in different concurrency groups, a refused hook or review that changed provider state, one dispatch handle for two started runs, and an apply that overwrote a resource that mw did not create.
 
@@ -103,7 +103,7 @@ Three checks read the provider side apart from the answer of the call under test
 - **Dispatch idempotence is counted, not inferred.** `agents` takes a witness, `|key| runs started`, that the adapter's test supplies from the provider side (a fake's own state, or a replayed vendor list). Two equal handles are not enough: the witness must show one run for the key. A refused `dispatch` must show zero.
 - **Foreign resources.** `reconcile_foreign` takes an adapter that already holds a resource that mw did not create at a desired address, and a reader for that resource that does not go through `observe`. It checks that `observe` reports the resource as foreign, that the diff plans no change for it, and that `apply` of an update and of a create refuses or reports `Unchanged` and leaves the content as it was.
 
-The fakes in `millwright_testkit` (`FakeCoordination`, `FakeRepository`, `FakeEvents`, `FakeAgents`) keep real state and pass every suite with every capability at every level.
+The fakes in `millwright_testkit` (`FakeProjectTool`, `FakeRepository`, `FakeEvents`, `FakeAgents`) keep real state and pass every suite with every capability at every level.
 
 Each adapter's declared capability table drives the suite: a capability declared `native` must pass its tests; one declared `unsupported` must make mw refuse the feature with `MW0411` or warn with `MW0415`.
 

@@ -59,7 +59,7 @@ impl Phase {
         matches!(self, Phase::ApprovalBefore | Phase::ApprovalAfter)
     }
 
-    /// Whether the phase may write to the tracker (asking approvers, setting the status, hook
+    /// Whether the phase may write to the project tool (asking approvers, setting the status, hook
     /// actions, applying outputs). Only the agent phase may not, and it never shares a job with a
     /// phase that does, so the agent never holds a write token.
     #[must_use]

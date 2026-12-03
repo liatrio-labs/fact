@@ -136,7 +136,7 @@ fn too_long(name: &str) -> Option<Blocked> {
     let length = name.chars().count();
     (length > MAX_NAME).then(|| Blocked {
         reason: format!("the label name is {length} characters and GitHub allows {MAX_NAME}"),
-        help: vec!["use a shorter agent id, or a shorter `coordination.labels.prefix`".to_owned()],
+        help: vec!["use a shorter agent id, or a shorter `project-tool.labels.prefix`".to_owned()],
     })
 }
 

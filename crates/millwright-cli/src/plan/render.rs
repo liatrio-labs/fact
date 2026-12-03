@@ -617,7 +617,7 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     {
         let name = change.address.name();
         let way = if name == model.shape.intake_label {
-            "set coordination.intake.label"
+            "set project-tool.intake.label"
         } else {
             "stop asking for it in the agent files"
         };

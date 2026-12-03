@@ -27,7 +27,7 @@ pub const AGENT_KEYS: &[&str] = &[
 /// The keys that only `_factory.md` may hold. An agent file that holds one gets a hint to move it.
 pub const FACTORY_KEYS: &[&str] = &[
     "version",
-    "coordination",
+    "project-tool",
     "repository",
     "events",
     "identities",

@@ -136,16 +136,16 @@ pub(crate) fn check(source: &Source, entries: &[Entry], findings: &mut Vec<Diagn
 const LABEL_LIMIT: usize = 50;
 
 /// With more than one target, each gets the label `<prefix>repo:<name>`. It must be a label
-/// that the tracker accepts and it must not be the label that starts the pipeline.
+/// that the project tool accepts and it must not be the label that starts the pipeline.
 fn check_labels(
     source: &Source,
     entries: &[Entry],
     items: &[Spanned<Node>],
     findings: &mut Vec<Diagnostic>,
 ) {
-    let prefix = text_in(entries, &["coordination", "labels", "prefix"])
+    let prefix = text_in(entries, &["project-tool", "labels", "prefix"])
         .unwrap_or_else(|| DEFAULT_LABEL_PREFIX.to_owned());
-    let intake = text_in(entries, &["coordination", "intake", "label"])
+    let intake = text_in(entries, &["project-tool", "intake", "label"])
         .unwrap_or_else(|| DEFAULT_INTAKE_LABEL.to_owned());
     for item in items {
         let Node::Text(text) = &item.value else {
@@ -168,7 +168,7 @@ fn check_labels(
                         range,
                     )
                     .help(
-                        "rename the repository, or shorten `coordination.labels.prefix`",
+                        "rename the repository, or shorten `project-tool.labels.prefix`",
                     ),
             );
         } else if label.eq_ignore_ascii_case(&intake) {
@@ -182,7 +182,7 @@ fn check_labels(
                         range,
                     )
                     .help(
-                        "choose another `coordination.intake.label`; one label cannot both start a task and choose its repository",
+                        "choose another `project-tool.intake.label`; one label cannot both start a task and choose its repository",
                     ),
             );
         }

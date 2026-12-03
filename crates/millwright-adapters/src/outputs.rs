@@ -17,7 +17,7 @@ use crate::github::GitHubClient;
 use crate::model::{
     Actor, HookAction, NewPullRequest, PrRef, ProviderError, Review, RunCx, TaskId, Verdict,
 };
-use crate::provider::{CoordinationProvider, RepositoryProvider};
+use crate::provider::{ProjectToolProvider, RepositoryProvider};
 
 /// An adapter that can post a plain comment on a task.
 #[expect(
@@ -138,7 +138,8 @@ pub async fn mint_outputs_token<'a>(
 
 /// Where the writes land.
 pub struct Landing<'a, C, R> {
-    pub coordination: &'a C,
+    /// The project tool, where the task lives.
+    pub project_tool: &'a C,
     /// The code host, when the factory has one for pull requests.
     pub repository: Option<&'a R>,
     pub task: &'a TaskId,
@@ -182,7 +183,7 @@ fn needs(write: &Write) -> &'static [&'static str] {
 /// stops nothing else: it is recorded as rejected with what went wrong, and the rest are tried.
 pub async fn apply<C, R>(landing: &Landing<'_, C, R>, checked: &Checked) -> Applied
 where
-    C: CoordinationProvider + Comments,
+    C: ProjectToolProvider + Comments,
     R: RepositoryProvider,
 {
     let mut records = Vec::new();
@@ -226,18 +227,18 @@ async fn one<C, R>(
     write: &Write,
 ) -> Result<Option<String>, ProviderError>
 where
-    C: CoordinationProvider + Comments,
+    C: ProjectToolProvider + Comments,
     R: RepositoryProvider,
 {
     let cx = landing.identity;
     match write {
         Write::Comment { body } => {
-            landing.coordination.comment(cx, landing.task, body).await?;
+            landing.project_tool.comment(cx, landing.task, body).await?;
             Ok(None)
         }
         Write::AddLabels { labels } => {
             landing
-                .coordination
+                .project_tool
                 .hook(cx, landing.task, &HookAction::AddLabels(labels.clone()))
                 .await?;
             Ok(None)

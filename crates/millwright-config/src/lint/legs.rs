@@ -210,22 +210,22 @@ fn untrusted_input(world: &World<'_>) -> BTreeMap<String, Vec<Cause>> {
 fn factory_causes(world: &World<'_>) -> Vec<Cause> {
     let mut causes = Vec::new();
     if let Some(Found { value, at }) =
-        world.factory_text(&["coordination", "comments", "include-from"])
+        world.factory_text(&["project-tool", "comments", "include-from"])
         && value == "anyone"
     {
         causes.push(Cause {
             text: "comments from anyone are part of the task".to_owned(),
-            fix: Some("set `coordination.comments.include-from: collaborators`"),
+            fix: Some("set `project-tool.comments.include-from: collaborators`"),
             at: Some(at),
         });
     }
     if let Some(Found { value, at }) =
-        world.factory_text(&["coordination", "intake", "require-permission"])
+        world.factory_text(&["project-tool", "intake", "require-permission"])
         && value == "none"
     {
         causes.push(Cause {
             text: "anyone who can apply the intake label starts a task".to_owned(),
-            fix: Some("set `coordination.intake.require-permission: triage` or higher"),
+            fix: Some("set `project-tool.intake.require-permission: triage` or higher"),
             at: Some(at),
         });
     }

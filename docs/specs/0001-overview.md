@@ -5,17 +5,17 @@
 
 ## Problem
 
-Every team that wires coding agents into its delivery loop builds the same plumbing by hand: a tracker state or label that starts work, a job that calls an agent, a bot identity that lets one step trigger the next, a prompt per step, a review gate, a way to see what is in flight. The plumbing is spread across tracker settings, CI configuration, vendor dashboards, and secrets. Nobody can review it as one change, and nobody can tell what is deployed versus what was intended.
+Every team that wires coding agents into its delivery loop builds the same plumbing by hand: a project tool state or label that starts work, a job that calls an agent, a bot identity that lets one step trigger the next, a prompt per step, a review gate, a way to see what is in flight. The plumbing is spread across project tool settings, CI configuration, vendor dashboards, and secrets. Nobody can review it as one change, and nobody can tell what is deployed versus what was intended.
 
 ## What millwright is
 
-millwright lets a small app team define its software factory as code and wire it into the systems the team already uses. The team keeps its task tracker (for example Linear, Jira, or GitHub Issues), its event source or CI, and its agents (for example Cursor or Claude). millwright adds no new control plane: it connects those systems and keeps factory state in them.
+millwright lets a small app team define its software factory as code and wire it into the systems the team already uses. The team keeps its project tool (for example Linear, Jira, or GitHub Issues), its event source or CI, and its agents (for example Cursor or Claude). millwright adds no new control plane: it connects those systems and keeps factory state in them.
 
 The factory is a directory of Markdown files under version control, one file per agent. There is no other config file:
 
 ```text
 .millwright/agents/
-├── _factory.md        # optional: tracker connection, identities, profiles, shared defaults
+├── _factory.md        # optional: project tool connection, identities, profiles, shared defaults
 ├── planner.md         # one agent: frontmatter (description, provider, model, trigger, outputs, limits, approvals, hooks) + prompt body
 ├── coder.md
 ├── reviewer.md
@@ -24,7 +24,7 @@ The factory is a directory of Markdown files under version control, one file per
 
 Each agent file's frontmatter says what triggers it (for example `trigger: planner.done`). mw infers the factory's flow graph from those triggers and shows it in `mw plan` and `mw graph`, because no single file shows the whole flow. By default the directory lives in the application repository. A factory can also live in a factory repository that holds no product code and drives several repositories as one factory. See [0002](0002-agent-files.md#where-the-directory-lives).
 
-The `mw` CLI validates the directory, shows a plan (desired versus actual), and applies it. Apply sets up whatever each adapter needs in the team's systems: a bot identity for the factory, the markers that show each task's stage, the secret references the stages need, and, where the event source runs job files, thin generated jobs. At run time the same binary runs inside the team's own jobs (`mw run stage <id>`) and does all the work: it reads state from the tracker and code host, dispatches agents, posts handoffs, and moves the task to the next stage.
+The `mw` CLI validates the directory, shows a plan (desired versus actual), and applies it. Apply sets up whatever each adapter needs in the team's systems: a bot identity for the factory, the markers that show each task's stage, the secret references the stages need, and, where the event source runs job files, thin generated jobs. At run time the same binary runs inside the team's own jobs (`mw run stage <id>`) and does all the work: it reads state from the project tool and code host, dispatches agents, posts handoffs, and moves the task to the next stage.
 
 ### Provider kinds
 
@@ -32,12 +32,12 @@ millwright talks to the outside world only through adapters. Each adapter implem
 
 | Kind | Question it answers | First-release adapter | Later |
 | --- | --- | --- | --- |
-| `coordination` | Where do tasks live, and how is each task's stage shown? | GitHub Issues (and Projects) | Linear, Jira, Vercel boards |
+| `project-tool` | Where do tasks live, and how is each task's stage shown? | GitHub Issues (and Projects) | Linear, Jira, Vercel boards |
 | `repository` | Where do code, branches, and pull requests live? | GitHub | GitLab |
 | `events` | What runs `mw` when something happens? | GitHub Actions | Other CI systems; scheduled polling |
 | `agents` | Who does the work in an agent stage? | Cursor cloud agents; Claude through claude-code-action | Claude cloud scheduled tasks (experimental, after v0.1), Devin, Copilot coding agent, Codex, others |
 
-The core model (tasks, stages, outcomes, handoffs, ownership, plans) knows nothing about any one vendor. Vendor details live in the adapters and in the adapter sections of each spec. The first release ships GitHub adapters for coordination, repository, and events; the PR/FAQ names Linear and Jira as trackers customers use, and those adapters come later ([roadmap](../roadmap.md)).
+The core model (tasks, stages, outcomes, handoffs, ownership, plans) knows nothing about any one vendor. Vendor details live in the adapters and in the adapter sections of each spec. The first release ships GitHub adapters for project tool, repository, and events; the PR/FAQ names Linear and Jira as project tools customers use, and those adapters come later ([roadmap](../roadmap.md)).
 
 ### Stages
 
@@ -46,7 +46,7 @@ Each agent file is one stage. A stage always has an agent, and can have human ga
 | Part | Frontmatter | What it does | Example |
 | --- | --- | --- | --- |
 | Approval before | `approval.before` | A person must approve before the agent starts. mw never approves for them. | A maintainer approves the spec before coding starts. |
-| Hooks before | `hooks.before` | Deterministic actions as the factory identity: checks, commands, tracker changes. | Check that the task has acceptance criteria. |
+| Hooks before | `hooks.before` | Deterministic actions as the factory identity: checks, commands, project tool changes. | Check that the task has acceptance criteria. |
 | Agent | provider, model, tools, limits, and the prompt body | mw renders the prompt and dispatches it to an agent adapter. The agent has no write access; it returns proposed writes. | Plan agent writes a spec. Code agent opens a pull request. Review agent reviews. |
 | Outputs | `outputs` | A separate mw step, with a narrow token, applies the writes the agent proposed, if the file's `outputs` allowlist permits them. No `outputs` means no writes. | Open one draft pull request; post one comment. |
 | Hooks after | `hooks.after` | Deterministic actions, optionally only for some outcomes. | Move the task to "In Review". |
@@ -54,7 +54,7 @@ Each agent file is one stage. A stage always has an agent, and can have human ga
 
 ## Primary user
 
-An app developer on a small team (2 to 15 engineers). The factory definition lives under version control where the team chooses. Teammates read and change it through ordinary code review. They see work in flight with `mw status`, or directly in their tracker and code host (stage markers, comments, pull requests).
+An app developer on a small team (2 to 15 engineers). The factory definition lives under version control where the team chooses. Teammates read and change it through ordinary code review. They see work in flight with `mw status`, or directly in their project tool and code host (stage markers, comments, pull requests).
 
 Secondary user: a platform team that wants guardrails across many teams. It writes an org policy file that mw evaluates and the code host requires as a check; see [0008](0008-guardrails.md).
 
@@ -63,7 +63,7 @@ Secondary user: a platform team that wants guardrails across many teams. It writ
 1. One directory describes the whole factory. A change to the factory is one reviewable diff, and `mw plan` shows the flow graph that results.
 2. `mw plan` shows exactly what `mw apply` will do, before it does it, and it is accurate.
 3. `mw apply` is idempotent and resumable. Running it twice changes nothing the second time. Interrupting it and running it again finishes the job.
-4. All factory state lives in the team's existing systems, through each adapter. Anyone with access to the tracker can see what is in flight without mw installed.
+4. All factory state lives in the team's existing systems, through each adapter. Anyone with access to the project tool can see what is in flight without mw installed.
 5. mw never deletes or changes a resource it did not create.
 6. Every stage runs with the least privilege it needs. Agents propose writes; mw applies only what each file's `outputs` allows, within its `limits`. The security lint flags unsafe designs before they deploy.
 7. CLI UX matches the best current tools: fast, helpful errors with a fix, honest progress, machine-readable output on request, safe defaults, no surprises.
@@ -74,7 +74,7 @@ Secondary user: a platform team that wants guardrails across many teams. It writ
 
 1. **No control plane.** There is no millwright server, no hosted service, no daemon, no database. If a feature needs a long-running process, it runs as a job on the team's own event source, or it does not ship.
 2. **No agent runtime.** mw does not run models or sandboxes. Vendor cloud agents and the team's own job runners do the work.
-3. **No task tracker.** mw reads and writes the tracker the team already uses. It never becomes the place where tasks live.
+3. **Not a project tool.** mw reads and writes the project tool the team already uses. It never becomes the place where tasks live.
 4. **No auto-merge in v0.1.** A human merges. A later version can add merge behind an explicit human-approved stage.
 5. **Not a general workflow engine.** Stages, triggers, and outcomes are a small fixed vocabulary for software delivery, not arbitrary DAGs of arbitrary steps.
 6. **Not a replacement for CI.** Hooks can run checks, but the team's existing CI stays as it is.
@@ -83,14 +83,14 @@ Secondary user: a platform team that wants guardrails across many teams. It writ
 
 ## Principles
 
-1. **The team's systems are the database.** The tracker shows which stage a task is in. Comments and pull requests carry handoffs. A factory-owned record per task carries machine detail. If those systems and mw disagree, the systems win. Each adapter decides where these live in its system ([0005](0005-state-and-reconcile.md)).
+1. **The team's systems are the database.** The project tool shows which stage a task is in. Comments and pull requests carry handoffs. A factory-owned record per task carries machine detail. If those systems and mw disagree, the systems win. Each adapter decides where these live in its system ([0005](0005-state-and-reconcile.md)).
 2. **Thin jobs, thick CLI.** Where an event adapter generates job files, they contain triggers, permissions, concurrency, and a call to `mw`. They contain no business logic. Changing behaviour means upgrading `mw` or editing an agent file, not hand-editing generated files.
 3. **One file per agent.** Everything about an agent is in its file: settings in frontmatter, prompt in the body. Shared settings live in `_factory.md`. The flow is inferred, validated, and rendered by mw.
 4. **Neutral core, explicit adapters.** The model, schema, planner, and state machine are vendor-neutral. Vendor-specific behaviour lives only in adapters.
 5. **Plan before apply.** Every change to remote state is shown first. `validate` is offline and fast; its one network read is the org policy, which is cached. `plan` is read-only. `apply` asks before it writes, unless told not to.
 6. **Ownership is explicit.** Every resource mw creates carries a marker or an inventory entry. mw ignores everything else, and it says so.
 7. **Capabilities are a contract.** An adapter declares, per capability: native, emulated, manual, or unsupported. The planner and the lint use those declarations. The docs and `mw doctor` show them.
-8. **Humans can always intervene.** A teammate can move a task by changing its stage in the tracker, retry a stage with a comment command, or stop the factory by pausing the task. mw treats a human change as authoritative and records it.
+8. **Humans can always intervene.** A teammate can move a task by changing its stage in the project tool, retry a stage with a comment command, or stop the factory by pausing the task. mw treats a human change as authoritative and records it.
 9. **Secure by default.** Least-privilege credentials per job, agents that can only propose writes, limits on every run, no secrets in agent files, intake gated on the permission of the person who starts it, untrusted text delimited and filtered, and no merge without a human.
 10. **Boring technology.** Stable crates, stable vendor APIs where they exist, explicit experimental flags where they do not.
 
@@ -101,7 +101,7 @@ In neutral terms:
 ```mermaid
 sequenceDiagram
     participant Dev as Maintainer
-    participant TR as Tracker (coordination adapter)
+    participant TR as Project tool (adapter)
     participant EV as Event source (runs mw)
     participant AG as Agent (agent adapter)
     participant CH as Code host (repository adapter)
@@ -163,7 +163,7 @@ sequenceDiagram
     GA->>GH: label mw:done
 ```
 
-With Linear as the tracker (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still pushes a branch to the code host and mw opens the pull request. How Linear events reach the event source without a server is deferred past v0.1 with the Linear adapter (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
+With Linear as the project tool (later), the stage marker is a Linear workflow state or label and the handoffs are Linear comments, while the code agent still pushes a branch to the code host and mw opens the pull request. How Linear events reach the event source without a server is deferred past v0.1 with the Linear adapter (Q-LINEAR-EVENTS in [0004](0004-providers.md#later-adapters)).
 
 ## Document map
 

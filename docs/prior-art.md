@@ -4,7 +4,7 @@ What exists, what millwright borrows, and where it differs. Links were checked o
 
 ## The short version
 
-Most tools in this space are either **a runtime** (a service or agent process that watches a tracker and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). millwright is neither. It is a deploy tool: it takes one declarative definition and wires the team's existing tracker, event source, and agents together, keeps state in those systems, and has no runtime of its own. The first-release adapters target GitHub Issues, GitHub Actions, Cursor, and Claude. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
+Most tools in this space are either **a runtime** (a service or agent process that watches a project tool and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). millwright is neither. It is a deploy tool: it takes one declarative definition and wires the team's existing project tool, event source, and agents together, keeps state in those systems, and has no runtime of its own. The first-release adapters target GitHub Issues, GitHub Actions, Cursor, and Claude. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
 
 ## Comparison
 
@@ -12,7 +12,7 @@ Most tools in this space are either **a runtime** (a service or agent process th
 | --- | --- | --- | --- | --- | --- | --- |
 | eve Software Factory (Foreman) | Agent app on Vercel | GitHub + Vercel Blob + eve sessions | Yes (a Vercel deployment) | Models via AI Gateway; one runtime | No | Pipeline of stations, GitHub intake |
 | GitHub Agentic Workflows (gh-aw) | Compiler: Markdown → Actions | GitHub | No | Copilot, Claude Code, Codex, Gemini, Pi | Compile step | Thin generated workflows, safety model |
-| OpenAI Symphony | Spec + reference daemon | Tracker + local workspaces | Yes (a long-running service) | Codex (spec is agent-agnostic) | No | Repo-owned `WORKFLOW.md` |
+| OpenAI Symphony | Spec + reference daemon | Project tool + local workspaces | Yes (a long-running service) | Codex (spec is agent-agnostic) | No | Repo-owned `WORKFLOW.md` |
 | AgenTopology | Language + scaffolder | Generated files | No | Many (scaffolds per platform) | `plan` = execution brief | Declarative team definition |
 | OpenAgentPack | IaC for agent platforms | Local state file + provider | No | Several agent platforms | Yes, with drift | Plan/apply, capability contract |
 | Cursor Automations / Terraform provider | Vendor automation | Cursor | No (Cursor hosts) | Cursor only | Via Terraform | Triggers + prompts as code |
@@ -21,7 +21,7 @@ Most tools in this space are either **a runtime** (a service or agent process th
 | Devin Automations | Vendor automation | Devin | No (Devin hosts) | Devin only | Via Terraform | Triggers, conditions, actions |
 | Copilot coding agent | Vendor agent on GitHub | GitHub | No (GitHub hosts) | Copilot + third-party agents | No | Issue assignment → PR |
 | Open SWE (now "Robin") | Agent app | LangGraph/Deep Agents | Yes | Models via LangChain | No | End-to-end factory |
-| Cyrus | Agent service | Tracker + local worktrees | Yes (self-hosted or SaaS) | Claude Code, Codex, Cursor, Gemini, OpenCode | No | Tracker-driven agent runs |
+| Cyrus | Agent service | Project tool + local worktrees | Yes (self-hosted or SaaS) | Claude Code, Codex, Cursor, Gemini, OpenCode | No | Project-tool-driven agent runs |
 | safe-settings | GitHub App for settings as code | Admin repo | Yes (an app server) | n/a | Dry-run (`nop`) on PRs | Ownership, additive mode, PR dry-run |
 
 ## eve Software Factory template (Foreman)
@@ -46,7 +46,7 @@ Contrast:
 
 - Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). millwright deploys onto **the team's own event source (first: GitHub Actions) + vendor cloud agents** and runs nothing of its own.
 - Foreman's agents run in sandboxes it controls, so it can broker credentials at a firewall. millwright delegates execution to vendors and can only bound credentials it issues (the app token) and GitHub-side settings.
-- Foreman keeps a "factory brain" memory. millwright keeps state only in the team's tracker and code host; long-lived memory is out of scope for v0.1.
+- Foreman keeps a "factory brain" memory. millwright keeps state only in the team's project tool and code host; long-lived memory is out of scope for v0.1.
 - Foreman's pipeline is code in the template. millwright's pipeline is data: a directory of agent files whose triggers define the flow.
 
 ## GitHub Agentic Workflows (gh-aw)
@@ -66,13 +66,13 @@ Contrast:
 - gh-aw is a set of independent agentic workflows. millwright is a **staged pipeline** with item state that spans many workflows and many vendors.
 - gh-aw runs the agent engine inside the Actions job. millwright also dispatches to vendor cloud agents (Cursor, Claude cloud) that run elsewhere.
 - gh-aw's lock file is the compiled workflow. millwright's lock pins the `mw` version and action SHAs; logic stays in the binary, so the generated YAML stays thin and stable across mw upgrades.
-- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what millwright's GitHub adapters do. millwright's differentiators would remain tracker choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
+- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what millwright's GitHub adapters do. millwright's differentiators would remain project tool choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
 
 ## Agent files, safe outputs, and limits
 
 Three ideas in the agent file format ([0002](specs/0002-agent-files.md)) come straight from GitHub Agentic Workflows and Claude Code subagents.
 
-**One Markdown file per agent, settings in frontmatter, prompt in the body.** gh-aw workflows ([frontmatter reference](https://github.github.com/gh-aw/reference/frontmatter/)) and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) both use this shape, and many developers already write it. millwright reuses the subagent keys that apply, with the same meaning: `name`, `description`, `model`, and `tools` (as a list or a comma-separated string). Two differences: a subagent's `name` need not match its file name, while millwright requires it to, so the file name is the one id; and Claude's `maxTurns` and `hooks` do not carry over (millwright has `limits.max-turns`, and its `hooks` are deterministic tracker actions, not tool-use hooks).
+**One Markdown file per agent, settings in frontmatter, prompt in the body.** gh-aw workflows ([frontmatter reference](https://github.github.com/gh-aw/reference/frontmatter/)) and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) both use this shape, and many developers already write it. millwright reuses the subagent keys that apply, with the same meaning: `name`, `description`, `model`, and `tools` (as a list or a comma-separated string). Two differences: a subagent's `name` need not match its file name, while millwright requires it to, so the file name is the one id; and Claude's `maxTurns` and `hooks` do not carry over (millwright has `limits.max-turns`, and its `hooks` are deterministic project tool actions, not tool-use hooks).
 
 **Safe outputs.** gh-aw's [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) give the agent no write permissions. The agent requests writes through structured output, and separate permission-controlled jobs apply permitted requests, with a `max` per output type (default 1), configured labels, and a `staged: true` preview mode that skips every write. millwright adopts the model as `outputs:` with the same `max`, `labels`, and `staged` options and a smaller set of kinds (`comment`, `open-pr`, `review`, `add-labels`). One deliberate difference: when gh-aw has no `safe-outputs:` section it enables `create-issue` with conservative defaults; millwright enables nothing, so a missing `outputs:` means no writes.
 
@@ -83,19 +83,19 @@ Not adopted yet, but next on the [roadmap](roadmap.md#next-after-v01): gh-aw's `
 ## OpenAI Symphony
 
 - Repository: [openai/symphony](https://github.com/openai/symphony). Spec: [SPEC.md](https://github.com/openai/symphony/blob/main/SPEC.md).
-- What it is: a specification (and an Elixir reference implementation) for a long-running service that polls an issue tracker, creates an isolated workspace per issue, and runs a coding agent there. Runtime behaviour comes from a repository-owned `WORKFLOW.md` (YAML front matter for tracker, polling, workspace, hooks, agent settings; Markdown body as a Liquid-style prompt template).
+- What it is: a specification (and an Elixir reference implementation) for a long-running service that polls a project tool, creates an isolated workspace per issue, and runs a coding agent there. Runtime behaviour comes from a repository-owned `WORKFLOW.md` (YAML front matter for project tool, polling, workspace, hooks, agent settings; Markdown body as a Liquid-style prompt template).
 
 Borrow:
 
 - **Workflow policy in the repository**, versioned with the code. Same idea as the factory directory.
 - **Front matter + prompt body** in one `WORKFLOW.md`. millwright splits it into one file per agent.
 - **A run can end at a handoff state** (for example "Human Review"), not only "Done". Same as approval gates.
-- **Restart recovery from tracker state without a database.** Same principle as millwright's state-in-the-tracker rule.
+- **Restart recovery from project tool state without a database.** Same principle as millwright's state-in-the-project-tool rule.
 - **Explicit trust posture**: the spec requires implementations to document theirs. millwright does this in 0007.
 
 Contrast:
 
-- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. millwright has no daemon; tracker and code host events and the team's own jobs drive everything.
+- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. millwright has no daemon; project tool and code host events and the team's own jobs drive everything.
 - Symphony ignores unknown front matter keys for forward compatibility. millwright rejects unknown keys (except `x-*`) because silent typos in security settings are worse than a version error.
 
 ## AgenTopology
@@ -112,7 +112,7 @@ Borrow:
 Contrast:
 
 - A custom language versus plain YAML with a JSON Schema. YAML gets editor support everywhere for free; a custom grammar needs its own tooling.
-- AgenTopology describes agent teams inside a coding session. millwright deploys a delivery pipeline onto the team's tracker, code host, and vendor clouds, with state, identity, and secrets.
+- AgenTopology describes agent teams inside a coding session. millwright deploys a delivery pipeline onto the team's project tool, code host, and vendor clouds, with state, identity, and secrets.
 
 ## OpenAgentPack
 
@@ -193,7 +193,7 @@ Borrow: the loop shape (plan, implement, validate, deliver, review, follow-up) m
 - Repository: [ceedaragents/cyrus](https://github.com/ceedaragents/cyrus).
 - What it is: an agent service that watches issues assigned to it (Linear, GitHub, GitLab, Slack), creates a Git worktree per issue, and runs Claude Code, Codex, Cursor, Gemini, or OpenCode sessions. Self-hosted or a hosted dashboard. Bring your own keys.
 
-Borrow: multi-vendor agents behind one tracker-driven flow; assignment as a trigger. Contrast: a host process with worktrees; millwright delegates execution to vendor clouds and Actions.
+Borrow: multi-vendor agents behind one project-tool-driven flow; assignment as a trigger. Contrast: a host process with worktrees; millwright delegates execution to vendor clouds and Actions.
 
 ## safe-settings
 

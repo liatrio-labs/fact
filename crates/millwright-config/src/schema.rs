@@ -8,7 +8,7 @@
 //!
 //! The schemas check what `mw validate` checks in its shape layer. A key whose shape a later
 //! slice validates (`approval`, `hooks`, `mcp-servers`, `adapter`, and the `_factory.md` sections
-//! `coordination`, `repository`, `events`, `identities`, and `security`) is an open object
+//! `project-tool`, `repository`, `events`, `identities`, and `security`) is an open object
 //! until then. Rules that need more than one value, such as the graph rules, are not in a
 //! schema.
 
@@ -440,10 +440,10 @@ pub struct FactoryFrontmatter {
     #[schemars(schema_with = "factory_name")]
     #[serde(default)]
     pub name: Option<String>,
-    /// The tracker adapter and its settings.
+    /// The project tool adapter and its settings.
     #[schemars(schema_with = "open_object")]
     #[serde(default)]
-    pub coordination: Option<BTreeMap<String, Value>>,
+    pub project_tool: Option<BTreeMap<String, Value>>,
     /// The code host adapter and its settings.
     #[schemars(schema_with = "repository_object")]
     #[serde(default)]

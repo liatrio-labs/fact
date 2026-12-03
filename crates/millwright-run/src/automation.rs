@@ -2,7 +2,7 @@
 //!
 //! In this mode a Cursor Automation owns the trigger of a stage. mw makes the trigger fire by
 //! setting the run marker of the stage, and it sees the agent's writes only after they happened.
-//! The decisions here are the ones that must hold whatever the tracker is: when the marker may be
+//! The decisions here are the ones that must hold whatever the project tool is: when the marker may be
 //! set, that it is set once per attempt, which observed writes exceed `outputs`, and how a task
 //! ends when they do or when the automation runs a stale prompt. See
 //! `docs/specs/0004-providers.md#cursor-automation-mode`.
@@ -89,7 +89,7 @@ pub fn awaits_result(record: &TaskRecord) -> bool {
         && marker_step(record) == MarkerStep::AlreadySet
 }
 
-/// A write that the automation made, as found on the tracker after the fact.
+/// A write that the automation made, as found on the project tool after the fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
     /// The output kind: `comment`, `open-pr`, `review`, or `add-labels`. Anything else, such as a

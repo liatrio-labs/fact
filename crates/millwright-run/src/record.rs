@@ -80,7 +80,7 @@ pub struct StageRecord {
 pub struct LogEntry(pub String, pub String, pub String);
 
 /// The most events a record keeps. Older ones are dropped so a long-lived task cannot grow the
-/// comment past the tracker's size limit.
+/// comment past the project tool's size limit.
 pub const MAX_EVENTS: usize = 200;
 
 /// The factory's record of one task.

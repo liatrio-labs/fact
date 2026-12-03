@@ -1,7 +1,7 @@
 ---
 version: 1
 name: demo
-coordination:
+project-tool:
   intake:
     label: ship-it
 ---

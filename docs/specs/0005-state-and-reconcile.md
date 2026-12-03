@@ -3,7 +3,7 @@
 - Status: Draft
 - Applies to: v0.1
 
-millwright has no database and no server. All state lives in the systems the team already uses, through each adapter: the tracker holds each task's stage and record, the code host holds pull requests and the factory's inventory, and the event source's secret store holds the factory's credentials. This spec says what state exists, how mw knows what it owns, how `plan` computes a diff, how drift is handled, and how run-time stage transitions stay correct without a central coordinator. The first part is neutral. The [GitHub adapter section](#github-adapter-labels-the-state-comment-and-the-inventory) says where each piece lives with the first-release adapters.
+millwright has no database and no server. All state lives in the systems the team already uses, through each adapter: the project tool holds each task's stage and record, the code host holds pull requests and the factory's inventory, and the event source's secret store holds the factory's credentials. This spec says what state exists, how mw knows what it owns, how `plan` computes a diff, how drift is handled, and how run-time stage transitions stay correct without a central coordinator. The first part is neutral. The [GitHub adapter section](#github-adapter-labels-the-state-comment-and-the-inventory) says where each piece lives with the first-release adapters.
 
 There are two kinds of state:
 
@@ -21,13 +21,13 @@ There are two kinds of state:
 | Managed resource inventory | One inventory per factory, kept by the repository adapter in the factory's home repository (see [Inventory](#inventory)) | Yes, for ownership of resources that cannot carry a marker. |
 | Ownership markers | On each resource, where the adapter's system allows | Yes, for those resources. |
 | Factory identities | The event adapter's secret store (identifiers as variables, keys as secrets) | Yes. |
-| Task stage | The tracker's stage marker on the task | Yes. Humans may change it. |
+| Task stage | The project tool's stage marker on the task | Yes. Humans may change it. |
 | Task detail | The task record | Yes, for detail. Loses to the stage marker on stage. |
-| Handoffs | Tracker comments and code host pull requests, with handoff markers | Yes. |
+| Handoffs | Project tool comments and code host pull requests, with handoff markers | Yes. |
 
 No state lives on a developer's machine. Two teammates running `mw plan` see the same result.
 
-Every coordination adapter must say, for its system, where the stage marker, the task record, and handoffs live, and how it guarantees that only the factory identity can author a task record. A coordination adapter that cannot guarantee authorship cannot ship.
+Every project tool adapter must say, for its system, where the stage marker, the task record, and handoffs live, and how it guarantees that only the factory identity can author a task record. A project tool adapter that cannot guarantee authorship cannot ship.
 
 ## Ownership markers
 
@@ -97,7 +97,7 @@ Generated job files are compared twice: against the working tree (what `apply` w
 
 ## Drift
 
-Drift is any difference between an owned or adopted resource and its desired state that was not caused by a config change. Sources: someone edited a stage marker in the tracker's settings, deleted a secret, edited a generated job file, or changed a bot identity's permissions.
+Drift is any difference between an owned or adopted resource and its desired state that was not caused by a config change. Sources: someone edited a stage marker in the project tool's settings, deleted a secret, edited a generated job file, or changed a bot identity's permissions.
 
 | Drift | Plan shows | Apply does |
 | --- | --- | --- |
@@ -107,13 +107,13 @@ Drift is any difference between an owned or adopted resource and its desired sta
 | Identity permissions differ | `~ update permissions` | Applies through the API where the system allows; otherwise a `manual` step with the needed changes listed. |
 | Secret missing | `! missing` | Blocks the steps that need it; `mw secrets set` fixes it. |
 
-`mw plan --refresh-only` reports drift without planning config changes. `mw reconcile` (the scheduled job) runs the same drift check in read-only mode and, when it finds drift, posts or updates one factory task titled "millwright: drift detected" in the tracker, with the plan. It never fixes drift by itself, because fixing drift can mean writing with permissions the factory identity does not have (secrets, identity settings) and because a person should see the cause.
+`mw plan --refresh-only` reports drift without planning config changes. `mw reconcile` (the scheduled job) runs the same drift check in read-only mode and, when it finds drift, posts or updates one factory task titled "millwright: drift detected" in the project tool, with the plan. It never fixes drift by itself, because fixing drift can mean writing with permissions the factory identity does not have (secrets, identity settings) and because a person should see the cause.
 
 The drift task is an issue that mw owns: its author is the factory identity and its description starts with the hidden marker `<!-- mw:drift -->`. It has no intake label, so no signal takes it for a task. `mw reconcile` opens it when the refresh-only plan has changes, replaces the description when the plan differs from the one it shows, leaves it alone when the plan is the same, and comments and closes it when the drift is gone. A person who closes the task while the drift remains gets a new one on the next run. An issue with the same title that another author wrote, or that lacks the marker, is never read or changed. A check that cannot read the repository (for example, the token has no access to the inventory) prints a line on stderr and does not fail the run. `--dry-run` says what it would do and writes nothing. The JSON output has a `drift` object (`action`, `issue`, `changes`) when the check ran.
 
 ## Adoption
 
-When a desired resource already exists without a marker (most commonly an intake label or a tracker state the team already uses), `plan` shows `? adopt` and explains. `apply` asks for each adoption separately. `--yes` does not adopt; `--adopt <address>` does. After adoption, mw adds the marker where possible and records `adopted` in the inventory.
+When a desired resource already exists without a marker (most commonly an intake label or a project tool state the team already uses), `plan` shows `? adopt` and explains. `apply` asks for each adoption separately. `--yes` does not adopt; `--adopt <address>` does. After adoption, mw adds the marker where possible and records `adopted` in the inventory.
 
 ## Apply and idempotency
 
@@ -123,7 +123,7 @@ Apply executes the plan's changes in dependency order. Each adapter places its c
 2. Secrets and variables that come from identity creation.
 3. Identity installation or authorization (may be `manual`; mw waits and polls).
 4. Other adapters' `manual` steps (mw prints them and waits or blocks).
-5. Tracker resources: stage markers, intake markers.
+5. Project tool resources: stage markers, intake markers.
 6. Generated job files in the working tree, and the lock.
 7. Inventory update.
 
@@ -139,7 +139,7 @@ Concurrent applies: v0.1 has no lock. Two teammates applying the same files conv
 
 ## Task state machine
 
-Each task's stage is the agent file it is at, shown by the tracker's stage marker. Its status is one of `queued`, `running`, `waiting`, `failed`, `paused`, `done`, `closed`. The adapter maps these to its system (GitHub: status labels).
+Each task's stage is the agent file it is at, shown by the project tool's stage marker. Its status is one of `queued`, `running`, `waiting`, `failed`, `paused`, `done`, `closed`. The adapter maps these to its system (GitHub: status labels).
 
 ```mermaid
 stateDiagram-v2
@@ -210,7 +210,7 @@ In [token-only mode](0006-identity-and-secrets.md#token-only-mode) the author is
 
 ### The stage marker wins on stage
 
-If a person moves a task by changing its stage marker in the tracker, that is a valid instruction. `mw run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and mw rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.
+If a person moves a task by changing its stage marker in the project tool, that is a valid instruction. `mw run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and mw rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.
 
 ### Concurrency
 
@@ -242,7 +242,7 @@ Because the stage marker change is last, a job that dies after step 4 leaves the
 - Queued tasks whose agent's `cooldown` has passed: start the stage.
 - Queued tasks: start them when capacity frees up.
 - Tasks with a stage marker but no run recorded for the current attempt (a dropped job, or an outage): re-trigger the stage through the event adapter without giving the reconcile job any stage's secrets.
-- Intake for trackers without `events.push`: find tasks that newly match the intake rule.
+- Intake for project tools without `events.push`: find tasks that newly match the intake rule.
 - `waiting` tasks: re-notify approvers after a configurable delay (later).
 - Approvals that arrived while the event source was down: detect them (merged pull request, `/mw approve` reply) and continue the stage. Built for comments, labels, and merges; not for reviews.
 - Factory drift: read-only check; update the drift task.
@@ -263,11 +263,11 @@ Built in slice 29, in part. `millwright_run::reconcile::decide` is a pure functi
 | The same, after two `restarted` lines in a row | Fails the task with the reason `interrupted` and comments. |
 | `queued`, `max-items-in-flight` leaves room, and the cooldown of its stage is over | Moves it to `running` and starts the stage job. Room counts the tasks that reconcile started in the same run. |
 
-Reconcile does not hold the lock of a task, because its job runs under the factory's own group. So it reads the record and the stage marker again just before it writes. When the record changed, or the marker does not show the record (a person moved the label and the signal is lost or late), it skips the task with a line on stderr and leaves the move to a signal. A second run on the same state changes nothing: the grace period and the `restarted` lines in the log bound each step. Provider polling reads the run of a running task through a `Poll` trait that any agent provider answers (`AgentPoll`). `mw reconcile` serves the provider that the agent file of the task's stage names. For `claude-code-action`, the run is the workflow run of the stage: the prepare job records `GITHUB_RUN_ID` as the run of the stage when the agent starts, and reconcile reads that run with the job's own token (a failed or cancelled run fails the task, and a run past its deadline is cancelled). For `cursor`, the run is the agent id, and reconcile reads it only when its job has the API key that the agent file names; the generated `mw-reconcile.yml` passes no secret, so without the key a Cursor run gets no answer (Q-RECONCILE-CURSOR-KEY). A provider that fails to answer leaves its task for the next run, and a provider that cannot report status gives no answer. Reconcile does not complete a run that finished: the result comes through `collect` in the finish job. A task that waits at an approval gate also gets what people did to it read: reconcile takes what happened after the last line of the log, and the first thing that moves the task is handled by the same code as a signal job (the approver check, the role, the stage job started again), and the line says `caught-up`. For `wait-for: command` that is the first `/mw approve` or `/mw reject` comment; for `wait-for: signal`, the first approve or reject label that a person put on the task, read from the task's events; for `wait-for: pr-merged`, the merge of the pull request that the branch of the stage opened (in the target repository for a task that works there; a token that cannot read it leaves the task for a signal), so polling of target repositories with `forward: false` is the same read. For `wait-for: pr-approval`, the latest review of the stage's open pull request that was submitted after the last line of the log and approves or asks for changes, read the same way (a review by someone who may not decide the gate gets no reply). What moves nothing (a person who may not approve, a pull request still open or closed without a merge) gets no reply from reconcile, so a second run does not answer it again; other commands are left to the signal job. A stage label that a person put on the task is read the same way, so a marker that was moved while the signal was lost moves the task if the person may move it, and is otherwise left as it is. Not built yet: the removal of a stage label (the events show who removed it, but reconcile reads only labels that were added). Intake polling is for trackers without `events.push`, and the GitHub adapter has it.
+Reconcile does not hold the lock of a task, because its job runs under the factory's own group. So it reads the record and the stage marker again just before it writes. When the record changed, or the marker does not show the record (a person moved the label and the signal is lost or late), it skips the task with a line on stderr and leaves the move to a signal. A second run on the same state changes nothing: the grace period and the `restarted` lines in the log bound each step. Provider polling reads the run of a running task through a `Poll` trait that any agent provider answers (`AgentPoll`). `mw reconcile` serves the provider that the agent file of the task's stage names. For `claude-code-action`, the run is the workflow run of the stage: the prepare job records `GITHUB_RUN_ID` as the run of the stage when the agent starts, and reconcile reads that run with the job's own token (a failed or cancelled run fails the task, and a run past its deadline is cancelled). For `cursor`, the run is the agent id, and reconcile reads it only when its job has the API key that the agent file names; the generated `mw-reconcile.yml` passes no secret, so without the key a Cursor run gets no answer (Q-RECONCILE-CURSOR-KEY). A provider that fails to answer leaves its task for the next run, and a provider that cannot report status gives no answer. Reconcile does not complete a run that finished: the result comes through `collect` in the finish job. A task that waits at an approval gate also gets what people did to it read: reconcile takes what happened after the last line of the log, and the first thing that moves the task is handled by the same code as a signal job (the approver check, the role, the stage job started again), and the line says `caught-up`. For `wait-for: command` that is the first `/mw approve` or `/mw reject` comment; for `wait-for: signal`, the first approve or reject label that a person put on the task, read from the task's events; for `wait-for: pr-merged`, the merge of the pull request that the branch of the stage opened (in the target repository for a task that works there; a token that cannot read it leaves the task for a signal), so polling of target repositories with `forward: false` is the same read. For `wait-for: pr-approval`, the latest review of the stage's open pull request that was submitted after the last line of the log and approves or asks for changes, read the same way (a review by someone who may not decide the gate gets no reply). What moves nothing (a person who may not approve, a pull request still open or closed without a merge) gets no reply from reconcile, so a second run does not answer it again; other commands are left to the signal job. A stage label that a person put on the task is read the same way, so a marker that was moved while the signal was lost moves the task if the person may move it, and is otherwise left as it is. Not built yet: the removal of a stage label (the events show who removed it, but reconcile reads only labels that were added). Intake polling is for project tools without `events.push`, and the GitHub adapter has it.
 
 ## GitHub adapter: labels, the state comment, and the inventory
 
-This section applies when `coordination` is `github-issues`, `repository` is `github`, and `events` is `github-actions`.
+This section applies when `project-tool` is `github-issues`, `repository` is `github`, and `events` is `github-actions`.
 
 ### Where state lives (GitHub)
 

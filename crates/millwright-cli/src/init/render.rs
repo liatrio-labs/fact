@@ -23,7 +23,7 @@ pub(super) fn render(choices: &Choices) -> Vec<Generated> {
     let mut files = vec![Generated {
         name: FACTORY_FILE.to_owned(),
         text: factory_file(choices),
-        about: "tracker, profiles, safe default limits".to_owned(),
+        about: "project tool, profiles, safe default limits".to_owned(),
     }];
     for role in roles(choices.template) {
         files.push(Generated {
@@ -76,7 +76,7 @@ fn factory_file(choices: &Choices) -> String {
         );
     }
     format!(
-        "---\nversion: 1\nname: {name}\n\ncoordination:\n  provider: github-issues\n  intake:\n    label: {label}\n    require-permission: triage\n  stage-marker: label\n  comments:\n    include-from: collaborators\n{repository}\nevents:\n  provider: github-actions\n\nprofiles:\n{profiles}\ndefaults:\n  limits: {{ timeout: 30m, cooldown: 1m }}\n\nlimits:\n  max-items-in-flight: 3\n  max-runs-per-item: 10\n  max-runs-per-day: 50\n  budget-per-day: 100usd\n---\n{description}\n",
+        "---\nversion: 1\nname: {name}\n\nproject-tool:\n  provider: github-issues\n  intake:\n    label: {label}\n    require-permission: triage\n  stage-marker: label\n  comments:\n    include-from: collaborators\n{repository}\nevents:\n  provider: github-actions\n\nprofiles:\n{profiles}\ndefaults:\n  limits: {{ timeout: 30m, cooldown: 1m }}\n\nlimits:\n  max-items-in-flight: 3\n  max-runs-per-item: 10\n  max-runs-per-day: 50\n  budget-per-day: 100usd\n---\n{description}\n",
         name = choices.name,
         label = yaml_text(&choices.label),
         description = factory_description(choices),
@@ -179,7 +179,7 @@ fn body(template: Template, role: Role) -> &'static str {
 
 fn readme(choices: &Choices) -> String {
     let mut files = String::from(
-        "- `_factory.md`: the tracker, the profiles, and the limits. Every agent file inherits from it.\n",
+        "- `_factory.md`: the project tool, the profiles, and the limits. Every agent file inherits from it.\n",
     );
     for role in roles(choices.template) {
         let _ = writeln!(

@@ -1,5 +1,5 @@
-//! The GitHub Issues coordination adapter, adapter id `github-issues`
-//! (`docs/specs/0004-providers.md#github-issues-coordination-adapter`).
+//! The GitHub Issues project tool adapter, adapter id `github-issues`
+//! (`docs/specs/0004-providers.md#github-issues-project-tool-adapter`).
 //!
 //! Tasks are issues. The stage marker is labels, the task record is one comment that the factory
 //! identity wrote, handoffs are comments with a hidden marker, and an approval signal is a label.
@@ -24,7 +24,7 @@ use crate::model::{
     Actor, Comment, Event, Handoff, HandoffRef, HookAction, Identity, Permission, ProviderError,
     RawEvent, RunCx, Stage, StageMarker, StageStatus, Task, TaskId, TaskRecord, TaskSummary, Trust,
 };
-use crate::provider::{CoordinationProvider, Provider};
+use crate::provider::{ProjectToolProvider, Provider};
 use names::{Names, encode};
 
 pub use drift::{DRIFT_TITLE, DriftWrite};
@@ -47,13 +47,13 @@ const HANDOFF_OPEN: &str = "<!-- mw:handoff ";
 /// [`GitHubIssues::with_project`] a hook that sets a status is refused.
 #[must_use]
 pub fn capabilities() -> CapabilitySet {
-    CapabilitySet::uniform(ProviderKind::Coordination, CapabilityLevel::Native)
+    CapabilitySet::uniform(ProviderKind::ProjectTool, CapabilityLevel::Native)
 }
 
 /// The capability table in token-only mode: the job's own token cannot reach Projects, so
 /// `status.set` is unsupported.
 fn token_only_capabilities() -> CapabilitySet {
-    let declared = Capability::for_kind(ProviderKind::Coordination).map(|capability| {
+    let declared = Capability::for_kind(ProviderKind::ProjectTool).map(|capability| {
         let level = if capability == Capability::StatusSet {
             CapabilityLevel::Unsupported
         } else {
@@ -61,8 +61,8 @@ fn token_only_capabilities() -> CapabilitySet {
         };
         (capability, level)
     });
-    CapabilitySet::new(ProviderKind::Coordination, declared).unwrap_or_else(|_| {
-        CapabilitySet::uniform(ProviderKind::Coordination, CapabilityLevel::Unsupported)
+    CapabilitySet::new(ProviderKind::ProjectTool, declared).unwrap_or_else(|_| {
+        CapabilitySet::uniform(ProviderKind::ProjectTool, CapabilityLevel::Unsupported)
     })
 }
 
@@ -112,7 +112,7 @@ impl GitHubIssues {
         }
     }
 
-    /// Use another label prefix, written as `coordination.labels.prefix` is: `mw:`.
+    /// Use another label prefix, written as `project-tool.labels.prefix` is: `mw:`.
     #[must_use]
     pub fn with_prefix(mut self, prefix: &str) -> Self {
         self.names = Names::new(prefix);
@@ -677,7 +677,7 @@ impl Provider for GitHubIssues {
     }
 
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Coordination
+        ProviderKind::ProjectTool
     }
 
     fn capabilities(&self) -> &CapabilitySet {
@@ -685,7 +685,7 @@ impl Provider for GitHubIssues {
     }
 }
 
-impl CoordinationProvider for GitHubIssues {
+impl ProjectToolProvider for GitHubIssues {
     async fn task(&self, _cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError> {
         let issue = self.issue(id).await?;
         let labels = label_names(&issue);

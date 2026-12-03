@@ -17,7 +17,7 @@ const MAX_RUNS_PER_ITEM: u64 = 20;
 /// `MW-S002`.
 pub(super) fn intake_permission(world: &World<'_>) -> Vec<Raised> {
     let Some(Found { value, at }) =
-        world.factory_text(&["coordination", "intake", "require-permission"])
+        world.factory_text(&["project-tool", "intake", "require-permission"])
     else {
         return Vec::new();
     };
@@ -39,7 +39,7 @@ pub(super) fn intake_permission(world: &World<'_>) -> Vec<Raised> {
 /// `MW-S011`.
 pub(super) fn comment_sources(world: &World<'_>) -> Vec<Raised> {
     let Some(Found { value, at }) =
-        world.factory_text(&["coordination", "comments", "include-from"])
+        world.factory_text(&["project-tool", "comments", "include-from"])
     else {
         return Vec::new();
     };

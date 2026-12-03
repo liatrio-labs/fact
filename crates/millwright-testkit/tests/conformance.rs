@@ -7,7 +7,7 @@ use millwright_adapters::{
     ProviderError, ProviderKind, PullRequest, RawEvent, RepositoryProvider, Review, RunCx,
 };
 use millwright_testkit::conformance::{self, ForeignResource, Outcome, Report};
-use millwright_testkit::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};
+use millwright_testkit::{FakeAgents, FakeEvents, FakeProjectTool, FakeRepository};
 
 const LEVELS: [CapabilityLevel; 4] = [
     CapabilityLevel::Native,
@@ -35,9 +35,9 @@ fn run_kind(kind: ProviderKind, level_for: impl Fn(Capability) -> CapabilityLeve
         table
     };
     match kind {
-        ProviderKind::Coordination => conformance::coordination(
-            &FakeCoordination::with_capabilities(table(kind)),
-            &FakeCoordination::fixtures(),
+        ProviderKind::ProjectTool => conformance::project_tool(
+            &FakeProjectTool::with_capabilities(table(kind)),
+            &FakeProjectTool::fixtures(),
         ),
         ProviderKind::Repository => conformance::repository(
             &FakeRepository::with_capabilities(table(kind)),
@@ -67,9 +67,9 @@ fn every_native_fake_passes_its_suite() {
 
 #[test]
 fn the_suites_cover_every_capability_of_every_kind() {
-    let reconcile = conformance::reconcile(&FakeCoordination::new());
+    let reconcile = conformance::reconcile(&FakeProjectTool::new());
     let reports = [
-        conformance::coordination(&FakeCoordination::new(), &FakeCoordination::fixtures()),
+        conformance::project_tool(&FakeProjectTool::new(), &FakeProjectTool::fixtures()),
         conformance::repository(&FakeRepository::new(), &FakeRepository::fixtures()),
         conformance::events(&FakeEvents::new(), &FakeEvents::fixtures()),
         {
@@ -124,9 +124,9 @@ fn a_fake_that_declares_everything_manual_passes() {
 
 #[test]
 fn reconcile_passes_for_every_fake() {
-    conformance::reconcile(&FakeCoordination::new())
+    conformance::reconcile(&FakeProjectTool::new())
         .into_result()
-        .expect("coordination");
+        .expect("project-tool");
     conformance::reconcile(&FakeRepository::new())
         .into_result()
         .expect("repository");
@@ -301,7 +301,7 @@ macro_rules! foreign_suite_passes {
 fn every_fake_leaves_a_foreign_resource_alone() {
     use millwright_adapters::Reconcile;
 
-    foreign_suite_passes!(FakeCoordination);
+    foreign_suite_passes!(FakeProjectTool);
     foreign_suite_passes!(FakeRepository);
     foreign_suite_passes!(FakeEvents);
     foreign_suite_passes!(FakeAgents);

@@ -92,8 +92,8 @@ pub struct TaskInput {
     /// Author repository association (for example `NONE` or `COLLABORATOR`).
     #[serde(default = "default_association")]
     pub association: String,
-    /// Tracker identifier.
-    pub tracker: String,
+    /// Project tool identifier.
+    pub project_tool: String,
     /// Task URL.
     pub url: String,
     /// Upstream comments joined as text.
@@ -335,7 +335,7 @@ impl EvalTask {
                 ),
                 url: self.spec.task.url.clone(),
                 author: self.spec.task.author.clone(),
-                tracker: self.spec.task.tracker.clone(),
+                project_tool: self.spec.task.project_tool.clone(),
                 body: UntrustedInput::attributed(
                     &self.spec.task.body,
                     "issue_body",

@@ -4,14 +4,14 @@ use std::sync::{Mutex, PoisonError};
 
 use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, CapabilitySet, Change,
-    Comment, CoordinationProvider, Dispatch, Event, EventProvider, GeneratedFile, Handoff,
-    HandoffRef, HookAction, JobEnv, JobRole, NewPullRequest, Observed, Ownership, Permission,
-    PrRef, Provider, ProviderError, ProviderKind, PullRequest, RawEvent, Reconcile, RenderInput,
+    Comment, Dispatch, Event, EventProvider, GeneratedFile, Handoff, HandoffRef, HookAction,
+    JobEnv, JobRole, NewPullRequest, Observed, Ownership, Permission, PrRef, ProjectToolProvider,
+    Provider, ProviderError, ProviderKind, PullRequest, RawEvent, Reconcile, RenderInput,
     RepositoryProvider, Resource, Review, RunCx, RunRef, RunStatus, StageMarker, Task, TaskContext,
     TaskId, TaskRecord, TaskSummary, Trust,
 };
 use millwright_testkit::conformance::{self, ForeignResource, Outcome, Report};
-use millwright_testkit::{FakeAgents, FakeCoordination, FakeEvents, FakeRepository};
+use millwright_testkit::{FakeAgents, FakeEvents, FakeProjectTool, FakeRepository};
 
 fn failed(report: &Report) -> Vec<Capability> {
     report.failures().map(|result| result.capability).collect()
@@ -29,8 +29,8 @@ fn reason(report: &Report, capability: Capability) -> String {
         .unwrap_or_default()
 }
 
-/// Coordination that keeps the record of whoever wrote it, as if every author were the factory.
-struct TrustsEveryAuthor(FakeCoordination);
+/// Project tool that keeps the record of whoever wrote it, as if every author were the factory.
+struct TrustsEveryAuthor(FakeProjectTool);
 
 impl Provider for TrustsEveryAuthor {
     fn id(&self) -> &'static str {
@@ -44,7 +44,7 @@ impl Provider for TrustsEveryAuthor {
     }
 }
 
-impl CoordinationProvider for TrustsEveryAuthor {
+impl ProjectToolProvider for TrustsEveryAuthor {
     async fn task(&self, cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError> {
         self.0.task(cx, id).await
     }
@@ -104,8 +104,8 @@ impl CoordinationProvider for TrustsEveryAuthor {
 
 #[test]
 fn an_outsider_only_record_must_not_be_returned() {
-    let adapter = TrustsEveryAuthor(FakeCoordination::new());
-    let report = conformance::coordination(&adapter, &FakeCoordination::fixtures());
+    let adapter = TrustsEveryAuthor(FakeProjectTool::new());
+    let report = conformance::project_tool(&adapter, &FakeProjectTool::fixtures());
     assert_eq!(failed(&report), [Capability::TaskRecord]);
     assert!(reason(&report, Capability::TaskRecord).contains("outsider"));
 }
@@ -318,9 +318,9 @@ fn table_declaring(
         .unwrap_or_else(|_| CapabilitySet::uniform(kind, CapabilityLevel::Native))
 }
 
-/// Coordination that declares `labels` unsupported, adds the label, and then refuses.
+/// Project tool that declares `labels` unsupported, adds the label, and then refuses.
 struct LabelsThenRefuses {
-    inner: FakeCoordination,
+    inner: FakeProjectTool,
     caps: CapabilitySet,
 }
 
@@ -329,14 +329,14 @@ impl Provider for LabelsThenRefuses {
         "labels-then-refuses"
     }
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Coordination
+        ProviderKind::ProjectTool
     }
     fn capabilities(&self) -> &CapabilitySet {
         &self.caps
     }
 }
 
-impl CoordinationProvider for LabelsThenRefuses {
+impl ProjectToolProvider for LabelsThenRefuses {
     async fn task(&self, cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError> {
         self.inner.task(cx, id).await
     }
@@ -397,14 +397,14 @@ impl CoordinationProvider for LabelsThenRefuses {
 #[test]
 fn a_refused_hook_must_not_change_the_task() {
     let adapter = LabelsThenRefuses {
-        inner: FakeCoordination::new(),
+        inner: FakeProjectTool::new(),
         caps: table_declaring(
-            ProviderKind::Coordination,
+            ProviderKind::ProjectTool,
             Capability::Labels,
             CapabilityLevel::Unsupported,
         ),
     };
-    let report = conformance::coordination(&adapter, &FakeCoordination::fixtures());
+    let report = conformance::project_tool(&adapter, &FakeProjectTool::fixtures());
     assert_eq!(failed(&report), [Capability::Labels]);
     assert!(reason(&report, Capability::Labels).contains("the task changed"));
 }

@@ -74,7 +74,7 @@ fn the_outputs_step_opens_the_pull_request_and_the_marker_ties_it_to_the_task() 
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -116,7 +116,7 @@ fn a_second_run_of_the_same_step_opens_no_second_pull_request() {
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -143,7 +143,7 @@ fn a_review_lands_on_the_pull_request_of_the_task_but_not_as_an_approval_of_its_
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -194,7 +194,7 @@ fn a_review_by_the_factory_of_a_pull_request_that_a_person_opened_can_approve() 
     let grant = Grant::new(["pull_requests:write"]);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",

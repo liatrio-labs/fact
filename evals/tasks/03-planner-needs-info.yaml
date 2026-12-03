@@ -12,7 +12,7 @@ task:
     Users mentioned the output could feel cleaner. Can you update it?
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/103
 expected:
   outcome: needs-info

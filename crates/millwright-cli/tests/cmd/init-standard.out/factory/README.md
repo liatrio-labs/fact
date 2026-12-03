@@ -2,7 +2,7 @@
 
 This directory defines the software factory. Each Markdown file is one agent. The frontmatter is its settings. The body is its prompt. `mw` reads the files and infers the flow.
 
-- `_factory.md`: the tracker, the profiles, and the limits. Every agent file inherits from it.
+- `_factory.md`: the project tool, the profiles, and the limits. Every agent file inherits from it.
 - `planner.md`: outputs: comment
 - `coder.md`: outputs: open-pr, comment · approval before
 - `reviewer.md`: outputs: review, comment · approval after (merge)

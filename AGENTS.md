@@ -10,7 +10,7 @@ millwright is a Rust CLI. The binary name is `mw`. The crate name is `millwright
 
 A team defines its software factory as a directory of Markdown files. The default directory is `.millwright/agents/`. Each file is one agent. The frontmatter holds the settings of the agent. The body is the prompt. An optional `_factory.md` file holds shared settings. There is no other config file.
 
-`mw` reads the files and infers the flow graph from the triggers. `mw` validates the files, shows a plan, and applies it to the systems of the team. The team chooses the tracker, the event source, and the agents. At run time, jobs on the event source of the team call `mw` to run each stage.
+`mw` reads the files and infers the flow graph from the triggers. `mw` validates the files, shows a plan, and applies it to the systems of the team. The team chooses the project tool, the event source, and the agents. At run time, jobs on the event source of the team call `mw` to run each stage.
 
 Read `docs/specs/0001-overview.md` before you start work. Read `docs/specs/0002-agent-files.md` before you change the file format. Read the spec for the area that you change.
 

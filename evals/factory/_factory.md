@@ -2,7 +2,7 @@
 version: 1
 name: web
 
-coordination:
+project-tool:
   provider: github-issues
   intake:
     label: factory

@@ -1,5 +1,5 @@
 //! What the commands that act on tasks share: the issues adapter set up for the factory, who
-//! the factory is, and how a decision of [`millwright_run::decide`] reaches the tracker.
+//! the factory is, and how a decision of [`millwright_run::decide`] reaches the project tool.
 //!
 //! `mw run signal`, `mw retry`, and `mw cancel` all decide with the same pure function and
 //! apply the answer the same way, so a command from a person and a comment from a person mean
@@ -12,7 +12,7 @@ use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::block_on;
 use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::{
-    Actor, CoordinationProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus, TaskId,
+    Actor, ProjectToolProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus, TaskId,
     TaskRecord,
 };
 use millwright_config::identity::IdentityKind;

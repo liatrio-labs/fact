@@ -8,7 +8,7 @@
 //! The untrusted variables (`docs/specs/0002-agent-files.md`, "The prompt body") are
 //! `item.body`, `item.comments`, `handoffs.<id>`, and `review.comments`. `item` and `review`
 //! as a whole contain them, so they are untrusted too. Hook and approval templates are not
-//! checked: they are written to the tracker, not sent to an agent.
+//! checked: they are written to the project tool, not sent to an agent.
 
 use std::collections::BTreeMap;
 use std::ops::Range;

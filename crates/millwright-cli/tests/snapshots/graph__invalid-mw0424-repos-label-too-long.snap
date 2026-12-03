@@ -12,7 +12,7 @@ error[MW0424]: the label `mw:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: rename the repository, or shorten `coordination.labels.prefix`
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
   = help: for the long form, run `mw explain MW0424`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -25,7 +25,7 @@ error[MW0424]: the label `mw:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: rename the repository, or shorten `coordination.labels.prefix`
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
   = help: for the long form, run `mw explain MW0424`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -38,7 +38,7 @@ error[MW0424]: the label `mw:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: rename the repository, or shorten `coordination.labels.prefix`
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
   = help: for the long form, run `mw explain MW0424`
 
 $ mw graph --format json --settings  (exit 3)
@@ -51,5 +51,5 @@ error[MW0424]: the label `mw:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
 5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: rename the repository, or shorten `coordination.labels.prefix`
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
   = help: for the long form, run `mw explain MW0424`

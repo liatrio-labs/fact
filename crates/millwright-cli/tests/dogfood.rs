@@ -11,7 +11,7 @@ use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::block_on;
 use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::{
-    CoordinationProvider, Handoff, RunCx, SecretString, Stage, StageMarker, StageStatus, TaskId,
+    Handoff, ProjectToolProvider, RunCx, SecretString, Stage, StageMarker, StageStatus, TaskId,
 };
 use millwright_config::discover::{is_markdown, read_factory_dir};
 use millwright_config::inherit::{Plain, Value};

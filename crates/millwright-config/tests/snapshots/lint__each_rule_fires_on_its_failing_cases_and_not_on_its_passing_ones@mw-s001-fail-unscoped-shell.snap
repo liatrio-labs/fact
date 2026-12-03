@@ -14,7 +14,7 @@ error[MW-S001]: agent `planner` has all three legs of the lethal trifecta
             - the repository is private, so its code is private data
   = note: external communication:
             - the agent can fetch URLs or run commands that reach the network (.millwright/agents/planner.md:4:1)
-  = help: remove one leg; for the untrusted input: set `coordination.comments.include-from: collaborators`
+  = help: remove one leg; for the untrusted input: set `project-tool.comments.include-from: collaborators`
   = help: or accept the risk under `security.accept` in `_factory.md`, with a reason and an expiry date
   = help: for the long form, run `mw explain MW-S001`
 
