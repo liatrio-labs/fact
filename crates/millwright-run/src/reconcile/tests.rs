@@ -297,6 +297,7 @@ fn only_a_running_agent_phase_with_a_provider_and_a_run_is_polled() {
     assert_eq!(
         pollable(&running),
         Some(PollTarget {
+            stage: &running.stage,
             provider: "cursor",
             run: "bc-1"
         })

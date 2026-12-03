@@ -11,6 +11,9 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
+/// The provider name of the Claude action; its agent run is the workflow run of the stage.
+const CLAUDE_PROVIDER: &str = "claude-code-action";
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -916,7 +919,7 @@ async fn prepare_before_hooks(
         },
         Ok(()) => run_before_hook_steps(ctx, env, &intent, item_meta, &branch, &steps).await,
     };
-    let (after_hooks, next) = complete_before_hooks(
+    let (mut after_hooks, next) = complete_before_hooks(
         &intent,
         hook_out.passed,
         hook_out.failure_summary.clone(),
@@ -925,6 +928,16 @@ async fn prepare_before_hooks(
         env.now,
     )
     .map_err(|err| StageError::Runtime(err.to_string()))?;
+    if matches!(next, NextJob::Agent)
+        && ctx.agent_shape.provider == CLAUDE_PROVIDER
+        && let Some(run) = ctx
+            .deps
+            .env
+            .var("GITHUB_RUN_ID")
+            .filter(|run| !run.is_empty())
+    {
+        after_hooks.current_mut().run = Some(run);
+    }
     env.adapter.write_record(cx, task_id, &after_hooks).await?;
 
     apply_prepare_marker(
