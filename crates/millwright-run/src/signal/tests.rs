@@ -14,7 +14,7 @@ fn writer() -> Person {
     person("wendy", Permission::Write)
 }
 
-fn cx<'a>(gate: Option<&'a Gate>) -> Context<'a> {
+fn cx(gate: Option<&Gate>) -> Context<'_> {
     Context {
         factory: "acme",
         item: "acme/app#7",
@@ -92,7 +92,7 @@ fn intake_by_a_writer_starts_the_task() {
         ("planner", Status::Running)
     );
     assert!(d.retrigger);
-    assert!(d.replies.is_empty());
+    assert_eq!(d.replies.len(), 0);
     assert_eq!(record.events.len(), 1);
 }
 
@@ -530,7 +530,7 @@ fn a_marker_move_by_a_writer_is_a_manual_move() {
         (next.stage.as_str(), next.status, next.attempt),
         ("reviewer", Status::Running, 1)
     );
-    assert!(d.retrigger && !d.revert_marker);
+    assert!(!d.retrigger && !d.revert_marker);
     assert_eq!(
         next.events.last().map(|e| e.1.as_str()),
         Some("manual_move")

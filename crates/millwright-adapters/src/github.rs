@@ -517,6 +517,12 @@ impl GitHubClient {
         }
     }
 
+    /// Another client with the same token and settings and its own statistics.
+    #[must_use]
+    pub fn duplicate(&self) -> Self {
+        self.with_token(self.token.clone())
+    }
+
     /// Inject a clock for deterministic `Retry-After` HTTP-date calculations.
     #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {

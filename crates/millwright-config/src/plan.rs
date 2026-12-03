@@ -125,6 +125,21 @@ impl Write {
     }
 }
 
+/// An approval gate, as the signal job needs to decide it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateShape {
+    /// `command`, `signal`, `pr-approval`, or `pr-merged`.
+    pub wait_for: String,
+    /// The people or teams (`@org/team`) who may approve. Empty means anyone with `min_role`.
+    pub approvers: Vec<String>,
+    /// The least permission of whoever approves: `write`, `maintain`, or `admin`.
+    pub min_role: String,
+    /// The label that means approve, for `wait-for: signal`.
+    pub approve_label: String,
+    /// The label that means reject, for `wait-for: signal`.
+    pub reject_label: String,
+}
+
 /// What one agent file may do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentShape {
@@ -157,6 +172,14 @@ pub struct AgentShape {
     pub prepare: BTreeSet<&'static str>,
     /// What the finish job needs to write: outputs, hooks after, and approval after.
     pub finish: BTreeSet<&'static str>,
+    /// The gate before the agent, when there is one.
+    pub gate_before: Option<GateShape>,
+    /// The gate after the agent, when there is one.
+    pub gate_after: Option<GateShape>,
+    /// Whether another agent file is triggered by `<id>.rejected`.
+    pub on_rejected: bool,
+    /// Whether another agent file is triggered by `<id>.changes-requested`.
+    pub on_changes_requested: bool,
 }
 
 impl AgentShape {
@@ -187,6 +210,8 @@ pub struct FactoryShape {
     pub labels: Vec<LabelWant>,
     /// The agents, in flow order.
     pub agents: Vec<AgentShape>,
+    /// `limits.max-items-in-flight`: tasks in the factory at once, or `None` for no limit.
+    pub max_items_in_flight: Option<u64>,
     /// `events.runner`: the `runs-on` labels of generated jobs.
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
@@ -289,7 +314,16 @@ pub fn shape(
         stage_marker,
         flow: flow_line(agents, graph, &order),
         labels: labels.finish(),
-        agents: ordered.iter().map(|agent| agent_shape(agent)).collect(),
+        agents: ordered
+            .iter()
+            .map(|agent| {
+                let mut shape = agent_shape(agent);
+                shape.on_rejected = routes(graph, &agent.id, "rejected");
+                shape.on_changes_requested = routes(graph, &agent.id, "changes-requested");
+                shape
+            })
+            .collect(),
+        max_items_in_flight: max_items_in_flight(entries),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
@@ -592,6 +626,65 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         finish_secrets: phase_secrets(agent, "after"),
         prepare: phase_permissions(agent, "before"),
         finish: finish_permissions(agent),
+        gate_before: gate_shape(agent, "before"),
+        gate_after: gate_shape(agent, "after"),
+        on_rejected: false,
+        on_changes_requested: false,
+    }
+}
+
+fn gate_shape(agent: &EffectiveAgent, phase: &str) -> Option<GateShape> {
+    let gate = setting_at(agent, &["approval", phase])?;
+    if !matches!(gate.value, Value::Map(_)) {
+        return None;
+    }
+    let text = |key: &str, default: &str| {
+        text_at(agent, &["approval", phase, key])
+            .unwrap_or(default)
+            .to_owned()
+    };
+    let signal = |key: &str, default: &str| {
+        text_at(agent, &["approval", phase, "signal", key])
+            .unwrap_or(default)
+            .to_owned()
+    };
+    Some(GateShape {
+        wait_for: text("wait-for", "command"),
+        approvers: setting_at(agent, &["approval", phase, "approvers"])
+            .map(texts)
+            .unwrap_or_default(),
+        min_role: text("min-role", "write"),
+        approve_label: signal("approve-label", "approved"),
+        reject_label: signal("reject-label", "rejected"),
+    })
+}
+
+fn routes(graph: &Graph, from: &str, outcome: &str) -> bool {
+    graph
+        .edges
+        .iter()
+        .any(|edge| edge.from == from && edge.outcome == outcome && edge.state == State::Valid)
+}
+
+const DEFAULT_MAX_ITEMS_IN_FLIGHT: u64 = 5;
+
+/// `limits.max-items-in-flight`: the built-in 5 when unset, and `None` for `none`.
+fn max_items_in_flight(entries: &[Entry]) -> Option<u64> {
+    let text = text_in(entries, &["limits", "max-items-in-flight"]);
+    if text.as_deref() == Some("none") {
+        return None;
+    }
+    let number = number_in(entries, &["limits", "max-items-in-flight"]);
+    Some(number.unwrap_or(DEFAULT_MAX_ITEMS_IN_FLIGHT))
+}
+
+fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
+    let (first, rest) = path.split_first()?;
+    let entry = entries.iter().find(|entry| entry.key.value == *first)?;
+    match (&entry.value.value, rest.is_empty()) {
+        (Node::Other(value), true) => value.as_u64(),
+        (Node::Map(inner), false) => number_in(inner, rest),
+        _ => None,
     }
 }
 
@@ -1171,6 +1264,74 @@ mod tests {
             reviewer.gates,
             ["approval after: pull request merged".to_owned()]
         );
+    }
+
+    #[test]
+    fn gates_carry_what_the_signal_job_decides_with() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        let before = shape
+            .agent("coder")
+            .and_then(|a| a.gate_before.clone())
+            .expect("gate");
+        assert_eq!(
+            (
+                before.wait_for.as_str(),
+                before.min_role.as_str(),
+                before.approvers.as_slice()
+            ),
+            (
+                "command",
+                "write",
+                ["@acme/maintainers".to_owned()].as_slice()
+            )
+        );
+        assert_eq!(
+            (before.approve_label.as_str(), before.reject_label.as_str()),
+            ("approved", "rejected")
+        );
+        let after = shape
+            .agent("reviewer")
+            .and_then(|a| a.gate_after.clone())
+            .expect("gate");
+        assert_eq!(after.wait_for, "pr-merged");
+        assert!(
+            shape
+                .agent("planner")
+                .is_some_and(|a| a.gate_before.is_none() && a.gate_after.is_none())
+        );
+    }
+
+    #[test]
+    fn a_trigger_on_changes_requested_is_a_route() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert!(
+            shape
+                .agent("reviewer")
+                .is_some_and(|a| a.on_changes_requested && !a.on_rejected)
+        );
+        assert!(
+            shape
+                .agent("coder")
+                .is_some_and(|a| !a.on_changes_requested)
+        );
+    }
+
+    #[test]
+    fn factory_limits_default_to_five_tasks_in_flight() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.max_items_in_flight, Some(5));
     }
 
     #[test]

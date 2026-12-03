@@ -368,6 +368,11 @@ impl FakeGitHub {
         self.lock().issues.put_label(number, label);
     }
 
+    /// Someone takes a label off an issue.
+    pub fn unlabel_issue(&self, number: u64, label: &str) {
+        self.lock().issues.remove_label_of(number, label);
+    }
+
     /// The people assigned to an issue.
     #[must_use]
     pub fn issue_assignees(&self, number: u64) -> std::collections::BTreeSet<String> {
@@ -379,12 +384,18 @@ impl FakeGitHub {
         self.lock().issues.put_role(login, role);
     }
 
+    /// Make `login` an active member of the team `org/team`.
+    pub fn put_team_member(&self, org: &str, team: &str, login: &str) {
+        self.lock().issues.put_team_member(org, team, login);
+    }
+
     /// The login that the client's writes are made as.
     pub fn set_factory_login(&self, login: &str) {
         self.lock().issues.set_factory(login);
     }
 
     /// Someone comments on an issue. Returns the comment id.
+    #[allow(clippy::must_use_candidate)]
     pub fn put_comment(&self, number: u64, author: &str, association: &str, body: &str) -> u64 {
         self.lock()
             .issues
@@ -509,6 +520,9 @@ impl FakeGitHub {
                 Some(sha) => reply(200, &json!({ "sha": sha })),
                 None => not_found(),
             };
+        }
+        if request.method == Method::Get && path.starts_with("/orgs/") && path.contains("/teams/") {
+            return state.issues.membership(path);
         }
         if path == "/search/issues" && request.method == Method::Get {
             return state.issues.search(query);

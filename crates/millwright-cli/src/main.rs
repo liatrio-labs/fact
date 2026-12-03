@@ -18,6 +18,7 @@ mod plan;
 mod policy;
 mod schema;
 mod secrets;
+mod signal;
 #[cfg(test)]
 mod testing;
 mod validate;

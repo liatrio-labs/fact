@@ -119,7 +119,7 @@ fn every_command_has_help_with_examples() {
 
 #[test]
 fn stubs_exit_one_with_nothing_on_stdout() {
-    for args in [&["status"][..], &["app", "rotate-key"], &["run", "signal"]] {
+    for args in [&["status"][..], &["app", "rotate-key"]] {
         mw().args(args)
             .assert()
             .code(1)

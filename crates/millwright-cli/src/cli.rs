@@ -937,6 +937,14 @@ pub(crate) struct RunStageArgs {
 /// Flags of `mw run signal`.
 #[derive(Debug, Args)]
 pub(crate) struct RunSignalArgs {
+    /// The task, by issue number. Taken from the event when not given.
+    #[arg(long, value_name = "NUMBER")]
+    pub(crate) item: Option<u64>,
+
+    /// Print the number of the task that the event is about, and stop.
+    #[arg(long)]
+    pub(crate) resolve: bool,
+
     #[command(flatten)]
     pub(crate) run: RunModeArgs,
 }

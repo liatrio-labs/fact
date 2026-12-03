@@ -264,6 +264,10 @@ pub enum StageStatus {
     Failed,
     /// The stage finished.
     Done,
+    /// A person stopped the task, and it waits to be resumed.
+    Paused,
+    /// The task is over without finishing: rejected or cancelled. The tracker shows no marker.
+    Closed,
 }
 
 /// A task's stage as shown where people look.

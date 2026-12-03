@@ -35,6 +35,7 @@ struct Issue {
 pub(crate) struct IssueStore {
     issues: BTreeMap<u64, Issue>,
     roles: BTreeMap<String, String>,
+    teams: BTreeSet<(String, String, String)>,
     factory: String,
     next_comment: u64,
 }
@@ -44,6 +45,7 @@ impl Default for IssueStore {
         Self {
             issues: BTreeMap::new(),
             roles: BTreeMap::new(),
+            teams: BTreeSet::new(),
             factory: "millwright[bot]".to_owned(),
             next_comment: 1000,
         }
@@ -82,6 +84,12 @@ impl IssueStore {
         }
     }
 
+    pub(crate) fn remove_label_of(&mut self, number: u64, label: &str) {
+        if let Some(issue) = self.issues.get_mut(&number) {
+            issue.labels.remove(label);
+        }
+    }
+
     pub(crate) fn assignees(&self, number: u64) -> BTreeSet<String> {
         self.issues
             .get(&number)
@@ -91,6 +99,26 @@ impl IssueStore {
 
     pub(crate) fn put_role(&mut self, login: &str, role: &str) {
         self.roles.insert(login.to_owned(), role.to_owned());
+    }
+
+    pub(crate) fn put_team_member(&mut self, org: &str, team: &str, login: &str) {
+        self.teams
+            .insert((org.to_owned(), team.to_owned(), login.to_owned()));
+    }
+
+    pub(crate) fn membership(&self, rest: &str) -> HttpResponse {
+        let parts: Vec<String> = rest.split('/').map(decode).collect();
+        let [_, _, org, _, team, _, login] = parts.as_slice() else {
+            return not_found();
+        };
+        if self
+            .teams
+            .contains(&(org.clone(), team.clone(), login.clone()))
+        {
+            reply(200, &json!({ "state": "active" }))
+        } else {
+            not_found()
+        }
     }
 
     pub(crate) fn set_factory(&mut self, login: &str) {

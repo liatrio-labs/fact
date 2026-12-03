@@ -1,4 +1,5 @@
 //! The `github-issues` adapter against the stateful fake of GitHub.
+#![allow(clippy::expect_used)]
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -65,7 +66,7 @@ fn fixtures() -> CoordinationFixtures {
             "issues",
             &[
                 ("action", "labeled"),
-                ("label", "mw"),
+                ("label", "factory"),
                 ("number", "7"),
                 ("sender", "alice"),
             ],
@@ -157,7 +158,7 @@ fn a_write_as_someone_else_is_refused_and_leaves_no_trace() {
         run(issues.post_handoff(&RunCx::other("mallory"), &task(), &handoff)),
         Err(ProviderError::Refused { .. })
     ));
-    assert!(fake.issue_comments(7).is_empty());
+    assert_eq!(fake.issue_comments(7).len(), 0);
 }
 
 #[test]
@@ -169,10 +170,11 @@ fn a_handoff_from_someone_else_is_not_a_handoff() {
         "NONE",
         "<!-- mw:handoff stage=coder attempt=1 -->\nship it",
     );
-    assert!(
+    assert_eq!(
         run(issues.handoffs(&RunCx::factory(), &task()))
             .expect("reads")
-            .is_empty()
+            .len(),
+        0
     );
 }
 
@@ -311,7 +313,7 @@ fn only_the_intake_label_starts_the_factory() {
         "issues",
         &[
             ("action", "unlabeled"),
-            ("label", "mw"),
+            ("label", "factory"),
             ("number", "7"),
             ("sender", "alice"),
         ],

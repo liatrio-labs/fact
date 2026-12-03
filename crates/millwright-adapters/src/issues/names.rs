@@ -9,7 +9,7 @@ use crate::model::{Stage, StageMarker, StageStatus};
 /// The stage label of a task that waits for room. The task has no stage yet.
 const QUEUED: &str = "queued";
 
-/// The names of the labels the adapter reads and writes, from one prefix.
+/// The names of the labels the adapter reads and writes, from one prefix such as `mw:`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Names {
     prefix: String,
@@ -23,31 +23,35 @@ impl Names {
     }
 
     fn stage_prefix(&self) -> String {
-        format!("{}:stage:", self.prefix)
+        format!("{}stage:", self.prefix)
     }
 
     fn status_name(&self, status: StageStatus) -> Option<String> {
         let word = match status {
-            StageStatus::Queued => return None,
+            StageStatus::Queued | StageStatus::Closed => return None,
             StageStatus::Running => "running",
             StageStatus::Waiting => "waiting",
             StageStatus::Failed => "failed",
             StageStatus::Done => "done",
+            StageStatus::Paused => "paused",
         };
-        Some(format!("{}:{word}", self.prefix))
+        Some(format!("{}{word}", self.prefix))
     }
 
     /// Every status label, including `paused`, which no stage marker shows but a task can have.
     pub(super) fn status_labels(&self) -> Vec<String> {
         ["running", "waiting", "failed", "done", "paused"]
             .iter()
-            .map(|word| format!("{}:{word}", self.prefix))
+            .map(|word| format!("{}{word}", self.prefix))
             .collect()
     }
 
     /// The labels a marker shows, stage label last so that the job it starts finds the status.
     pub(super) fn wanted(&self, marker: &StageMarker) -> Vec<String> {
         let mut labels = Vec::new();
+        if marker.status == StageStatus::Closed {
+            return labels;
+        }
         labels.extend(self.status_name(marker.status));
         let stage = if marker.status == StageStatus::Queued {
             QUEUED
@@ -61,6 +65,11 @@ impl Names {
     /// Whether a label is one that the marker owns.
     pub(super) fn owns(&self, label: &str) -> bool {
         label.starts_with(&self.stage_prefix()) || self.status_labels().iter().any(|s| s == label)
+    }
+
+    /// The stage that a stage label names.
+    pub(super) fn stage_of(&self, label: &str) -> Option<String> {
+        label.strip_prefix(&self.stage_prefix()).map(str::to_owned)
     }
 
     /// The labels that search finds a task by.
@@ -87,9 +96,10 @@ impl Names {
             ("waiting", StageStatus::Waiting),
             ("failed", StageStatus::Failed),
             ("done", StageStatus::Done),
+            ("paused", StageStatus::Paused),
         ]
         .into_iter()
-        .find(|(word, _)| labels.contains(&format!("{}:{word}", self.prefix)))
+        .find(|(word, _)| labels.contains(&format!("{}{word}", self.prefix)))
         .map_or(StageStatus::Queued, |(_, status)| status);
         Some(StageMarker {
             stage: Stage::new(stage),
@@ -128,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_marker_is_a_status_label_and_a_stage_label() {
-        let names = Names::new("mw");
+        let names = Names::new("mw:");
         assert_eq!(
             names.wanted(&marker("coder", StageStatus::Waiting)),
             ["mw:waiting", "mw:stage:coder"]
@@ -137,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_queued_task_has_only_the_queued_stage_label() {
-        let names = Names::new("mw");
+        let names = Names::new("mw:");
         assert_eq!(
             names.wanted(&marker("coder", StageStatus::Queued)),
             ["mw:stage:queued"]
@@ -150,7 +160,7 @@ mod tests {
 
     #[test]
     fn labels_read_back_as_the_marker() {
-        let names = Names::new("mw");
+        let names = Names::new("mw:");
         for status in [
             StageStatus::Running,
             StageStatus::Waiting,
@@ -164,15 +174,21 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_task_shows_no_marker() {
+        let names = Names::new("mw:");
+        assert_eq!(names.wanted(&marker("coder", StageStatus::Closed)).len(), 0);
+    }
+
+    #[test]
     fn labels_that_are_not_ours_show_nothing() {
-        let names = Names::new("mw");
+        let names = Names::new("mw:");
         assert_eq!(names.marker(&labels(&["bug", "mw:running"])), None);
         assert!(names.owns("mw:stage:x") && names.owns("mw:paused") && !names.owns("bug"));
     }
 
     #[test]
     fn the_prefix_is_configurable() {
-        let names = Names::new("factory");
+        let names = Names::new("factory:");
         assert_eq!(
             names.wanted(&marker("a", StageStatus::Done)),
             ["factory:done", "factory:stage:a"]
@@ -181,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_stage_label_without_a_status_label_is_queued() {
-        let names = Names::new("mw");
+        let names = Names::new("mw:");
         assert_eq!(
             names.marker(&labels(&["mw:stage:coder"])),
             Some(marker("coder", StageStatus::Queued))

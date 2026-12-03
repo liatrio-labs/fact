@@ -71,7 +71,7 @@ error[MW0411]: `cursor` cannot restrict `tools`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.22",
+  "mw_version": "0.0.23",
   "directory": ".millwright/agents",
   "stages": [
     {

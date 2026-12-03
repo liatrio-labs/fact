@@ -583,12 +583,13 @@ fn marker(
     match moved {
         Some(shown) if by.permission >= Permission::Write => {
             let mut next = record.clone();
-            next.stage = shown.to_owned();
+            shown.clone_into(&mut next.stage);
             next.phase = None;
             next.status = Status::Running;
             next.attempt = 1;
             next.log(&format_utc(cx.now), "manual_move", &by.login);
-            Decision::change(next, true)
+            // The person's label started the stage's job already.
+            Decision::change(next, false)
         }
         Some(_) => Decision {
             revert_marker: true,

@@ -26,9 +26,9 @@ use names::{Names, encode};
 /// The adapter id.
 pub const ADAPTER: &str = "github-issues";
 /// The label that starts the pipeline, unless the factory names another.
-pub const DEFAULT_INTAKE_LABEL: &str = "mw";
+pub const DEFAULT_INTAKE_LABEL: &str = "factory";
 /// The label prefix, unless the factory names another.
-pub const DEFAULT_PREFIX: &str = "mw";
+pub const DEFAULT_PREFIX: &str = "mw:";
 
 const PER_PAGE: usize = 100;
 /// The most pages that a list follows.
@@ -80,7 +80,7 @@ impl GitHubIssues {
         }
     }
 
-    /// Use another label prefix (`coordination.labels.prefix`).
+    /// Use another label prefix, written as `coordination.labels.prefix` is: `mw:`.
     #[must_use]
     pub fn with_prefix(mut self, prefix: &str) -> Self {
         self.names = Names::new(prefix);
@@ -189,6 +189,73 @@ impl GitHubIssues {
             Ok(_) | Err(ProviderError::NotFound { .. }) => Ok(()),
             Err(other) => Err(other),
         }
+    }
+
+    /// Start the job of a stage again: remove its stage label and put it back, because the job
+    /// starts on the `labeled` event. Needs `stage_marker`.
+    pub async fn retrigger(&self, cx: &RunCx, id: &TaskId) -> Result<(), ProviderError> {
+        self.require(Capability::StageMarker)?;
+        factory_only(cx, "the stage marker")?;
+        let have = label_names(&self.issue(id).await?);
+        let Some(shown) = self.names.marker(&have) else {
+            return Ok(());
+        };
+        let stage = self.names.wanted(&shown).pop().unwrap_or_default();
+        self.remove_label(id, &stage).await?;
+        self.add_labels(id, &[stage]).await
+    }
+
+    /// Whether a label is one that the stage marker owns.
+    #[must_use]
+    pub fn owns_label(&self, label: &str) -> bool {
+        self.names.owns(label)
+    }
+
+    /// The stage that a stage label names, or `None` for any other label.
+    #[must_use]
+    pub fn stage_of_label(&self, label: &str) -> Option<String> {
+        self.names.stage_of(label)
+    }
+
+    /// Post a plain comment as the factory identity. It is never read back as a record or a
+    /// handoff.
+    pub async fn reply(&self, cx: &RunCx, id: &TaskId, text: &str) -> Result<(), ProviderError> {
+        factory_only(cx, "a comment")?;
+        let path = self.path(&format!("/issues/{}/comments", number(id)?));
+        self.send(Method::Post, &path, Some(json!({ "body": text })))
+            .await?;
+        Ok(())
+    }
+
+    /// Whether `login` is one of `approvers`: a login, `@login`, or a team `@org/team` that
+    /// the person is an active member of. A team that cannot be read is not matched, so a
+    /// failed lookup never lets someone approve.
+    pub async fn is_listed(&self, login: &str, approvers: &[String]) -> bool {
+        if approvers.is_empty() {
+            return true;
+        }
+        for entry in approvers {
+            let entry = entry.trim_start_matches('@');
+            match entry.split_once('/') {
+                None if entry.eq_ignore_ascii_case(login) => return true,
+                Some((org, team)) => {
+                    let path = format!(
+                        "/orgs/{}/teams/{}/memberships/{}",
+                        encode(org),
+                        encode(team),
+                        encode(login)
+                    );
+                    let answer = self.send(Method::Get, &path, None).await;
+                    if answer.is_ok_and(|body| {
+                        body.get("state").and_then(Value::as_str) == Some("active")
+                    }) {
+                        return true;
+                    }
+                }
+                None => {}
+            }
+        }
+        false
     }
 
     fn is_factory(&self, comment: &Value) -> bool {
@@ -486,17 +553,14 @@ impl CoordinationProvider for GitHubIssues {
                 intent: "",
             },
         );
-        match self.state_comment(id).await? {
-            Some((existing, _)) => {
-                let path = self.path(&format!("/issues/comments/{existing}"));
-                self.send(Method::Patch, &path, Some(json!({ "body": body })))
-                    .await?;
-            }
-            None => {
-                let path = self.path(&format!("/issues/{}/comments", number(id)?));
-                self.send(Method::Post, &path, Some(json!({ "body": body })))
-                    .await?;
-            }
+        if let Some((existing, _)) = self.state_comment(id).await? {
+            let path = self.path(&format!("/issues/comments/{existing}"));
+            self.send(Method::Patch, &path, Some(json!({ "body": body })))
+                .await?;
+        } else {
+            let path = self.path(&format!("/issues/{}/comments", number(id)?));
+            self.send(Method::Post, &path, Some(json!({ "body": body })))
+                .await?;
         }
         Ok(())
     }
