@@ -11,6 +11,7 @@ mod commands;
 mod control;
 mod doctor;
 mod explain;
+mod forward;
 mod graph;
 mod init;
 mod lockfile;

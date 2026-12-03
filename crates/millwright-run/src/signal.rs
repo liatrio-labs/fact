@@ -158,12 +158,29 @@ pub enum Incoming {
     Guard {
         touch: Touch,
     },
+    /// A person named the repository of a task that waits for one.
+    Target {
+        by: Person,
+        repository: String,
+    },
     PrMerged,
     PrClosed,
     PrReview {
         by: Person,
         review: Review,
     },
+}
+
+/// Which repository a new task works on, in the factory repository layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<'a> {
+    /// The factory works on its home repository alone.
+    Home,
+    /// The task's repository, chosen or implied by a single target, as `owner/name`.
+    One(&'a str),
+    /// The factory has several targets and the task names none. The strings are what the person
+    /// can do to name one, in the tracker's words, for example the label `mw:repo:api`.
+    Missing(&'a [String]),
 }
 
 /// What the caller knows about the factory and the task's stage.
@@ -183,6 +200,8 @@ pub struct Context<'a> {
     /// Whether an agent file is triggered by `changes-requested`.
     pub changes_routes: bool,
     pub now: Seconds,
+    /// Where a task that starts now works.
+    pub target: Target<'a>,
 }
 
 /// What to do about an event.
@@ -242,6 +261,9 @@ pub fn decide(record: Option<&TaskRecord>, incoming: &Incoming, cx: &Context<'_>
         (Some(record), _) if record.status.is_terminal() => {
             Decision::ignore(format!("the task is {}", record.status))
         }
+        (Some(record), Incoming::Target { by, repository }) => {
+            on_target(record, by, repository, cx)
+        }
         (Some(record), Incoming::Comment { by, trusted, body }) => {
             comment(record, by, *trusted, body, cx)
         }
@@ -274,7 +296,59 @@ fn intake(by: &Person, cx: &Context<'_>) -> Decision {
     let mut record = TaskRecord::new(cx.factory, cx.item, cx.intake_stage);
     record.status = status;
     record.log(&format_utc(cx.now), "intake", &by.login);
+    match cx.target {
+        Target::Home => {}
+        Target::One(repository) => record.target = Some(repository.to_owned()),
+        Target::Missing(choices) => {
+            record.status = Status::Waiting;
+            let mut decision = Decision::change(record, false);
+            decision.replies.push(format!(
+                "This factory works on several repositories. Say which one this task is for by adding one of these labels: {}. The task waits until you do.",
+                choices
+                    .iter()
+                    .map(|choice| format!("`{choice}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            return decision;
+        }
+    }
     let mut decision = Decision::change(record, status == Status::Running);
+    if status == Status::Queued {
+        decision.replies.push(
+            "The factory is at its limit of tasks in flight. This task is queued and starts when there is room.".to_owned(),
+        );
+    }
+    decision
+}
+
+/// A task that waits for its repository gets it, and starts.
+fn on_target(record: &TaskRecord, by: &Person, repository: &str, cx: &Context<'_>) -> Decision {
+    if record.target.is_some() {
+        return Decision::ignore("the task already has a repository");
+    }
+    if record.status != Status::Waiting || record.phase.is_some() || record.pause.is_some() {
+        return Decision::ignore("the task is not waiting for a repository");
+    }
+    if by.permission < Permission::Write {
+        return Decision::refuse(format!(
+            "@{} needs write access to choose the repository of a task; the label was ignored.",
+            by.login
+        ));
+    }
+    let Ok(status) = next_status(
+        None,
+        TaskEvent::Intake {
+            at_capacity: cx.queue_intake,
+        },
+    ) else {
+        return Decision::ignore("intake is not legal");
+    };
+    let mut next = record.clone();
+    next.status = status;
+    next.target = Some(repository.to_owned());
+    next.log(&format_utc(cx.now), "target", &by.login);
+    let mut decision = Decision::change(next, status == Status::Running);
     if status == Status::Queued {
         decision.replies.push(
             "The factory is at its limit of tasks in flight. This task is queued and starts when there is room.".to_owned(),

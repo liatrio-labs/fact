@@ -103,6 +103,10 @@ pub struct TaskRecord {
     pub graph_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause: Option<Pause>,
+    /// The repository the task works on, as `owner/name`, in the factory repository layout.
+    /// Absent when the factory works on its home repository alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default)]
     pub events: Vec<LogEntry>,
     /// The id of the workflow run that wrote the record, in token-only mode, where the author of
@@ -127,6 +131,7 @@ impl TaskRecord {
             cost_usd_today: 0.0,
             graph_digest: None,
             pause: None,
+            target: None,
             events: Vec::new(),
             written_by_run: None,
         }

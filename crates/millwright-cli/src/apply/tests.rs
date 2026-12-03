@@ -67,6 +67,10 @@ fn apply_files(args: &[&str], factory: &str, fake: &FakeGitHub, prompter: &mut S
 }
 
 fn apply_in(directory: &str, args: &[&str], fake: &FakeGitHub, prompter: &mut Script) -> Run {
+    apply_over(directory, args, &deps(fake), prompter)
+}
+
+fn apply_over(directory: &str, args: &[&str], deps: &AuthDeps, prompter: &mut Script) -> Run {
     let mut line = vec![
         "mw",
         "--directory",
@@ -82,7 +86,7 @@ fn apply_in(directory: &str, args: &[&str], fake: &FakeGitHub, prompter: &mut Sc
     };
     let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
     let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
-    let code = run_with_deps(apply_args, &cli.global, &deps(fake), prompter, &mut output);
+    let code = run_with_deps(apply_args, &cli.global, deps, prompter, &mut output);
     let (out, err) = output.into_parts();
     let out = String::from_utf8(out.into_inner()).expect("stdout is text");
     let err = String::from_utf8(err.into_inner()).expect("stderr is text");
@@ -1004,4 +1008,116 @@ fn skip_remote_with_local_policy_file_refuses_violations() {
     assert_eq!(run.code, 3, "{}\n{}", run.out, run.err);
     assert!(run.err.contains("MW0500"), "{}", run.err);
     assert_eq!(lock_in(&directory), "");
+}
+
+mod targets {
+    use millwright_testkit::github::FakeOrganization;
+
+    use super::*;
+
+    fn organization() -> (FakeGitHub, FakeGitHub, FakeGitHub, AuthDeps) {
+        let home = fake();
+        let api = FakeGitHub::new("acme", "api");
+        let docs = FakeGitHub::new("acme", "docs");
+        let transport: Arc<dyn HttpTransport> = Arc::new(FakeOrganization::new(vec![
+            home.clone(),
+            api.clone(),
+            docs.clone(),
+        ]));
+        (home, api, docs, testing::deps(true, Some(transport)))
+    }
+
+    fn forward_file(target: &FakeGitHub) -> String {
+        let pulls = target.pulls();
+        assert_eq!(pulls.len(), 1, "{pulls:?}");
+        let files = target.branch_files(&pulls[0].head);
+        assert_eq!(files.len(), 1, "{files:?}");
+        files
+            .get(".github/workflows/mw-forward.yml")
+            .unwrap_or_else(|| panic!("no forwarding workflow in {files:?}"))
+            .clone()
+    }
+
+    #[test]
+    fn apply_opens_one_pull_request_in_each_target_and_a_second_apply_opens_none() {
+        let (home, api, docs, deps) = organization();
+        let directory = factory_path("targets");
+        let args = ["--yes"];
+        let run = apply_over(&directory, &args, &deps, &mut Script::none());
+        assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+        assert!(
+            run.out.contains("workflow mw-forward in acme/api ")
+                && run.out.contains("pull request #1"),
+            "{}",
+            run.out
+        );
+        let text = forward_file(&api);
+        assert_eq!(forward_file(&docs), text);
+        assert!(text.contains("mw run forward --home acme/web"), "{text}");
+        assert!(
+            home.pulls().is_empty(),
+            "the home repository gets no pull request"
+        );
+
+        api.put_file(".github/workflows/mw-forward.yml", &text);
+        docs.put_file(".github/workflows/mw-forward.yml", &text);
+        let again = apply_over(&directory, &args, &deps, &mut Script::none());
+        assert_eq!(again.code, 0, "{}\n{}", again.out, again.err);
+        assert_eq!(api.pulls().len(), 1, "no second pull request in api");
+        assert_eq!(docs.pulls().len(), 1, "no second pull request in docs");
+        assert!(!again.out.contains("mw-forward"), "{}", again.out);
+    }
+
+    #[test]
+    fn turning_forwarding_off_deletes_the_workflow_that_mw_wrote() {
+        let (_, api, docs, deps) = organization();
+        let directory = factory_path("targets");
+        let args = ["--yes"];
+        assert_eq!(
+            apply_over(&directory, &args, &deps, &mut Script::none()).code,
+            0
+        );
+        let text = forward_file(&api);
+        api.put_file(".github/workflows/mw-forward.yml", &text);
+        docs.put_file(".github/workflows/mw-forward.yml", &forward_file(&docs));
+
+        let factory = std::path::Path::new(&directory).join(".millwright/agents/_factory.md");
+        let before = fs::read_to_string(&factory).expect("the factory file is there");
+        fs::write(
+            &factory,
+            before.replace("repository:", "events:\n  forward: false\nrepository:"),
+        )
+        .expect("the factory file is written");
+        let run = apply_over(&directory, &args, &deps, &mut Script::none());
+        assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+        assert!(
+            run.out.contains("delete   workflow mw-forward in acme/api"),
+            "{}",
+            run.out
+        );
+        assert_eq!(api.pulls().len(), 2, "a pull request that deletes the file");
+        let deleted = api.pulls()[1].clone();
+        assert!(
+            !api.branch_files(&deleted.head)
+                .contains_key(".github/workflows/mw-forward.yml")
+        );
+    }
+
+    #[test]
+    fn a_target_that_cannot_be_read_blocks_only_its_own_step() {
+        let home = fake();
+        let api = FakeGitHub::new("acme", "api");
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(FakeOrganization::new(vec![home, api.clone()]));
+        let deps = testing::deps(true, Some(transport));
+        let directory = factory_path("targets");
+        let run = apply_over(&directory, &["--yes"], &deps, &mut Script::none());
+        assert_eq!(run.code, 7, "{}\n{}", run.out, run.err);
+        assert!(run.out.contains("acme/docs"), "{}", run.out);
+        assert_eq!(
+            api.pulls().len(),
+            1,
+            "the readable target still gets its pull request"
+        );
+    }
 }

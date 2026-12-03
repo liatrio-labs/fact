@@ -64,7 +64,7 @@ The repository adapter stores the inventory in the factory's home repository, as
 
 ## Resource addresses
 
-Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-coder`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
+Every managed thing has a stable address: `<adapter>.<kind>.<name>`, for example `github-issues.label.mw:stage:planner`, `github.secret.MW_CURSOR_API_KEY`, `github-actions.workflow.mw-stage-coder`, `github.app.acme-web-factory`. `--target` takes addresses and `*` globs. In a factory repository layout, the address of a resource in a target repository carries it in square brackets after the adapter: `github-actions[acme/api].workflow.mw-forward`. The short form is `[acme/api].workflow.mw-forward`. `mw plan` groups changes in a target under one heading for each repository. Output and `--target` accept the short form without the adapter prefix (`label.mw:stage:plan`) when it is unambiguous.
 
 ## Plan
 
@@ -188,7 +188,7 @@ The record stores the phase as `approval.before`, `hooks.before`, `agent`, `outp
 
 ### Task record
 
-One factory-authored record per task, created at intake and updated in place. It holds the machine detail: current stage, phase, and status, attempts, provider run ids, deadlines, each stage's outcome and summary (the handoff), applied, staged, and rejected writes, reported cost, cooldown timestamps, and an event log. Its schema is neutral and versioned (`mw:state v1`); only its storage differs per adapter.
+One factory-authored record per task, created at intake and updated in place. It holds the machine detail: current stage, phase, and status, attempts, provider run ids, deadlines, each stage's outcome and summary (the handoff), applied, staged, and rejected writes, reported cost, cooldown timestamps, and an event log. Its schema is neutral and versioned (`mw:state v1`); only its storage differs per adapter. In a factory repository layout, it also holds the task's `target` repository (`owner/name`), recorded at intake; a pull request event from a repository other than the target is ignored.
 
 ```json
 {"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1,

@@ -7,6 +7,7 @@ use crate::cli::{Command, GlobalArgs, RunCommand};
 use crate::control::{self, Verb};
 use crate::doctor;
 use crate::explain;
+use crate::forward;
 use crate::graph;
 use crate::init;
 use crate::output::Output;
@@ -49,6 +50,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Run(RunCommand::Stage(args)) => stage::run(args, global, output),
         Command::Reconcile(args) => reconcile::run(args, global, output),
         Command::Run(RunCommand::Signal(args)) => signal::run(args, global, output),
+        Command::Run(RunCommand::Forward(args)) => forward::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }

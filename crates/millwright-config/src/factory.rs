@@ -56,6 +56,7 @@ fn map_of<'a>(entries: &'a [Entry], key: &str) -> Option<&'a [Entry]> {
 pub fn check(factory: &FactoryFile) -> Vec<Diagnostic> {
     let source = &factory.source;
     let mut findings = Vec::new();
+    crate::targets::check(source, &factory.entries, &mut findings);
     for entry in &factory.entries {
         match entry.key.value.as_str() {
             "version" => check_version(source, entry, &mut findings),

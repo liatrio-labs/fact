@@ -26,6 +26,6 @@ pub use limits::{
 pub use phase::{Outcome, Phase, PhaseEvent, PhaseStep, UnexpectedPhaseEvent, step};
 pub use record::{Approval, LogEntry, Pause, StageRecord, TaskRecord, WriteRecord};
 pub use signal::{
-    Command, Context, Decision, Gate, Incoming, Permission, Person, Review, WaitFor, decide,
+    Command, Context, Decision, Gate, Incoming, Permission, Person, Review, Target, WaitFor, decide,
 };
 pub use status::{IllegalTransition, Status, TaskEvent, next_status};

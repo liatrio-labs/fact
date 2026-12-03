@@ -255,6 +255,9 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
         ));
     }
     lines.push(String::new());
+    let (targets, other): (Vec<&Change>, Vec<&Change>) = other
+        .into_iter()
+        .partition(|change| change.address.repository().is_some());
     let (files, other): (Vec<&Change>, Vec<&Change>) = other
         .into_iter()
         .partition(|change| is_workflow(&change.address));
@@ -289,6 +292,7 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
         rows(&locks, false, lines);
         lines.push(String::new());
     }
+    target_sections(&targets, lines);
     if !drift.is_empty() {
         if !model.refresh_only {
             lines
@@ -299,6 +303,30 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
     }
     if !model.refresh_only {
         not_managed(model, lines);
+    }
+}
+
+/// One section for each target repository, in the order of first appearance.
+fn target_sections(targets: &[&Change], lines: &mut Vec<String>) {
+    let mut repositories: Vec<&str> = Vec::new();
+    for change in targets {
+        if let Some(repository) = change.address.repository()
+            && !repositories.contains(&repository)
+        {
+            repositories.push(repository);
+        }
+    }
+    for repository in repositories {
+        let own: Vec<&Change> = targets
+            .iter()
+            .copied()
+            .filter(|change| change.address.repository() == Some(repository))
+            .collect();
+        lines.push(format!(
+            "  Repository {repository} (apply opens a pull request there; a human merges it)"
+        ));
+        rows(&own, false, lines);
+        lines.push(String::new());
     }
 }
 

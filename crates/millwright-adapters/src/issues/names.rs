@@ -67,6 +67,13 @@ impl Names {
         label.starts_with(&self.stage_prefix()) || self.status_labels().iter().any(|s| s == label)
     }
 
+    /// The target repository name that a `repo:` label names, for the factory repository layout.
+    pub(super) fn target_of(&self, label: &str) -> Option<String> {
+        label
+            .strip_prefix(&format!("{}repo:", self.prefix))
+            .map(str::to_owned)
+    }
+
     /// The stage that a stage label names.
     pub(super) fn stage_of(&self, label: &str) -> Option<String> {
         label.strip_prefix(&self.stage_prefix()).map(str::to_owned)

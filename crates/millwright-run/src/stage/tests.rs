@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::limits::RunLimits;
 use crate::record::Approval;
-use crate::signal::{Context, Incoming, Permission, Person, decide};
+use crate::signal::{Context, Incoming, Permission, Person, Target, decide};
 
 const NOW: Seconds = 1_796_200_000;
 
@@ -245,6 +245,7 @@ fn needs_info_pauses_and_resumes_cleanly_via_signal_reply() {
         rejected_routes: false,
         changes_routes: false,
         now: NOW + 30,
+        target: Target::Home,
     };
     let person = Person {
         login: "alice".to_owned(),

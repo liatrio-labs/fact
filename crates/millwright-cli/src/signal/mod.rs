@@ -16,17 +16,18 @@ use millwright_adapters::{
     Actor, Comment, CoordinationProvider, ProviderError, RunCx, TaskId, Trust,
 };
 use millwright_config::SourceFile;
-use millwright_config::plan::authority_changes;
-use millwright_diag::{Diagnostic, codes};
+use millwright_config::plan::{authority_changes, repo_name};
+use millwright_config::policy::RepoName;
+use millwright_diag::Diagnostic;
 use millwright_run::guard::{Touch, factory_paths};
-use millwright_run::{Context, Gate, Incoming, Review, WaitFor, decide};
+use millwright_run::{Context, Gate, Incoming, Review, Target, WaitFor, decide};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
 use crate::task::{self, Facts, at_capacity, gate_of, person};
-use event::{Kind, Seen};
+use event::{Forwarded, Kind, Seen};
 
 const USAGE: u8 = 2;
 
@@ -51,6 +52,9 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             return USAGE;
         }
     };
+    if let Some(pull) = seen.forwarded() {
+        return forwarded(args, global, deps, pull, output);
+    }
     let item = args.item.or_else(|| seen.item());
     if args.resolve {
         return resolve(item, deps, output);
@@ -67,7 +71,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         output,
         |facts, output| {
             let id = TaskId::new(item.to_string());
-            match task::run_async(handle(facts, &id, &seen), output) {
+            match task::run_async(handle(facts, &id, &seen, None), output) {
                 Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
                 Ok(Err(error)) => task::failed(&error, output),
                 Err(code) => code,
@@ -77,28 +81,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
 }
 
 fn read_event(deps: &AuthDeps) -> Result<Seen, Box<Diagnostic>> {
-    let unreadable = |why: String| {
-        Box::new(
-            Diagnostic::new(
-                &codes::MW0901,
-                "the event that started this job cannot be read",
-            )
-            .note(why)
-            .help("run `mw run signal` in a job that GitHub Actions started"),
-        )
-    };
-    let name = deps
-        .env
-        .var("GITHUB_EVENT_NAME")
-        .ok_or_else(|| unreadable("GITHUB_EVENT_NAME is not set".to_owned()))?;
-    let path = deps
-        .env
-        .var("GITHUB_EVENT_PATH")
-        .ok_or_else(|| unreadable("GITHUB_EVENT_PATH is not set".to_owned()))?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| unreadable(format!("{path}: {error}")))?;
-    let payload =
-        serde_json::from_str(&text).map_err(|error| unreadable(format!("{path}: {error}")))?;
+    let (name, payload) = crate::forward::load_event(deps, "mw run signal")?;
     Ok(event::read(&name, &payload))
 }
 
@@ -133,7 +116,111 @@ struct Outcome {
     command: Option<String>,
 }
 
-async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, ProviderError> {
+/// A pull request in a target repository that a forwarding job named. Nothing in the event is
+/// trusted: the repository must be one of the factory's targets, and the pull request and its
+/// reviews are read from that repository. A forged forward can only make this job look again.
+fn forwarded<O: Write, E: Write>(
+    args: &RunSignalArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    pull: &Forwarded,
+    output: &mut Output<O, E>,
+) -> u8 {
+    task::with_tasks(
+        "mw run signal",
+        global,
+        deps,
+        args.run.dry_run,
+        output,
+        |facts, output| {
+            let seen = match task::run_async(reread(facts, pull), output) {
+                Ok(Ok(Some(seen))) => seen,
+                Ok(Ok(None)) => {
+                    output.hint(&format!(
+                        "  {} is not a target repository of this factory, so the event is ignored.",
+                        pull.repository
+                    ));
+                    return 0;
+                }
+                Ok(Err(error)) => {
+                    let (diagnostic, exit) = crate::plan::remote_failure(&error);
+                    output.diagnostic(&diagnostic);
+                    return exit;
+                }
+                Err(code) => return code,
+            };
+            let item = seen.item();
+            if args.resolve {
+                return resolve(item, deps, output);
+            }
+            let Some(item) = item else {
+                output.hint("  This pull request is not one that the factory opened, so there is nothing to do.");
+                return 0;
+            };
+            if args.item.is_some_and(|given| given != item) {
+                output.hint(
+                    "  The pull request names another task than the one this job was started for.",
+                );
+                return 0;
+            }
+            let id = TaskId::new(item.to_string());
+            match task::run_async(handle(facts, &id, &seen, Some(&pull.repository)), output) {
+                Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
+                Ok(Err(error)) => task::failed(&error, output),
+                Err(code) => code,
+            }
+        },
+    )
+}
+
+async fn reread(
+    facts: &Facts<'_>,
+    pull: &Forwarded,
+) -> Result<Option<Seen>, millwright_adapters::github::GitHubError> {
+    let Some(name) = RepoName::parse(&pull.repository) else {
+        return Ok(None);
+    };
+    let is_target = facts
+        .shape
+        .repos
+        .iter()
+        .any(|repo| RepoName::parse(repo).is_some_and(|target| target == name));
+    if !is_target {
+        return Ok(None);
+    }
+    let state =
+        millwright_adapters::pull::read(facts.client, name.owner(), name.name(), pull.number)
+            .await?;
+    let (kind, sender) = match (&state.review, state.closed) {
+        (_, true) => (
+            Kind::PullClosed {
+                merged: state.merged,
+            },
+            String::new(),
+        ),
+        (Some((reviewer, review)), false) => (
+            Kind::Review {
+                reviewer: reviewer.clone(),
+                state: review.clone(),
+            },
+            reviewer.clone(),
+        ),
+        (None, false) => (Kind::Other, String::new()),
+    };
+    Ok(Some(Seen::from_pull(
+        &state.head,
+        &state.body,
+        kind,
+        &sender,
+    )))
+}
+
+async fn handle(
+    facts: &Facts<'_>,
+    id: &TaskId,
+    seen: &Seen,
+    from: Option<&str>,
+) -> Result<Outcome, ProviderError> {
     let cx = RunCx::factory();
     let own_change = seen.sender == facts.login && !matches!(seen.kind, Kind::PullChanged { .. });
     if own_change {
@@ -143,6 +230,15 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
         });
     }
     let record = facts.adapter.record(&cx, id).await?;
+    if let Some(from) = from {
+        let target = record.as_ref().and_then(|r| r.target.as_deref());
+        if !target.is_some_and(|target| target.eq_ignore_ascii_case(from)) {
+            return Ok(Outcome {
+                ignored: Some(format!("the task does not work on {from}")),
+                ..Outcome::default()
+            });
+        }
+    }
     let gate = gate_of(facts.shape, record.as_ref());
     let Some(incoming) = incoming(facts, id, seen, gate.as_ref()).await? else {
         return Ok(Outcome {
@@ -157,6 +253,7 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
         .map(|agent| agent.id.as_str())
         .collect();
     let item = format!("{}#{}", facts.repository, id.as_str());
+    let choice = choose_target(facts, id, &incoming).await?;
     let agent = record.as_ref().and_then(|r| facts.shape.agent(&r.stage));
     let context = Context {
         factory: facts.shape.name.as_deref().unwrap_or("factory"),
@@ -168,6 +265,7 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
         rejected_routes: agent.is_some_and(|a| a.on_rejected),
         changes_routes: agent.is_some_and(|a| a.on_changes_requested),
         now: facts.now,
+        target: choice.as_target(),
     };
     let decision = decide(record.as_ref(), &incoming, &context);
     let mut outcome = Outcome {
@@ -193,6 +291,60 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
     Ok(outcome)
 }
 
+/// Where a task that starts now works, owned so that the context can borrow it.
+enum Choice {
+    Home,
+    One(String),
+    Missing(Vec<String>),
+}
+
+impl Choice {
+    fn as_target(&self) -> Target<'_> {
+        match self {
+            Self::Home => Target::Home,
+            Self::One(repository) => Target::One(repository),
+            Self::Missing(choices) => Target::Missing(choices),
+        }
+    }
+}
+
+/// The target repository of a task that starts: the only one the factory has, or the one that
+/// the task's `repo:` label names. With several targets and no single label, the person is
+/// asked.
+async fn choose_target(
+    facts: &Facts<'_>,
+    id: &TaskId,
+    incoming: &Incoming,
+) -> Result<Choice, ProviderError> {
+    let repos = &facts.shape.repos;
+    match repos.as_slice() {
+        [] => return Ok(Choice::Home),
+        [only] => return Ok(Choice::One(only.clone())),
+        _ => {}
+    }
+    if !matches!(incoming, Incoming::Intake { .. }) {
+        return Ok(Choice::Home);
+    }
+    let named = facts.adapter.target_labels(id).await?;
+    let chosen: Vec<&String> = repos
+        .iter()
+        .filter(|repo| {
+            named
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(repo_name(repo)))
+        })
+        .collect();
+    Ok(match chosen.as_slice() {
+        [one] => Choice::One((*one).clone()),
+        _ => Choice::Missing(
+            repos
+                .iter()
+                .map(|repo| format!("{}repo:{}", facts.shape.label_prefix, repo_name(repo)))
+                .collect(),
+        ),
+    })
+}
+
 async fn incoming(
     facts: &Facts<'_>,
     id: &TaskId,
@@ -201,6 +353,22 @@ async fn incoming(
 ) -> Result<Option<Incoming>, ProviderError> {
     let cx = RunCx::factory();
     let by = || person(facts, &seen.sender, gate);
+    if let Kind::Labeled(label) = &seen.kind
+        && let Some(name) = facts.adapter.target_of_label(label)
+    {
+        let repository = facts
+            .shape
+            .repos
+            .iter()
+            .find(|repo| repo_name(repo).eq_ignore_ascii_case(&name));
+        return Ok(match repository {
+            Some(repository) => Some(Incoming::Target {
+                by: by().await?,
+                repository: repository.clone(),
+            }),
+            None => None,
+        });
+    }
     Ok(match &seen.kind {
         Kind::Labeled(label) if *label == facts.shape.intake_label => {
             Some(Incoming::Intake { by: by().await? })
