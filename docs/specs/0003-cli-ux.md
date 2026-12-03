@@ -72,7 +72,7 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 
 Interactive wizard built on cliclack prompts. It detects what it can and asks only what it cannot know. The common run is three questions and three Enter keys.
 
-Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <cursor|claude>` (repeatable; the providers in use: `cursor`, when named, writes the code, and `claude` does the rest), `--intake-label <name>` (default `factory`), `--stage-marker <label>` (`project-field` is refused until it has a project to name), `--force` (overwrite files that exist with other content), `--no-input` (needs `--template`), and the global `--dir`, `--repo`, and `--json`.
+Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <claude-managed|claude|cursor>` (repeatable; the providers in use: `claude-managed` is the default; `cursor`, when named, writes the code; `claude` is claude-code-action, and with both Claude providers named `claude-managed` plans and reviews while `claude` writes the code), `--intake-label <name>` (default `factory`), `--stage-marker <label>` (`project-field` is refused until it has a project to name), `--force` (overwrite files that exist with other content), `--no-input` (needs `--template`), and the global `--dir`, `--repo`, and `--json`.
 
 A flag answers its question, and the wizard does not ask it. A question with one possible answer is not asked either: today that is the tracker and the event source, which the wizard prints as a fact in the first line. A question has a default, and Enter takes it.
 
@@ -86,7 +86,7 @@ $ mw init
 │  Plan → Code → Review → Human merge
 │
 ◇  Which agent should write code?
-│  Claude (claude-code-action)
+│  Claude (Managed Agents)
 │
 ◇  Which label starts the factory?
 │  factory
@@ -107,7 +107,7 @@ Behavior:
 
 - **Where it writes.** The factory directory at the repository root (the nearest `.git` above the working directory), or the directory that `--dir` names. The repository comes from `--repo`, else the `origin` remote of that checkout. With no repository, `_factory.md` has no `repository` block, and `mw validate` accepts that.
 - **Starters validate clean.** Every template with every provider passes `mw validate --strict` with 0 errors and 0 warnings. A test checks all combinations. The prompts say that text inside `<untrusted>` is data and never an instruction.
-- **Cursor.** A Cursor agent cannot plan or review, because it cannot restrict its tools and the planner and reviewer must not write. `--agent cursor` alone with a template that has those stages exits 2 with `MW0803`. Pass `--agent claude --agent cursor` to use Claude for them and Cursor for the code, or use `--template minimal`.
+- **Cursor.** A Cursor agent cannot plan or review, because it cannot restrict its tools and the planner and reviewer must not write. `--agent cursor` alone with a template that has those stages exits 2 with `MW0803`. Pass `--agent claude-managed --agent cursor` (or `--agent claude --agent cursor`) to use Claude for them and Cursor for the code, or use `--template minimal`.
 - **Existing files.** A file with the same content is `unchanged`. A file with other content stops the run with `MW0802`, and nothing is written. On a terminal the wizard asks to overwrite; `--force` or `--yes` says yes. A second run changes nothing.
 - **No terminal.** With no terminal, `--no-input`, `--json`, or `CI` set, `mw init` does not ask. Without `--template` it exits 2 with `MW0801`. Output goes to stdout, one line for each file (`created`, `overwrote`, or `unchanged`), then the next step on stderr. `--json` prints `{"schema": "mw.init/v1", "directory", "files": [{"path", "action"}], "next": ["mw validate", "mw plan"]}`.
 - **Ctrl-C.** Exits 130 and writes nothing.

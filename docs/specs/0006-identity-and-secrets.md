@@ -59,11 +59,39 @@ How references are used:
 
 | Adapter | Secret | Recommendation |
 | --- | --- | --- |
+| Claude Managed Agents | None | The agent jobs sign in with GitHub OIDC through workload identity federation ([below](#claude-managed-agents)). No Anthropic key is stored in the repository or in CI. |
 | Cursor | `MW_CURSOR_API_KEY` | Use a Cursor service account API key so runs are billed to the team pool and are not tied to a person who may leave. |
 | claude-code-action | `MW_ANTHROPIC_API_KEY` or `MW_CLAUDE_CODE_OAUTH_TOKEN` | Use a workspace-scoped API key with a spend limit. |
 | Claude cloud tasks | `MW_CLAUDE_ROUTINE_TOKEN` (+ variable `MW_CLAUDE_ROUTINE_ID`) | The token is per routine and has no read access, which is good: a leaked token can only fire that one routine, up to its rate limit. |
 
 `mw doctor` validates each key with a harmless authenticated read where the vendor has one, and reports the identity behind it (for example the Cursor service account name).
+
+## Claude Managed Agents
+
+`claude-managed` stages reach the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation), so the factory stores no Anthropic key. The agent job runs in the GitHub environment `mw-agents`, has `permissions: id-token: write`, and exchanges its GitHub OIDC token (audience `https://api.anthropic.com`) for a short-lived Claude API access token. The rule's subject names the repository and the environment, so only the factory's agent jobs can sign in. Neither token is printed or written to a step output.
+
+`_factory.md` names the ids. None of them is a secret:
+
+```yaml
+identities:
+  anthropic:
+    environment: mw-agents            # the GitHub environment of the agent jobs (default)
+    federation-rule: fdrl_...         # the federation rule id
+    organization: 00000000-...        # the organization UUID
+    workspace: wrkspc_...             # only for a rule that spans several workspaces
+    service-account: svac_...         # only for a rule that targets several service accounts
+```
+
+`mw apply` creates the GitHub environment and sets the Actions variables `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` (and `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` when given) from these keys. A key the file leaves out is a `manual` step: the variable must already exist.
+
+The issuer and the rule are created by a person in the Claude Console, under Settings > Workload identity. `mw plan` prints both, with the repository and environment filled in, when the variables are missing, and `mw doctor` prints them when the ids are not configured:
+
+1. Add the issuer `github-actions` with the issuer URL `https://token.actions.githubusercontent.com` and JWKS discovery.
+2. Create a service account in the workspace the factory uses.
+3. Add a rule for that issuer: subject prefix `repo:<owner>/<repo>:environment:mw-agents`, audience `https://api.anthropic.com`, claim `repository_owner` equal to `<owner>`, target the service account, scope `workspace:developer`.
+4. Copy the rule id (`fdrl_...`) and the organization id (Settings > Organization) into `identities.anthropic`, then run `mw apply`.
+
+mw does not create the issuer or the rule through the Admin API, because that needs an admin key, and an admin key is never stored in the repository or CI.
 
 ## Local authentication (the person running mw)
 
@@ -73,6 +101,7 @@ mw needs credentials for each system in the factory for `plan`, `apply`, `status
 | --- | --- |
 | GitHub | `GH_TOKEN` or `GITHUB_TOKEN`; keychain from `mw auth login github` (OAuth device flow with millwright's client id); `gh auth token` if `gh` is installed |
 | Cursor, Anthropic | Only needed for `doctor` checks: `MW_CURSOR_API_KEY`, `MW_ANTHROPIC_API_KEY` in the environment |
+| Claude Managed Agents | For `plan`, `apply`, and `doctor`: `ANTHROPIC_API_KEY`; `ANTHROPIC_AUTH_TOKEN`; a federation rule (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`) with `ANTHROPIC_IDENTITY_TOKEN_FILE` or `ANTHROPIC_IDENTITY_TOKEN`; the `ant` CLI login. A local key stays on the laptop. |
 | Linear (later) | `LINEAR_API_KEY`; keychain |
 
 `mw doctor` shows, per system, which credential it found, which permissions are missing, and why each is needed.
