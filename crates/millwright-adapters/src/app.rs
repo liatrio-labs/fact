@@ -603,7 +603,215 @@ struct RawApp {
 #[derive(Deserialize)]
 struct RawInstallation {
     #[serde(default)]
+    id: u64,
+    #[serde(default)]
     permissions: BTreeMap<String, String>,
+}
+
+/// Which job of a stage needs an installation token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageJob {
+    /// Checks state, approval gates, and before hooks.
+    Prepare,
+    /// Runs the agent itself; strictly read-only.
+    Agent,
+    /// Applies allowed outputs, after hooks, and stage transitions.
+    Finish,
+}
+
+/// Computes the narrowed installation permissions for one job of a stage.
+///
+/// The `Agent` job is always read-only regardless of any `scopes` passed in.
+#[must_use]
+pub fn stage_permissions(
+    job: StageJob,
+    scopes: &[&str],
+    reads_ci_logs: bool,
+) -> BTreeMap<String, String> {
+    let mut wanted: BTreeMap<String, String> = BTreeMap::new();
+    let mut require = |scope: &str, level: &str| {
+        let scope = if scope == "projects" {
+            "organization_projects"
+        } else {
+            scope
+        };
+        let entry = wanted
+            .entry(scope.to_owned())
+            .or_insert_with(|| level.to_owned());
+        if rank(level) > rank(entry) {
+            level.clone_into(entry);
+        }
+    };
+    require("metadata", "read");
+    require("contents", "read");
+    match job {
+        StageJob::Agent => {
+            require("issues", "read");
+            require("pull_requests", "read");
+            if reads_ci_logs {
+                require("actions", "read");
+                require("checks", "read");
+            }
+        }
+        StageJob::Prepare | StageJob::Finish => {
+            require("issues", "write");
+            for pair in scopes {
+                if let Some((scope, level)) = pair.split_once(':') {
+                    let level = if level == "write" { "write" } else { "read" };
+                    require(scope, level);
+                }
+            }
+        }
+    }
+    wanted
+}
+
+/// Why minting a narrowed installation token failed.
+#[derive(Debug, Error)]
+pub enum MintError {
+    /// The app key cannot sign a JWT.
+    #[error(transparent)]
+    Key(#[from] KeyError),
+    /// The requested permission is one the factory app must never hold.
+    #[error("the factory app must never request the permission `{0}`")]
+    ForbiddenPermission(String),
+    /// The app is not installed on the target repository.
+    #[error("the factory app is not installed on `{owner}/{repo}`")]
+    NotInstalled {
+        /// Repository owner.
+        owner: String,
+        /// Repository name.
+        repo: String,
+    },
+    /// GitHub rejected or failed an API call.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+}
+
+/// A short-lived installation token minted for one job of a stage.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MintedToken {
+    /// The installation access token. Redacted in `Debug`.
+    pub token: SecretString,
+    /// ISO-8601 expiration timestamp returned by GitHub.
+    pub expires_at: String,
+    /// Permissions actually granted on the token.
+    pub permissions: BTreeMap<String, String>,
+    /// Numeric installation id.
+    pub installation_id: u64,
+}
+
+impl fmt::Debug for MintedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MintedToken")
+            .field("token", &"[redacted]")
+            .field("expires_at", &self.expires_at)
+            .field("permissions", &self.permissions)
+            .field("installation_id", &self.installation_id)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct RawAccessToken {
+    token: String,
+    #[serde(default)]
+    expires_at: String,
+    #[serde(default)]
+    permissions: BTreeMap<String, String>,
+}
+
+/// Mints a repository-scoped, permission-narrowed installation token for `owner/repo`.
+///
+/// # Errors
+///
+/// Returns [`MintError::ForbiddenPermission`] if any requested scope is in [`NEVER`],
+/// [`MintError::NotInstalled`] on HTTP 404 from the installation lookup, [`MintError::Key`] when
+/// `pem` cannot sign, or [`MintError::GitHub`] on API failure.
+pub async fn mint_installation_token(
+    client: &GitHubClient,
+    (owner, repo): (&str, &str),
+    app_id: u64,
+    pem: &str,
+    now: u64,
+    permissions: &BTreeMap<String, String>,
+) -> Result<MintedToken, MintError> {
+    if let Some(scope) = permissions
+        .keys()
+        .find(|scope| NEVER.contains(&scope.as_str()))
+    {
+        return Err(MintError::ForbiddenPermission(scope.clone()));
+    }
+    let jwt = app_jwt(app_id, pem, now)?;
+    let as_app = client.with_token(jwt);
+    let installation: RawInstallation = match as_app
+        .get_json(&format!("/repos/{owner}/{repo}/installation"))
+        .await
+    {
+        Ok(found) => found,
+        Err(error) if error.status() == Some(404) => {
+            return Err(MintError::NotInstalled {
+                owner: owner.to_owned(),
+                repo: repo.to_owned(),
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let payload = json!({
+        "repositories": [repo],
+        "permissions": permissions,
+    })
+    .to_string();
+    let response = as_app
+        .request(
+            Method::Post,
+            &format!("/app/installations/{}/access_tokens", installation.id),
+            Some(payload),
+        )
+        .await?;
+    let raw: RawAccessToken = crate::github::decode_json(
+        Method::Post,
+        "/app/installations/{installation_id}/access_tokens",
+        &response.body,
+    )?;
+    Ok(MintedToken {
+        token: SecretString::new(raw.token),
+        expires_at: raw.expires_at,
+        permissions: raw.permissions,
+        installation_id: installation.id,
+    })
+}
+
+/// Formats GitHub Actions `::add-mask::` directives for every non-empty line of each secret.
+#[must_use]
+pub fn mask_lines<'a>(secrets: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for secret in secrets {
+        for raw_line in secret.lines() {
+            let line = raw_line.trim_end_matches('\r');
+            if !line.is_empty() {
+                let _ = writeln!(out, "::add-mask::{line}");
+            }
+        }
+    }
+    out
+}
+
+/// Formats one `$GITHUB_OUTPUT` entry, using a unique heredoc delimiter for multi-line values.
+#[must_use]
+pub fn github_output_entry(key: &str, value: &str) -> String {
+    if !value.contains('\n') && !value.contains('\r') {
+        return format!("{key}={value}\n");
+    }
+    let mut n = 0_u64;
+    let delimiter = loop {
+        let candidate = format!("MW_EOF_{n}");
+        if !value.contains(&candidate) {
+            break candidate;
+        }
+        n += 1;
+    };
+    format!("{key}<<{delimiter}\n{value}\n{delimiter}\n")
 }
 
 /// Reads the id variable, and, when `key` is given, asks GitHub with it.
