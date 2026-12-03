@@ -26,6 +26,7 @@ use crate::cli::GlobalArgs;
 use crate::output::Output;
 use crate::plan;
 use crate::policy::home_repo;
+use crate::validate::Discovered;
 use crate::workflows::{root_of, within};
 
 pub(crate) const RUNTIME: u8 = 1;
@@ -35,6 +36,7 @@ const OFFLINE: u8 = 7;
 /// Everything a command that acts on tasks needs to read or change one factory's tasks.
 pub(crate) struct Facts<'a> {
     pub(crate) adapter: &'a GitHubIssues,
+    pub(crate) found: &'a Discovered,
     pub(crate) client: &'a GitHubClient,
     pub(crate) owner: &'a str,
     pub(crate) name: &'a str,
@@ -97,6 +99,7 @@ pub(crate) fn with_tasks<O: Write, E: Write>(
         let adapter = token_mode(adapter, shape, deps);
         let facts = Facts {
             adapter: &adapter,
+            found,
             client: &client.client,
             owner: repo.owner(),
             name: repo.name(),
