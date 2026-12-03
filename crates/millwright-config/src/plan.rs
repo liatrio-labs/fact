@@ -152,6 +152,10 @@ pub struct GateShape {
 pub struct AgentShape {
     /// The agent id.
     pub id: String,
+    /// What the stage does, from `description`, or empty when the file does not say.
+    pub description: String,
+    /// Why the stage exists, from `intent`, or empty when the file does not say.
+    pub intent: String,
     /// The leaves of the authority keys.
     pub authority: Vec<AuthorityRow>,
     /// The writes it may propose.
@@ -620,6 +624,10 @@ fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
     }
     AgentShape {
         id: agent.id.clone(),
+        description: text_at(agent, &["description"])
+            .unwrap_or_default()
+            .to_owned(),
+        intent: text_at(agent, &["intent"]).unwrap_or_default().to_owned(),
         authority,
         writes: writes(agent),
         limits: limits_line(agent),

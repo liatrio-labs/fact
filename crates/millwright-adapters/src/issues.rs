@@ -51,6 +51,17 @@ pub fn capabilities() -> CapabilitySet {
     })
 }
 
+/// What a task's state comment holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecordState {
+    /// The factory wrote no record: the task is not in the factory.
+    Missing,
+    /// The record.
+    Read(Box<TaskRecord>),
+    /// The comment is there, and this mw cannot read it. The text says why.
+    Unreadable(String),
+}
+
 /// Tasks as issues of one repository.
 #[derive(Debug)]
 pub struct GitHubIssues {
@@ -258,6 +269,79 @@ impl GitHubIssues {
         false
     }
 
+    /// The tasks whose issue changed on or after `since` (`YYYY-MM-DD`) and that are done. They
+    /// are not in flight, but a person may still want to see what the factory finished lately.
+    pub async fn finished(
+        &self,
+        _cx: &RunCx,
+        since: &str,
+    ) -> Result<Vec<TaskSummary>, ProviderError> {
+        self.require(Capability::StageMarker)?;
+        let done = self.names.done_label();
+        self.found(&format!("updated:>={since}"), &[done]).await
+    }
+
+    async fn found(
+        &self,
+        qualifier: &str,
+        labels: &[String],
+    ) -> Result<Vec<TaskSummary>, ProviderError> {
+        let query = format!(
+            "repo:{}/{} is:issue {qualifier} label:\"{}\"",
+            self.owner,
+            self.repo,
+            labels.join(",")
+        );
+        let items = self
+            .pages(
+                &format!("/search/issues?q={}", encode(&query)),
+                Some("items"),
+            )
+            .await?;
+        let mut found = Vec::new();
+        for item in items {
+            let (Some(n), Some(marker)) = (
+                item.get("number").and_then(Value::as_u64),
+                self.names.marker(&label_names(&item)),
+            ) else {
+                continue;
+            };
+            found.push(TaskSummary {
+                id: TaskId::new(n.to_string()),
+                stage: marker,
+            });
+        }
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(found)
+    }
+
+    /// The login of the person whose credential the client carries (`GET /user`). A GitHub App
+    /// installation token has no user, so this fails for it.
+    pub async fn viewer(&self, _cx: &RunCx) -> Result<Actor, ProviderError> {
+        let who = self
+            .client
+            .authenticated_user()
+            .await
+            .map_err(|error| failure(&error, "/user"))?;
+        Ok(Actor::new(who.login))
+    }
+
+    /// The record of a task, or why it cannot be read. A record in a format this mw does not
+    /// read is a fact about that task and not a failure of the call, so a list of tasks can show
+    /// it and go on.
+    pub async fn record_state(
+        &self,
+        _cx: &RunCx,
+        id: &TaskId,
+    ) -> Result<RecordState, ProviderError> {
+        self.require(Capability::TaskRecord)?;
+        Ok(match self.state_comment(id).await? {
+            None | Some((_, Ok(None))) => RecordState::Missing,
+            Some((_, Ok(Some(record)))) => RecordState::Read(Box::new(record)),
+            Some((_, Err(error))) => RecordState::Unreadable(error.to_string()),
+        })
+    }
+
     fn is_factory(&self, comment: &Value) -> bool {
         comment.pointer("/user/login").and_then(Value::as_str) == Some(self.factory.as_str())
     }
@@ -463,33 +547,8 @@ impl CoordinationProvider for GitHubIssues {
 
     async fn in_flight(&self, _cx: &RunCx) -> Result<Vec<TaskSummary>, ProviderError> {
         self.require(Capability::StageMarker)?;
-        let query = format!(
-            "repo:{}/{} is:issue is:open label:\"{}\"",
-            self.owner,
-            self.repo,
-            self.names.search_labels().join(",")
-        );
-        let items = self
-            .pages(
-                &format!("/search/issues?q={}", encode(&query)),
-                Some("items"),
-            )
-            .await?;
-        let mut found = Vec::new();
-        for item in items {
-            let (Some(n), Some(marker)) = (
-                item.get("number").and_then(Value::as_u64),
-                self.names.marker(&label_names(&item)),
-            ) else {
-                continue;
-            };
-            found.push(TaskSummary {
-                id: TaskId::new(n.to_string()),
-                stage: marker,
-            });
-        }
-        found.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(found)
+        let labels = self.names.search_labels();
+        self.found("is:open", &labels).await
     }
 
     async fn post_handoff(

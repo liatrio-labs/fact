@@ -225,6 +225,15 @@ registry! {
     MW0901 = "MW0901", Error, "the event that started this job cannot be read",
         "`mw run signal` reads the event that started the job from `GITHUB_EVENT_NAME` and the file at `GITHUB_EVENT_PATH`. One of them is missing, or the file is not JSON. Run it in a job that GitHub Actions started. To act on one task by hand, pass `--item <number>` in a job that has an event, or use `mw retry` and `mw cancel`.";
 
+    MW0902 = "MW0902", Error, "the task is not in the factory",
+        "`mw status`, `mw retry`, and `mw cancel` act on a task that has a task record: a comment that the factory identity wrote on the issue, with the `mw:state` marker. The issue has none, so the factory never took it in, or the issue number is wrong, or the issue is a pull request. Check the number. To start the factory on the issue, a person with write access adds the intake label (`factory` by default).";
+
+    MW0903 = "MW0903", Error, "the task cannot take that command now",
+        "A task moves only along the edges of the task state machine (docs/specs/0005-state-and-reconcile.md). `mw retry` restarts a failed task. `mw cancel` closes a failed task. Any other state refuses the command and nothing changes. The message names the state. To stop a task that is running or waiting, pause it with the comment `/mw pause`. To restart a paused task, resume it with `/mw resume`.";
+
+    MW0904 = "MW0904", Error, "you may not give that command",
+        "`mw retry`, `mw cancel`, and the `/mw` comment commands need write access to the repository, because they change what the factory does with a task. The account that mw signed in with has less. Sign in with an account that has write access (`mw auth login github`), or ask someone who has it.";
+
     MW1103 = "MW1103", Error, "factory app cannot add labels",
         "GitHub refused a label request because the factory app lacks a permission. The app has `issues:read`, but the stage needs `issues:write`. Run `mw plan` to see the permission change, then `mw apply`. An organization owner must approve the new permission in the installation settings.";
 

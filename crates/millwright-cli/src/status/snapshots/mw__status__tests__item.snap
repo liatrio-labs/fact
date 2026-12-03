@@ -1,0 +1,17 @@
+---
+source: crates/millwright-cli/src/status/tests.rs
+expression: versionless(&done.out)
+---
+acme/web · factory acme-web · mw X.Y.Z
+
+#38 Dark mode toggle
+  https://github.com/acme/web/issues/38
+  intake by @alice · 2h ago
+  ✓ planner   Write a spec with acceptance criteria on the task.
+              4m · $0.41 · wrote comment
+  ◐ coder     Turn the spec into a pull request.
+              intent: Turn an approved spec into the smallest change that meets its acceptance
+              criteria, with tests, so a maintainer reviews one focused pull request.
+              running · approved by @bob · run 13800104 · $2.10 · attempt 2 · due in 23m
+              may write: open-pr ≤1, comment ≤1
+  · reviewer  Review the pull request.
