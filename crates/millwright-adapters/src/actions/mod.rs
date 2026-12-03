@@ -8,6 +8,7 @@
 
 mod pins;
 mod render;
+pub mod target;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -118,6 +119,8 @@ pub enum JobKind {
     Agent,
     /// Outputs, hooks after, and approval after.
     Finish,
+    /// The job of `mw-forward.yml` in a target repository. It holds no token of its own.
+    Forward,
 }
 
 /// A job and the permissions of its own `GITHUB_TOKEN`.
@@ -187,6 +190,16 @@ pub fn generate(spec: &FactorySpec, stages: &[Stage]) -> Result<Vec<Workflow>, E
     }
     all.extend(render::reconcile(spec)?);
     Ok(all)
+}
+
+/// Generates `mw-forward.yml`, which each target of a factory repository gets when events are
+/// forwarded. `home` is the repository that holds the agent files, as `owner/name`.
+///
+/// # Errors
+///
+/// [`Error::Unsafe`] when a name or the home repository could not be written safely.
+pub fn generate_forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error> {
+    render::forward(spec, home)
 }
 
 /// A job whose token has more than its stage allows.

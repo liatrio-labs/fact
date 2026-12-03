@@ -248,6 +248,69 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     })
 }
 
+/// `mw-forward.yml`, for a target repository of a factory repository. It sends the identifiers
+/// of a pull request event to `mw-signal.yml` in the home repository, and nothing else.
+pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error> {
+    let factory = Value(&spec.name).name("the factory name")?;
+    let runner = runs_on(&spec.runner)?;
+    let directory = Value(&spec.directory).checked("the factory directory")?;
+    let home = Value(home).checked("the home repository")?;
+    let slash = home.split_once('/');
+    let valid = slash.is_some_and(|(owner, name)| {
+        let part = |text: &str| {
+            !text.is_empty()
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        };
+        part(owner) && part(name)
+    });
+    if !valid {
+        return Err(Error::Unsafe {
+            what: "the home repository".to_owned(),
+            value: home,
+        });
+    }
+    let mut text = String::new();
+    header(
+        &mut text,
+        &factory,
+        &format!("kind=forward home={home}"),
+        &directory,
+        &spec.digest,
+        "the agent files in the home repository",
+    );
+    text.push_str("name: \"mw · forward\"\n\non:\n");
+    text.push_str(
+        "  pull_request:\n    types: [opened, reopened, synchronize, ready_for_review, closed]\n",
+    );
+    text.push_str("  pull_request_review:\n    types: [submitted]\n");
+    text.push_str("  check_suite:\n    types: [completed]\n");
+    text.push_str(
+        "  issue_comment: # zizmor: ignore[dangerous-triggers] the job holds no checkout and runs no PR code\n    types: [created]\n",
+    );
+    text.push_str("\npermissions: {}\n\njobs:\n  forward:\n");
+    text.push_str("    if: >-\n");
+    text.push_str(
+        "      github.event_name == 'issue_comment' && github.event.issue.pull_request ||\n",
+    );
+    text.push_str(
+        "      github.event_name == 'check_suite' && startsWith(github.event.check_suite.head_branch, 'mw/') ||\n",
+    );
+    text.push_str("      startsWith(github.head_ref, 'mw/')\n");
+    let _ = writeln!(text, "    runs-on: {runner}");
+    text.push_str("    timeout-minutes: 5\n    permissions: {}\n    steps:\n");
+    setup(&mut text, spec);
+    let _ = writeln!(text, "      - run: mw run forward --home {home}");
+    app_env(&mut text, "        ");
+    Ok(Workflow {
+        name: "mw-forward".to_owned(),
+        path: ".github/workflows/mw-forward.yml".to_owned(),
+        text,
+        jobs: vec![job("forward", JobKind::Forward, &[])],
+    })
+}
+
 /// The cron line for a cadence in minutes, and a comment when cron cannot say it. A cadence
 /// that cron cannot express runs less often, never more often: it is rounded up to the next
 /// interval that divides the hour or the day.
