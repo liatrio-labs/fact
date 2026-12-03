@@ -233,12 +233,30 @@ mod tests {
              https://x-access-token:secret@github.com/org/repo?access_token=abc123"
         );
         let scrubbed = scrub_secrets(&input);
-        assert!(!scrubbed.contains("0123456789abcdef"), "{scrubbed}");
-        assert!(!scrubbed.contains("top_secret_value"), "{scrubbed}");
-        assert!(!scrubbed.contains("fedcba9876543210"), "{scrubbed}");
-        assert!(!scrubbed.contains("x-access-token:secret"), "{scrubbed}");
-        assert!(!scrubbed.contains("abc123"), "{scrubbed}");
-        assert!(scrubbed.contains("ghp_"), "{scrubbed}");
+        assert!(
+            !scrubbed.contains("0123456789abcdef"),
+            "the token is still in the output"
+        );
+        assert!(
+            !scrubbed.contains("top_secret_value"),
+            "the bearer token is still in the output"
+        );
+        assert!(
+            !scrubbed.contains("fedcba9876543210"),
+            "the access token is still in the output"
+        );
+        assert!(
+            !scrubbed.contains("x-access-token:secret"),
+            "the user info is still in the output"
+        );
+        assert!(
+            !scrubbed.contains("abc123"),
+            "the query secret is still in the output"
+        );
+        assert!(
+            scrubbed.contains("ghp_"),
+            "the token prefix was removed too"
+        );
     }
 
     #[test]
@@ -253,12 +271,17 @@ mod tests {
         ] {
             let scrubbed = scrub_secrets(input);
             for secret in secrets {
-                assert!(!scrubbed.contains(secret), "{scrubbed}");
+                assert!(
+                    !scrubbed.contains(secret),
+                    "a device-flow code is still in the output"
+                );
             }
-            assert!(scrubbed.contains("[REDACTED]"), "{scrubbed}");
-            assert_eq!(
-                scrub_secrets(&scrubbed),
-                scrubbed,
+            assert!(
+                scrubbed.contains("[REDACTED]"),
+                "the redaction marker is missing"
+            );
+            assert!(
+                scrub_secrets(&scrubbed) == scrubbed,
                 "scrubbing is idempotent"
             );
         }
