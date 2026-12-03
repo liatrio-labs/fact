@@ -1,0 +1,257 @@
+//! `mw reconcile`: the scheduled job that finds tasks the event jobs missed
+//! (`docs/specs/0005-state-and-reconcile.md`, "Reconcile").
+//!
+//! It holds no state. For each task in flight, oldest first, it reads the record, asks
+//! [`millwright_run::reconcile::decide`], and writes the answer the way a signal does. It stops
+//! when the time budget is spent, so a large backlog does not make a long job.
+
+use std::io::Write;
+use std::time::Duration;
+
+use millwright_adapters::issues::RecordState;
+use millwright_adapters::{CoordinationProvider, ProviderError, RunCx, StageStatus};
+use millwright_config::grammar::parse_duration;
+use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, RunLimits, intake};
+use millwright_run::reconcile::{Action, Seen, decide};
+use serde::Serialize;
+
+use crate::auth::AuthDeps;
+use crate::cli::{GlobalArgs, ReconcileArgs};
+use crate::output::Output;
+use crate::task::{self, Facts};
+
+/// How long one run may take when `--time-budget` does not say.
+pub(crate) const DEFAULT_BUDGET: Duration = Duration::from_secs(5 * 60);
+
+pub(crate) fn run<O: Write, E: Write>(
+    args: &ReconcileArgs,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    run_with_deps(args, global, &AuthDeps::live(), output)
+}
+
+pub(crate) fn run_with_deps<O: Write, E: Write>(
+    args: &ReconcileArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let budget = args.time_budget.unwrap_or(DEFAULT_BUDGET);
+    task::with_tasks(
+        "mw reconcile",
+        global,
+        deps,
+        args.dry_run,
+        output,
+        |facts, output| {
+            let clock = || task::now(deps);
+            match task::run_async(reconcile(facts, budget, &clock), output) {
+                Ok(Ok(report)) => print(&report, args.dry_run, global.json, output),
+                Ok(Err(error)) => task::failed(&error, output),
+                Err(code) => code,
+            }
+        },
+    )
+}
+
+/// What one task came to.
+#[derive(Debug, Serialize)]
+struct Entry {
+    item: String,
+    action: &'static str,
+    stage: String,
+    status: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Skipped {
+    item: String,
+    why: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct Report {
+    checked: usize,
+    changed: Vec<Entry>,
+    /// Tasks whose record is missing or cannot be read, with the reason.
+    skipped: Vec<Skipped>,
+    /// The time budget ran out before every task was read.
+    stopped: bool,
+}
+
+async fn reconcile(
+    facts: &Facts<'_>,
+    budget: Duration,
+    clock: &dyn Fn() -> u64,
+) -> Result<Report, ProviderError> {
+    let cx = RunCx::factory();
+    let started = clock();
+    let mut listed = facts.adapter.in_flight(&cx).await?;
+    listed.sort_by_key(|task| task.id.as_str().parse::<u64>().unwrap_or(u64::MAX));
+    let mut running = listed
+        .iter()
+        .filter(|task| task.stage.status != StageStatus::Queued)
+        .count() as u64;
+    let mut report = Report::default();
+    for task in listed {
+        if clock().saturating_sub(started) >= budget.as_secs() {
+            report.stopped = true;
+            break;
+        }
+        report.checked += 1;
+        let record = match facts.adapter.record_state(&cx, &task.id).await? {
+            RecordState::Read(record) => *record,
+            RecordState::Missing => {
+                report.skipped.push(Skipped {
+                    item: task.id.as_str().to_owned(),
+                    why: "no task record".to_owned(),
+                });
+                continue;
+            }
+            RecordState::Unreadable(why) => {
+                report.skipped.push(Skipped {
+                    item: task.id.as_str().to_owned(),
+                    why,
+                });
+                continue;
+            }
+        };
+        let limits = limits_of(facts, &record.stage);
+        let seen = Seen {
+            record: &record,
+            limits: &limits,
+            room: room(facts, running),
+            now: clock(),
+        };
+        let done = decide(&seen);
+        let Some(action) = done.action else { continue };
+        if !facts.dry_run {
+            if !unchanged(facts, &cx, &task.id, &record).await? {
+                report.skipped.push(Skipped {
+                    item: task.id.as_str().to_owned(),
+                    why: "the task changed while reconcile was reading it".to_owned(),
+                });
+                continue;
+            }
+            task::apply(
+                facts,
+                &task.id,
+                &done.decision,
+                done.decision.record.as_ref(),
+            )
+            .await?;
+        }
+        if action == Action::Started {
+            running += 1;
+        }
+        let shown = done.decision.record.as_ref().unwrap_or(&record);
+        report.changed.push(Entry {
+            item: task.id.as_str().to_owned(),
+            action: action.word(),
+            stage: shown.stage.clone(),
+            status: shown.status.to_string(),
+        });
+    }
+    Ok(report)
+}
+
+/// Whether the record is still the one that was decided on. Reconcile holds no lock on the
+/// task, so a signal that wrote in between wins and the next run decides again.
+async fn unchanged(
+    facts: &Facts<'_>,
+    cx: &RunCx,
+    id: &millwright_adapters::TaskId,
+    seen: &millwright_adapters::TaskRecord,
+) -> Result<bool, ProviderError> {
+    Ok(matches!(
+        facts.adapter.record_state(cx, id).await?,
+        RecordState::Read(now) if *now == *seen
+    ))
+}
+
+fn limits_of(facts: &Facts<'_>, stage: &str) -> RunLimits {
+    let cooldown = facts
+        .shape
+        .agent(stage)
+        .map_or(RunLimits::default().cooldown, |agent| {
+            match agent.cooldown_seconds {
+                0 => None,
+                seconds => Some(Duration::from_secs(seconds)),
+            }
+        });
+    RunLimits {
+        cooldown,
+        ..RunLimits::default()
+    }
+}
+
+fn room(facts: &Facts<'_>, running: u64) -> bool {
+    let limits = FactoryLimits {
+        max_items_in_flight: facts.shape.max_items_in_flight,
+        ..FactoryLimits::default()
+    };
+    let usage = FactoryUsage {
+        items_in_flight: running,
+        ..FactoryUsage::default()
+    };
+    intake(&limits, &usage) != Intake::Queue
+}
+
+/// The value of `--time-budget`: a duration that is at least one second.
+pub(crate) fn parse_budget(text: &str) -> Result<Duration, String> {
+    let duration = parse_duration(text)
+        .map_err(|_| format!("`{text}` is not a duration; write it like `5m` or `90s`"))?;
+    if duration.is_zero() {
+        return Err("the time budget must be at least `1s`".to_owned());
+    }
+    Ok(duration)
+}
+
+fn print<O: Write, E: Write>(
+    report: &Report,
+    dry_run: bool,
+    json: bool,
+    output: &mut Output<O, E>,
+) -> u8 {
+    if json {
+        #[derive(Serialize)]
+        struct Document<'a> {
+            schema: &'static str,
+            mw_version: &'static str,
+            dry_run: bool,
+            #[serde(flatten)]
+            report: &'a Report,
+        }
+        let document = Document {
+            schema: "mw.reconcile/v1",
+            mw_version: env!("CARGO_PKG_VERSION"),
+            dry_run,
+            report,
+        };
+        output.result(&serde_json::to_string(&document).unwrap_or_default());
+        return 0;
+    }
+    for entry in &report.changed {
+        output.result(&format!(
+            "  #{}: {}, now {} at {}",
+            entry.item, entry.action, entry.status, entry.stage
+        ));
+    }
+    for skipped in &report.skipped {
+        output.hint(&format!("  #{}: skipped ({})", skipped.item, skipped.why));
+    }
+    if report.stopped {
+        output.hint("  The time budget ran out; the next run goes on with the rest.");
+    }
+    let would = if dry_run { "would change" } else { "changed" };
+    output.result(&format!(
+        "  Checked {} tasks, {would} {}.",
+        report.checked,
+        report.changed.len()
+    ));
+    0
+}
+
+#[cfg(test)]
+mod tests;

@@ -2078,6 +2078,12 @@ Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job
 Usage: mw reconcile [OPTIONS]
 
 Options:
+      --dry-run
+          Say what would change; write nothing
+
+      --time-budget <DURATION>
+          Stop reading tasks after this long. The next run goes on with the rest
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -2130,7 +2136,8 @@ Global options:
 
 Examples:
   mw reconcile
-  mw reconcile --json
+  mw reconcile --dry-run
+  mw reconcile --time-budget 2m --json
 
 ```
 

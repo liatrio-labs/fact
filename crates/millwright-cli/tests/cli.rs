@@ -119,7 +119,7 @@ fn every_command_has_help_with_examples() {
 
 #[test]
 fn stubs_exit_one_with_nothing_on_stdout() {
-    for args in [&["reconcile"][..], &["app", "rotate-key"]] {
+    for args in [&["app", "rotate-key"][..], &["run", "stage", "coder"]] {
         mw().args(args)
             .assert()
             .code(1)
@@ -130,21 +130,21 @@ fn stubs_exit_one_with_nothing_on_stdout() {
 
 #[test]
 fn json_mode_keeps_stdout_clean() {
-    mw().args(["--json", "reconcile"])
+    mw().args(["--json", "app", "rotate-key"])
         .assert()
         .code(1)
         .stdout("")
         .stderr(predicate::str::contains(
-            "`mw reconcile` is not yet implemented",
+            "`mw app rotate-key` is not yet implemented",
         ));
 }
 
 #[test]
 fn global_flags_work_before_and_after_the_command() {
-    mw().args(["--dir", "x", "-q", "reconcile", "--json", "-y"])
+    mw().args(["--dir", "x", "-q", "destroy", "--json", "-y"])
         .assert()
         .code(1);
-    mw().args(["reconcile", "--color", "never", "-C", "."])
+    mw().args(["destroy", "--color", "never", "-C", "."])
         .assert()
         .code(1);
 }
@@ -190,7 +190,7 @@ fn color_is_off_when_stdout_is_not_a_terminal() {
     mw().arg("--help")
         .assert()
         .stdout(predicate::str::contains(ESC).not());
-    mw().arg("reconcile")
+    mw().arg("destroy")
         .assert()
         .stderr(predicate::str::contains(ESC).not());
 }
@@ -200,7 +200,7 @@ fn color_always_and_clicolor_force_turn_color_on() {
     mw().args(["--color", "always", "--help"])
         .assert()
         .stdout(predicate::str::contains(ESC));
-    mw().args(["--color=always", "reconcile"])
+    mw().args(["--color=always", "destroy"])
         .assert()
         .stderr(predicate::str::contains(ESC).and(predicate::str::contains("error")));
     mw().env("CLICOLOR_FORCE", "1")
@@ -213,14 +213,14 @@ fn color_always_and_clicolor_force_turn_color_on() {
 fn no_color_and_color_never_turn_color_off() {
     mw().env("NO_COLOR", "1")
         .env("CLICOLOR_FORCE", "1")
-        .arg("reconcile")
+        .arg("destroy")
         .assert()
         .stderr(predicate::str::contains(ESC).not());
     mw().args(["--color", "never", "--help"])
         .env("CLICOLOR_FORCE", "1")
         .assert()
         .stdout(predicate::str::contains(ESC).not());
-    mw().args(["--color", "never", "reconcile"])
+    mw().args(["--color", "never", "destroy"])
         .env("CLICOLOR_FORCE", "1")
         .assert()
         .stderr(predicate::str::contains(ESC).not());
@@ -231,7 +231,7 @@ fn environment_supplies_flag_values() {
     mw().env("MW_NO_INPUT", "1")
         .env("MW_OFFLINE", "true")
         .env("MW_DIR", "somewhere")
-        .arg("reconcile")
+        .arg("destroy")
         .assert()
         .code(1);
 }

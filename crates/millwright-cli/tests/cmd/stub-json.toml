@@ -1,3 +1,3 @@
 bin.name = "mw"
-args = ["--json", "reconcile"]
+args = ["--json", "destroy"]
 status.code = 1
