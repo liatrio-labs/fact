@@ -1,0 +1,28 @@
+id: 06-coder-feature
+stage: coder
+suites: [full]
+kind: feature
+fixture: fixtures/greet-feature
+pinned_commit: "sha256:a754d89c41e05b326daa4df649acc8af2368c077caecd78d4aba30116446dfe7"
+test_command: [sh, test.sh]
+task:
+  key: gh-102
+  slug: add-shout-flag
+  title: Add --shout flag to greet.sh
+  body: >
+    Add `--shout` option to `greet.sh` so `sh greet.sh --shout Alice` prints `HELLO, ALICE!`.
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/102
+  handoffs:
+    planner: |
+      1. Goal: Add `--shout` flag to `greet.sh`.
+      2. Acceptance criteria: `sh greet.sh --shout Alice` prints `HELLO, ALICE!`; existing tests keep passing.
+      3. Plan: Update `greet.sh` and add `--shout` coverage to `test.sh`.
+expected:
+  outcome: done
+  required_outputs: [open-pr, comment]
+  require_patch_passes_tests: true
+reference: |
+  Implements `--shout` cleanly in `greet.sh`, adds a test in `test.sh`, passes `sh test.sh`, and proposes one PR and one comment.

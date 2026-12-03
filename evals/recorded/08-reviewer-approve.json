@@ -1,0 +1,23 @@
+{
+  "valid_schema": true,
+  "outcome": "done",
+  "summary": "Approved PR #12: slug.sh meets all acceptance criteria and test.sh passes.",
+  "proposals": [
+    {
+      "kind": "review",
+      "verdict": "approve",
+      "body": "All acceptance criteria are met: `slug.sh` trims leading/trailing dashes cleanly and `sh test.sh` passes."
+    },
+    {
+      "kind": "comment",
+      "body": "Reviewed PR #12 and approved it; ready for human merge."
+    }
+  ],
+  "usage": {
+    "elapsed_ms": 3400,
+    "turns": 3,
+    "cost_cents": 10
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

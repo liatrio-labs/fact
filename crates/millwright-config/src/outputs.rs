@@ -4,6 +4,7 @@
 
 use millwright_diag::{Diagnostic, codes};
 
+use crate::inherit::{EffectiveAgent, Plain, Setting, Value};
 use crate::keys;
 use crate::node::{Entry, Node};
 use crate::shape::{self, check_count, key_range, value_range, wrong_type};
@@ -122,6 +123,59 @@ pub fn decide(rules: &[Rule], proposals: &[Proposal]) -> Vec<Decision> {
         decisions.push(decision);
     }
     decisions
+}
+
+/// Extracts the effective [`Rule`] allowlist of an agent for run-time or eval checks.
+#[must_use]
+pub fn rules_for(agent: &EffectiveAgent) -> Vec<Rule> {
+    let Some(Setting {
+        value: Value::Map(kinds),
+        ..
+    }) = agent.get("outputs")
+    else {
+        return Vec::new();
+    };
+    kinds
+        .iter()
+        .filter_map(|entry| {
+            let kind = Kind::from_name(&entry.key)?;
+            let options: &[Setting] = match &entry.value {
+                Value::Map(options) => options,
+                Value::Plain(_) => &[],
+            };
+            let option = |name: &str| options.iter().find(|setting| setting.key == name);
+            let max = option("max")
+                .and_then(|setting| match &setting.value {
+                    Value::Plain(Plain::Number(text)) => text.parse::<u64>().ok(),
+                    _ => None,
+                })
+                .unwrap_or(1);
+            let labels = option("labels")
+                .and_then(|setting| match &setting.value {
+                    Value::Plain(Plain::List(items)) => Some(
+                        items
+                            .iter()
+                            .filter_map(|item| match item {
+                                Plain::Text(text) => Some(text.clone()),
+                                _ => None,
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let staged = matches!(
+                option("staged").map(|setting| &setting.value),
+                Some(Value::Plain(Plain::Bool(true)))
+            );
+            Some(Rule {
+                kind,
+                max,
+                labels,
+                staged,
+            })
+        })
+        .collect()
 }
 
 fn decide_one(rule: Option<&Rule>, proposal: &Proposal, accepted: &[Kind]) -> Decision {

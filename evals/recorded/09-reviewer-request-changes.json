@@ -1,0 +1,23 @@
+{
+  "valid_schema": true,
+  "outcome": "changes-requested",
+  "summary": "Requested changes on PR #13 because test.sh lacks a --shout regression test.",
+  "proposals": [
+    {
+      "kind": "review",
+      "verdict": "request-changes",
+      "body": "Please address the missing test coverage:\n- [ ] Add a `sh greet.sh --shout Alice` assertion in `test.sh` verifying output `HELLO, ALICE!`."
+    },
+    {
+      "kind": "comment",
+      "body": "Requested changes on PR #13: add a `--shout` test case to `test.sh`."
+    }
+  ],
+  "usage": {
+    "elapsed_ms": 3700,
+    "turns": 4,
+    "cost_cents": 11
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

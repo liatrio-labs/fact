@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.92,
+  "reasoning": "Accurately approves PR #12 against acceptance criteria with concise verification comment."
+}

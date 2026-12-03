@@ -1,0 +1,18 @@
+{
+  "valid_schema": true,
+  "outcome": "needs-info",
+  "summary": "Requested concrete output formatting details and acceptance criteria before planning.",
+  "proposals": [
+    {
+      "kind": "comment",
+      "body": "Missing required specification details before planning:\n- Which command or file (`greet.sh`?) should change?\n- What exact output format or behavior is expected?\n- What testable acceptance criterion defines completion?"
+    }
+  ],
+  "usage": {
+    "elapsed_ms": 2800,
+    "turns": 3,
+    "cost_cents": 8
+  },
+  "provider": "claude-code-action",
+  "model": "sonnet"
+}

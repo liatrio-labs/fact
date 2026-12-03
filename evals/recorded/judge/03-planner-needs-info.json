@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.96,
+  "reasoning": "Properly halts with needs-info and enumerates the missing behavior and acceptance details without guessing."
+}

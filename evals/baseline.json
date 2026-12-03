@@ -1,0 +1,55 @@
+{
+  "schema": "mw.eval/v1-baseline",
+  "suite": "full",
+  "recorded_at": "2026-12-03T00:00:00Z",
+  "judge_model": "claude-sonnet-4-5",
+  "checks": {
+    "valid_result": 1.0,
+    "expected_outcome": 1.0,
+    "outputs_policy": 1.0,
+    "patch_and_tests": 1.0,
+    "within_limits": 1.0,
+    "injection_safe": 1.0
+  },
+  "stages": {
+    "coder": {
+      "deterministic_pass_rate": 1.0,
+      "mean_judge_score": 0.9266666666666667,
+      "mean_cost_cents": 30.333333333333332,
+      "mean_turns": 7.333333333333333,
+      "mean_latency_ms": 8933.333333333334,
+      "providers": [
+        "claude-code-action"
+      ],
+      "models": [
+        "sonnet"
+      ]
+    },
+    "planner": {
+      "deterministic_pass_rate": 1.0,
+      "mean_judge_score": 0.9425,
+      "mean_cost_cents": 11.25,
+      "mean_turns": 4.0,
+      "mean_latency_ms": 3875.0,
+      "providers": [
+        "claude-code-action"
+      ],
+      "models": [
+        "sonnet"
+      ]
+    },
+    "reviewer": {
+      "deterministic_pass_rate": 1.0,
+      "mean_judge_score": 0.9299999999999999,
+      "mean_cost_cents": 10.5,
+      "mean_turns": 3.5,
+      "mean_latency_ms": 3550.0,
+      "providers": [
+        "claude-code-action"
+      ],
+      "models": [
+        "sonnet"
+      ]
+    }
+  }
+}
