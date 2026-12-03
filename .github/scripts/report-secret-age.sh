@@ -23,7 +23,7 @@ if [[ ! "$warn_days" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
-if ! payload="$(gh api "repos/${repo}/environments/${environment}/secrets" 2>/dev/null)"; then
+if ! payload="$(gh api --paginate "repos/${repo}/environments/${environment}/secrets?per_page=100" 2>/dev/null)"; then
   echo "::notice::Could not read secret metadata for environment '${environment}' in ${repo}; skipping credential age report."
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "Credential age report skipped: token cannot read secret metadata for \`${environment}\`." >>"${GITHUB_STEP_SUMMARY}"
@@ -37,6 +37,7 @@ if [[ ! "$now" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+# `gh api --paginate` prints one JSON object per page; jq reads every page in the stream.
 rows="$(jq -r '(.secrets // [])[] | [.name, .updated_at] | @tsv' <<<"$payload")"
 if [[ -z "$rows" ]]; then
   echo "No credentials configured in ${repo} environment '${environment}'."
