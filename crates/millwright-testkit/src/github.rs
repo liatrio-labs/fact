@@ -456,6 +456,24 @@ impl FakeGitHub {
         self.lock().issues.close(number);
     }
 
+    /// The description of an issue, or `None` when there is no such issue.
+    #[must_use]
+    pub fn issue_body(&self, number: u64) -> Option<String> {
+        self.lock().issues.body_of(number)
+    }
+
+    /// Whether an issue exists and is open.
+    #[must_use]
+    pub fn issue_is_open(&self, number: u64) -> bool {
+        self.lock().issues.is_open(number)
+    }
+
+    /// The numbers of the issues with exactly this title, open or closed.
+    #[must_use]
+    pub fn issues_titled(&self, title: &str) -> Vec<u64> {
+        self.lock().issues.numbered(title)
+    }
+
     /// The labels on an issue.
     #[must_use]
     pub fn issue_labels(&self, number: u64) -> std::collections::BTreeSet<String> {
@@ -904,6 +922,7 @@ fn route(
             state.dispatches.push((file, body.clone()));
             reply(204, &Value::Null)
         }
+        (Method::Post, "/issues") => state.issues.create(body),
         (_, other) if other.starts_with("/issues/") || other.starts_with("/collaborators/") => {
             state
                 .issues
