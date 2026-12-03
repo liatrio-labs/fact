@@ -12,6 +12,7 @@ use millwright_config::graph::Graph;
 use millwright_config::identity::IdentityKind;
 use millwright_config::lock::{self, PolicyLock};
 use millwright_config::plan::{AgentShape, FactoryShape};
+use millwright_config::policy::RepoName;
 use millwright_diag::{Diagnostic, codes};
 
 use crate::lockfile;
@@ -30,6 +31,10 @@ pub(crate) struct LockText {
 pub(crate) struct Local {
     pub(crate) root: PathBuf,
     pub(crate) workflows: Vec<Workflow>,
+    /// The factory name that generated files carry in their ownership header.
+    pub(crate) name: String,
+    /// `mw-forward.yml` for each target repository, when the factory forwards events.
+    pub(crate) forward: Option<Workflow>,
     pub(crate) lock: Option<LockText>,
     pub(crate) comparison: Comparison,
     dir: PathBuf,
@@ -42,6 +47,8 @@ impl Local {
         Self {
             root: PathBuf::new(),
             workflows: Vec::new(),
+            name: String::new(),
+            forward: None,
             lock: None,
             comparison: Comparison::default(),
             dir: PathBuf::new(),
@@ -149,8 +156,9 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
 pub(crate) fn prepare(
     found: &Discovered,
     shape: &FactoryShape,
-    fallback_name: &str,
+    repo: &RepoName,
 ) -> Result<Local, Vec<Diagnostic>> {
+    let fallback_name = repo.name();
     let digests: Vec<(String, String)> = found
         .files
         .iter()
@@ -204,6 +212,21 @@ pub(crate) fn prepare(
             .note(error.to_string()),
         ]
     })?;
+    let forward = if shape.forwards {
+        Some(
+            actions::generate_forward(&spec, &repo.to_string()).map_err(|error| {
+                vec![
+                    Diagnostic::new(
+                        &codes::MW0606,
+                        "a value cannot be written into a generated workflow",
+                    )
+                    .note(error.to_string()),
+                ]
+            })?,
+        )
+    } else {
+        None
+    };
     let excess = actions::excess(&workflows, &stages, spec.job_token);
     if !excess.is_empty() {
         return Err(excess
@@ -231,6 +254,8 @@ pub(crate) fn prepare(
     Ok(Local {
         root,
         workflows,
+        name,
+        forward,
         lock: None,
         comparison,
         dir,

@@ -58,6 +58,12 @@ pub struct FakePull {
     pub base: String,
     /// The description.
     pub body: String,
+    /// `open` or `closed`.
+    pub state: String,
+    /// Whether it was merged.
+    pub merged: bool,
+    /// The reviews, oldest first, as the login of the reviewer and the state in capitals.
+    pub reviews: Vec<(String, String)>,
 }
 
 type Race = Box<dyn FnMut(&FakeGitHub) + Send>;
@@ -97,6 +103,8 @@ struct State {
     pulls: Vec<FakePull>,
     pull_files: BTreeMap<u64, Vec<String>>,
     runs: BTreeMap<String, (String, Option<String>)>,
+    files: BTreeMap<String, String>,
+    dispatches: Vec<(String, Value)>,
     secrets: Store,
     app: AppStore,
     issues: IssueStore,
@@ -384,6 +392,54 @@ impl FakeGitHub {
         self.lock()
             .action_refs
             .insert(format!("{repository}@{reference}"), sha.to_owned());
+    }
+
+    /// A file at `path` on the default branch, for the contents API.
+    pub fn put_file(&self, path: &str, text: &str) {
+        self.lock().files.insert(path.to_owned(), text.to_owned());
+    }
+
+    /// The workflows that were started with `workflow_dispatch`, as the file name and the body
+    /// of the request, in order.
+    #[must_use]
+    pub fn dispatches(&self) -> Vec<(String, Value)> {
+        self.lock().dispatches.clone()
+    }
+
+    /// A pull request with this number, from `head`, with `body` as its description.
+    pub fn put_pull(&self, number: u64, head: &str, body: &str) {
+        let mut state = self.lock();
+        state.pulls.retain(|pull| pull.number != number);
+        state.pulls.push(FakePull {
+            number,
+            title: format!("pull {number}"),
+            head: head.to_owned(),
+            base: "main".to_owned(),
+            body: body.to_owned(),
+            state: "open".to_owned(),
+            merged: false,
+            reviews: Vec::new(),
+        });
+    }
+
+    /// Closes a pull request, merged or not.
+    pub fn close_pull(&self, number: u64, merged: bool) {
+        for pull in &mut self.lock().pulls {
+            if pull.number == number {
+                "closed".clone_into(&mut pull.state);
+                pull.merged = merged;
+            }
+        }
+    }
+
+    /// A review of a pull request, with its state in capitals: `APPROVED`, `CHANGES_REQUESTED`,
+    /// or `COMMENTED`.
+    pub fn put_review(&self, number: u64, login: &str, review: &str) {
+        for pull in &mut self.lock().pulls {
+            if pull.number == number {
+                pull.reviews.push((login.to_owned(), review.to_owned()));
+            }
+        }
     }
 
     /// An open issue.
@@ -837,11 +893,24 @@ fn route(
         (Method::Get | Method::Patch | Method::Delete, other) if other.starts_with("/labels/") => {
             one_label(state, method, &decode(&other["/labels/".len()..]), body)
         }
-        (Method::Get, other) if other.starts_with("/contents/") => not_found(),
+        (Method::Get, other) if other.starts_with("/contents/") => {
+            file_contents(state, &decode(&other["/contents/".len()..]))
+        }
         (Method::Get, other) if other.starts_with("/pulls/") && other.ends_with("/files") => {
             pull_files(state, other, query)
         }
         (Method::Get, "/pulls") => open_pulls(state, query),
+        (Method::Get, other) if other.starts_with("/pulls/") => {
+            one_pull(state, &other["/pulls/".len()..])
+        }
+        (Method::Post, other)
+            if other.starts_with("/actions/workflows/") && other.ends_with("/dispatches") =>
+        {
+            let file =
+                other["/actions/workflows/".len()..other.len() - "/dispatches".len()].to_owned();
+            state.dispatches.push((file, body.clone()));
+            reply(204, &Value::Null)
+        }
         (_, other) if other.starts_with("/issues/") || other.starts_with("/collaborators/") => {
             state
                 .issues
@@ -941,6 +1010,57 @@ fn pull_files(state: &State, path: &str, query: &str) -> HttpResponse {
 }
 
 /// The pull requests whose branch is the one in `head=<owner>:<branch>`.
+fn file_contents(state: &State, path: &str) -> HttpResponse {
+    match state.files.get(path) {
+        Some(content) => reply(
+            200,
+            &json!({
+                "type": "file",
+                "path": path,
+                "name": path.rsplit('/').next().unwrap_or(path),
+                "sha": format!("blob-{path}"),
+                "size": content.len(),
+                "encoding": "base64",
+                "content": base64_of(content),
+            }),
+        ),
+        None => not_found(),
+    }
+}
+
+fn one_pull(state: &State, tail: &str) -> HttpResponse {
+    let (number, reviews) = match tail.strip_suffix("/reviews") {
+        Some(number) => (number, true),
+        None => (tail, false),
+    };
+    let Some(pull) = number
+        .parse::<u64>()
+        .ok()
+        .and_then(|number| state.pulls.iter().find(|pull| pull.number == number))
+    else {
+        return not_found();
+    };
+    if reviews {
+        let listed: Vec<Value> = pull
+            .reviews
+            .iter()
+            .map(|(login, review)| json!({ "user": { "login": login }, "state": review }))
+            .collect();
+        return reply(200, &Value::Array(listed));
+    }
+    reply(
+        200,
+        &json!({
+            "number": pull.number,
+            "state": pull.state,
+            "merged": pull.merged,
+            "body": pull.body,
+            "head": { "ref": pull.head },
+            "base": { "ref": pull.base },
+        }),
+    )
+}
+
 fn open_pulls(state: &State, query: &str) -> HttpResponse {
     let wanted = query
         .split('&')
@@ -1099,6 +1219,9 @@ fn git_write(state: &mut State, method: Method, rest: &str, body: &Value) -> Htt
                 head: text(body, "head").unwrap_or_default(),
                 base: text(body, "base").unwrap_or_default(),
                 body: text(body, "body").unwrap_or_default(),
+                state: "open".to_owned(),
+                merged: false,
+                reviews: Vec::new(),
             });
             reply(
                 201,
@@ -1202,6 +1325,41 @@ fn base64_of(text: &str) -> String {
 impl HttpTransport for FakeGitHub {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
         let response = self.answer(&request);
+        Box::pin(async move { Ok(response) })
+    }
+}
+
+/// Several fake repositories behind one transport, for a factory repository and its targets. A
+/// request for `/repos/{owner}/{name}/...` goes to the repository with that name; any other path
+/// goes to the first one, the home.
+#[derive(Clone, Debug)]
+pub struct FakeOrganization {
+    repositories: Vec<FakeGitHub>,
+}
+
+impl FakeOrganization {
+    /// The repositories. The first is the home repository.
+    #[must_use]
+    pub fn new(repositories: Vec<FakeGitHub>) -> Self {
+        Self { repositories }
+    }
+}
+
+impl HttpTransport for FakeOrganization {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        let path = request.url.strip_prefix(API).unwrap_or(&request.url);
+        let target = self
+            .repositories
+            .iter()
+            .find(|fake| path.starts_with(&format!("/repos/{}/{}/", fake.owner, fake.repo)))
+            .or_else(|| {
+                self.repositories.iter().find(|fake| {
+                    path == format!("/repos/{}/{}", fake.owner, fake.repo)
+                        || path.starts_with(&format!("/repos/{}/{}?", fake.owner, fake.repo))
+                })
+            })
+            .or_else(|| self.repositories.first());
+        let response = target.map_or_else(not_found, |fake| fake.answer(&request));
         Box::pin(async move { Ok(response) })
     }
 }

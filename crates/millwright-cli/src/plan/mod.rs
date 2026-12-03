@@ -196,7 +196,7 @@ fn plan_factory<O: Write, E: Write>(
         );
         return RUNTIME;
     };
-    let mut local = match workflows::prepare(found, shape, repo.name()) {
+    let mut local = match workflows::prepare(found, shape, &repo) {
         Ok(local) => local,
         Err(diagnostics) => {
             for diagnostic in &diagnostics {
@@ -321,6 +321,7 @@ impl Session<'_> {
             self.args.refresh_only,
             app_check.as_ref(),
             needs_pull_request_setting(self.shape),
+            &self.shape.repos,
         );
         for line in client.traces() {
             output.hint(&line);
@@ -649,6 +650,8 @@ pub(crate) struct Remote {
     pub(crate) pull_request_setting: Option<bool>,
     /// `owner/name`, for the texts of the app steps.
     pub(crate) repository: String,
+    /// What was read from each target repository, in the order of `repository.repos`.
+    pub(crate) targets: Vec<actions::target::Target>,
 }
 
 /// What to read about the app: the key to ask GitHub with, when the person provided one, and
@@ -664,6 +667,7 @@ pub(crate) fn read_remote(
     refresh_only: bool,
     app_check: Option<&AppCheck>,
     read_pull_request_setting: bool,
+    repos: &[String],
 ) -> Result<Remote, (Box<Diagnostic>, u8)> {
     let outcome = block_on(async {
         let info: RepositoryInfo = client.repository(repo.owner(), repo.name()).await?;
@@ -709,6 +713,11 @@ pub(crate) fn read_remote(
         } else {
             None
         };
+        let targets = if refresh_only {
+            Vec::new()
+        } else {
+            read_targets(client, repo, repos).await
+        };
         Ok::<_, InventoryError>(Remote {
             default_branch: info.default_branch,
             role: info.permissions,
@@ -719,6 +728,7 @@ pub(crate) fn read_remote(
             app,
             pull_request_setting,
             repository: repo.to_string(),
+            targets,
         })
     });
     match outcome {
@@ -739,6 +749,24 @@ pub(crate) fn read_remote(
             RUNTIME,
         )),
     }
+}
+
+async fn read_targets(
+    client: &GitHubClient,
+    home: &RepoName,
+    repos: &[String],
+) -> Vec<actions::target::Target> {
+    let mut targets = Vec::new();
+    for repo in repos {
+        let Some(name) = RepoName::parse(repo) else {
+            continue;
+        };
+        if name == *home {
+            continue;
+        }
+        targets.push(actions::target::read(client, name.owner(), name.name()).await);
+    }
+    targets
 }
 
 pub(crate) fn remote_failure(error: &GitHubError) -> (Box<Diagnostic>, u8) {
@@ -855,6 +883,14 @@ fn plan_of(
         &entries,
     );
     merge(&mut plan, &local.comparison);
+    // `--skip-local` generates no workflows, and then there is nothing to compare a target with.
+    let compare_targets = !shape.forwards || local.forward.is_some();
+    for target in remote.targets.iter().filter(|_| compare_targets) {
+        merge(
+            &mut plan,
+            &actions::target::plan(&local.name, target, local.forward.as_ref()),
+        );
+    }
     if let Some(names) = &remote.secrets {
         let (changes, unchanged) = secrets::compare(&crate::secrets::needs(shape), names);
         plan.changes.extend(changes);
