@@ -72,9 +72,11 @@ impl Names {
         label.strip_prefix(&self.stage_prefix()).map(str::to_owned)
     }
 
-    /// The labels that search finds a task by.
+    /// The labels that search finds a task by. A done task is no longer in flight even while its
+    /// issue stays open.
     pub(super) fn search_labels(&self) -> Vec<String> {
         let mut labels = self.status_labels();
+        labels.retain(|label| !label.ends_with("done"));
         labels.push(format!("{}{QUEUED}", self.stage_prefix()));
         labels
     }

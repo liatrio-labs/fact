@@ -228,6 +228,14 @@ fn in_flight_skips_closed_issues_pull_requests_and_plain_issues() {
 }
 
 #[test]
+fn a_done_task_with_an_open_issue_is_not_in_flight() {
+    let (_fake, issues) = setup();
+    let cx = RunCx::factory();
+    run(issues.set_stage(&cx, &task(), &marker("reviewer", StageStatus::Done))).expect("marks");
+    assert_eq!(run(issues.in_flight(&cx)).expect("lists").len(), 0);
+}
+
+#[test]
 fn permissions_come_from_the_collaborator_role() {
     let (_fake, issues) = setup();
     let cx = RunCx::factory();

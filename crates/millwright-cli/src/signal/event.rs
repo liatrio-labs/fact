@@ -79,7 +79,7 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
         _ => Kind::Other,
     };
     let dispatched = (name == "workflow_dispatch")
-        .then(|| text(payload, "/inputs/item").and_then(|item| item.parse().ok()))
+        .then(|| dispatch_item(payload))
         .flatten();
     Seen {
         kind,
@@ -102,6 +102,23 @@ impl Seen {
         }
         self.issue
     }
+}
+
+/// The task a `workflow_dispatch` names: `item` for a run that someone started by hand, or
+/// `number` for an event that was forwarded for an issue. A forwarded pull request carries only
+/// its own number, which is not the task, so it names none.
+fn dispatch_item(payload: &Value) -> Option<u64> {
+    let number = |pointer: &str| {
+        payload
+            .pointer(pointer)
+            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
+    };
+    number("/inputs/item").or_else(|| {
+        let event = text(payload, "/inputs/event")?;
+        matches!(event, "issues" | "issue_comment")
+            .then(|| number("/inputs/number"))
+            .flatten()
+    })
 }
 
 fn marked(body: &str) -> Option<u64> {
@@ -191,6 +208,20 @@ mod tests {
             &json!({ "inputs": { "item": "12" }, "sender": { "login": "x" } }),
         );
         assert_eq!(seen.item(), Some(12));
+    }
+
+    #[test]
+    fn a_forwarded_issue_event_names_its_task_by_number_and_a_pull_request_names_none() {
+        let issue = read(
+            "workflow_dispatch",
+            &json!({ "inputs": { "repository": "a/b", "number": "9", "event": "issues" } }),
+        );
+        assert_eq!(issue.item(), Some(9));
+        let pull = read(
+            "workflow_dispatch",
+            &json!({ "inputs": { "repository": "a/b", "number": "9", "event": "pull_request" } }),
+        );
+        assert_eq!(pull.item(), None);
     }
 
     #[test]
