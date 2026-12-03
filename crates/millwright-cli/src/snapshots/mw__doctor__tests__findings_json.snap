@@ -124,6 +124,16 @@ expression: pretty
       "rule": null,
       "status": "ok",
       "summary": "app millwright-factory (id 912345) is set and its key is stored"
+    },
+    {
+      "fix": [
+        "run `MW_CURSOR_API_KEY=<key> mw doctor` to check the key and the model"
+      ],
+      "id": "agent.key",
+      "notes": [],
+      "rule": null,
+      "status": "skip",
+      "summary": "builder: the Cursor key `MW_CURSOR_API_KEY` is not in this environment, so it was not tried"
     }
   ],
   "failures": 1,
@@ -131,6 +141,6 @@ expression: pretty
   "ok": 5,
   "repository": "acme/web",
   "schema": "mw.doctor/v1",
-  "skipped": 2,
+  "skipped": 3,
   "warnings": 5
 }

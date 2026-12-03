@@ -32,6 +32,7 @@ use crate::validate;
 
 mod app;
 mod local;
+mod vendor;
 
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
 const INVALID_DIRECTORY: u8 = 3;
@@ -130,6 +131,9 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         )
     };
     checks.extend(remote);
+    if !global.offline {
+        checks.extend(vendor::checks(&resolved, deps));
+    }
     let exit = exit_code(&checks, exit);
     let repository = repo.as_ref().map(ToString::to_string);
     finish(checks, repository.as_deref(), exit, global, output)
