@@ -219,6 +219,7 @@ pub(super) fn pull_json(pull: &FakePull) -> Value {
         "number": pull.number,
         "html_url": format!("https://github.example/pull/{}", pull.number),
         "title": pull.title,
+        "body": pull.body,
         "state": state_name(pull.state),
         "merged": pull.state == FakePullState::Merged,
         "draft": pull.draft,

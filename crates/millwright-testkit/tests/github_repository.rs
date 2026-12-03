@@ -181,7 +181,7 @@ fn a_pull_request_that_was_merged_leaves_the_branch_free_for_a_new_one() {
     let (fake, github) = setup();
     fake.put_branch("mw/7-fix");
     let first = run(github.open_pr(&cx(), &request("mw/7-fix"))).expect("opened");
-    fake.merge_pull(1);
+    fake.close_pull(1, true);
     let second = run(github.open_pr(&cx(), &request("mw/7-fix"))).expect("opened again");
     assert_ne!(first, second);
 }
@@ -225,7 +225,7 @@ fn a_pull_request_reads_back_its_branch_its_state_and_its_reviews() {
         ]
     );
 
-    fake.merge_pull(1);
+    fake.close_pull(1, true);
     assert_eq!(
         run(github.pr(&cx(), &pr)).expect("read").state,
         PrState::Merged
@@ -236,7 +236,7 @@ fn a_pull_request_reads_back_its_branch_its_state_and_its_reviews() {
 fn a_pull_request_closed_without_a_merge_reads_as_closed() {
     let (fake, github) = setup();
     fixtures(&fake);
-    fake.close_pull(1);
+    fake.close_pull(1, false);
     let closed = run(github.pr(&cx(), &PrRef::new("#1"))).expect("read");
     assert_eq!(closed.state, PrState::Closed);
     assert_eq!(fake.pulls()[0].state, FakePullState::Closed);
