@@ -639,6 +639,12 @@ impl CoordinationProvider for GitHubIssues {
     }
 }
 
+impl crate::outputs::Comments for GitHubIssues {
+    async fn comment(&self, cx: &RunCx, id: &TaskId, text: &str) -> Result<(), ProviderError> {
+        self.reply(cx, id, text).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

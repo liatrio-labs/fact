@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use crate::guard::Touch;
 use crate::limits::Seconds;
 use crate::phase::Phase;
 use crate::record::{Approval, Pause, TaskRecord};
@@ -153,6 +154,10 @@ pub enum Incoming {
         factory: bool,
         stage: Option<String>,
     },
+    /// A pull request of the task changes the factory: what its diff touches.
+    Guard {
+        touch: Touch,
+    },
     PrMerged,
     PrClosed,
     PrReview {
@@ -191,6 +196,8 @@ pub struct Decision {
     pub retrigger: bool,
     /// The marker must be put back to what the record says.
     pub revert_marker: bool,
+    /// A comment to post on the pull request that caused the decision.
+    pub pull_reply: Option<String>,
     /// A command that a stage trigger may name.
     pub command: Option<String>,
     /// Why nothing changed, for the log.
@@ -244,6 +251,7 @@ pub fn decide(record: Option<&TaskRecord>, incoming: &Incoming, cx: &Context<'_>
         }
         (Some(record), Incoming::PrMerged) => pull_request(record, cx, true),
         (Some(record), Incoming::PrClosed) => pull_request(record, cx, false),
+        (Some(record), Incoming::Guard { touch }) => guard(record, touch, cx),
         (Some(record), Incoming::PrReview { by, review }) => on_review(record, by, *review, cx),
     }
 }
@@ -543,6 +551,33 @@ fn pause(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
             reason: format!("paused by @{}", by.login),
             resume_role: Permission::Write.to_string(),
         });
+    }
+    decision
+}
+
+/// A diff that changes the factory stops a task that is running or waiting. A task that is
+/// already paused, or has ended, stays as it is.
+fn guard(record: &TaskRecord, touch: &Touch, cx: &Context<'_>) -> Decision {
+    if touch.is_empty() {
+        return Decision::ignore("the change leaves the factory alone");
+    }
+    let factory = Person {
+        login: String::new(),
+        permission: Permission::Admin,
+        approver: false,
+    };
+    let mut decision = move_task(
+        record,
+        &factory,
+        cx,
+        TaskEvent::Pause,
+        "pause (factory change)",
+    );
+    if let Some(next) = decision.record.as_mut() {
+        next.pause = Some(touch.pause());
+        let message = touch.message();
+        decision.replies.push(message.clone());
+        decision.pull_reply = Some(message);
     }
     decision
 }

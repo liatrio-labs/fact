@@ -84,6 +84,7 @@ struct State {
     org_owner: bool,
     action_refs: BTreeMap<String, String>,
     pulls: Vec<FakePull>,
+    pull_files: BTreeMap<u64, Vec<String>>,
     secrets: Store,
     app: AppStore,
     issues: IssueStore,
@@ -194,6 +195,26 @@ impl FakeGitHub {
                 .and_then(|commit| commit.parent.clone());
         }
         count
+    }
+
+    /// Names the files that pull request `number` changes.
+    pub fn put_pull_files(&self, number: u64, paths: &[&str]) {
+        self.lock().pull_files.insert(
+            number,
+            paths.iter().map(|path| (*path).to_owned()).collect(),
+        );
+    }
+
+    /// Makes `reference` (a commit or tree sha) a snapshot of the repository that holds `files`.
+    pub fn put_snapshot(&self, reference: &str, files: &[(&str, &str)]) {
+        let mut state = self.lock();
+        let mut entries = Vec::new();
+        for (path, text) in files {
+            let blob = state.sha();
+            state.blobs.insert(blob.clone(), (*text).to_owned());
+            entries.push(((*path).to_owned(), blob));
+        }
+        state.trees.insert(reference.to_owned(), entries);
     }
 
     /// The pull requests that clients opened.
@@ -641,6 +662,9 @@ fn route(
             one_label(state, method, &decode(&other["/labels/".len()..]), body)
         }
         (Method::Get, other) if other.starts_with("/contents/") => not_found(),
+        (Method::Get, other) if other.starts_with("/pulls/") && other.ends_with("/files") => {
+            pull_files(state, other, query)
+        }
         (Method::Get, "/pulls") => open_pulls(state, query),
         (_, other) if other.starts_with("/issues/") || other.starts_with("/collaborators/") => {
             state
@@ -659,6 +683,34 @@ fn route(
             .unwrap_or_else(not_found),
         _ => git(state, method, rest, body),
     }
+}
+
+/// The changed files of a pull request, a page at a time as the real API lists them.
+fn pull_files(state: &State, path: &str, query: &str) -> HttpResponse {
+    let number: u64 = path
+        .trim_start_matches("/pulls/")
+        .trim_end_matches("/files")
+        .parse()
+        .unwrap_or(0);
+    let value = |key: &str, default: usize| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+            .and_then(|found| found.parse().ok())
+            .unwrap_or(default)
+    };
+    let per_page = value("per_page", 30).max(1);
+    let page = value("page", 1).max(1);
+    let files: Vec<Value> = state
+        .pull_files
+        .get(&number)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .skip((page - 1) * per_page)
+        .take(per_page)
+        .map(|name| json!({ "filename": name, "status": "modified" }))
+        .collect();
+    reply(200, &Value::Array(files))
 }
 
 /// The pull requests whose branch is the one in `head=<owner>:<branch>`.

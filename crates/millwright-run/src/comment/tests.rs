@@ -117,3 +117,47 @@ proptest! {
         prop_assert_eq!(parse(&body), Ok(Some(record)));
     }
 }
+
+#[test]
+fn the_status_comment_shows_applied_staged_and_rejected_writes() {
+    use crate::outputs::{self, Item, Kind, Policy, PullPolicy, Rule};
+
+    let rule = |kind, max, labels: &[&str], staged| Rule {
+        kind,
+        max,
+        labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        staged,
+    };
+    let policy = Policy::new(
+        vec![
+            rule(Kind::Comment, 1, &[], false),
+            rule(Kind::AddLabels, 1, &["needs-tests"], true),
+            rule(Kind::OpenPr, 1, &["mw"], false),
+        ],
+        Some(PullPolicy {
+            labels: vec!["mw".to_owned()],
+            draft: true,
+            branch: "mw/{item.key}-{item.slug}".to_owned(),
+        }),
+    );
+    let document = outputs::parse(
+        r#"{"outcome":"done","writes":[
+            {"kind":"comment","body":"Done."},
+            {"kind":"comment","body":"Again."},
+            {"kind":"add-labels","labels":["needs-tests"]},
+            {"kind":"add-labels","labels":["admin"]},
+            {"kind":"open-pr","title":"Add toggle","branch":"main"}]}"#,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let checked = outputs::check(
+        &policy,
+        &document,
+        &Item {
+            key: "38",
+            slug: "dark-mode",
+        },
+    );
+    let mut record = example();
+    record.current_mut().writes = checked.records(&[Some("2291".to_owned())]);
+    insta::assert_snapshot!(render(&record, &view()));
+}

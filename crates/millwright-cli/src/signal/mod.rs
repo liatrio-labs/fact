@@ -11,14 +11,18 @@ mod event;
 use std::io::Write;
 use std::path::Path;
 
+use millwright_adapters::diff;
+use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::block_on;
 use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::{
     Actor, Comment, CoordinationProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus,
     TaskId, TaskRecord, Trust,
 };
-use millwright_config::plan::{AgentShape, FactoryShape, GateShape};
+use millwright_config::SourceFile;
+use millwright_config::plan::{AgentShape, FactoryShape, GateShape, authority_changes};
 use millwright_diag::{Diagnostic, codes};
+use millwright_run::guard::{Touch, factory_paths};
 use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, intake};
 use millwright_run::{
     Context, Gate, Incoming, Permission, Person, Review, Status, WaitFor, decide,
@@ -30,6 +34,7 @@ use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
 use crate::plan;
 use crate::policy::home_repo;
+use crate::workflows::{root_of, within};
 use event::{Kind, Seen};
 
 const USAGE: u8 = 2;
@@ -101,8 +106,13 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
                 .with_prefix(&shape.label_prefix)
                 .with_intake_label(&shape.intake_label)
                 .with_flow(flow(shape));
+        let dir = std::fs::canonicalize(&found.dir).unwrap_or_else(|_| found.dir.clone());
         let facts = Facts {
             adapter: &adapter,
+            client: &client.client,
+            owner: repo.owner(),
+            name: repo.name(),
+            directory: within(&root_of(&dir), &dir),
             shape,
             login: &login,
             repository: format!("{repo}"),
@@ -213,6 +223,10 @@ fn flow(shape: &FactoryShape) -> Vec<(String, String)> {
 
 struct Facts<'a> {
     adapter: &'a GitHubIssues,
+    client: &'a GitHubClient,
+    owner: &'a str,
+    name: &'a str,
+    directory: String,
     shape: &'a FactoryShape,
     login: &'a str,
     repository: String,
@@ -233,7 +247,8 @@ struct Outcome {
 
 async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, ProviderError> {
     let cx = RunCx::factory();
-    if seen.sender == facts.login {
+    let own_change = seen.sender == facts.login && !matches!(seen.kind, Kind::PullChanged { .. });
+    if own_change {
         return Ok(Outcome {
             ignored: Some("the factory's own change".to_owned()),
             ..Outcome::default()
@@ -280,13 +295,14 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
     if facts.dry_run {
         return Ok(outcome);
     }
-    apply(facts, id, &decision, shown, &mut outcome).await?;
+    apply(facts, id, seen, &decision, shown, &mut outcome).await?;
     Ok(outcome)
 }
 
 async fn apply(
     facts: &Facts<'_>,
     id: &TaskId,
+    seen: &Seen,
     decision: &millwright_run::Decision,
     shown: Option<&TaskRecord>,
     outcome: &mut Outcome,
@@ -306,6 +322,11 @@ async fn apply(
     };
     for reply in &decision.replies {
         adapter.reply(&cx, id, reply).await?;
+    }
+    if let (Some(text), Some(number)) = (&decision.pull_reply, seen.pull_number) {
+        adapter
+            .reply(&cx, &TaskId::new(number.to_string()), text)
+            .await?;
     }
     if decision.retrigger && !moved {
         adapter.retrigger(&cx, id).await?;
@@ -455,6 +476,9 @@ async fn incoming(
                 body: body.clone(),
             })
         }
+        Kind::PullChanged { number, base, head } => Some(Incoming::Guard {
+            touch: pull_touch(facts, *number, base, head).await?,
+        }),
         Kind::PullClosed { merged: true } => Some(Incoming::PrMerged),
         Kind::PullClosed { merged: false } => Some(Incoming::PrClosed),
         Kind::Review { reviewer, state } => {
@@ -470,6 +494,75 @@ async fn incoming(
         }
         _ => None,
     })
+}
+
+/// What a pull request changes in the factory: the paths it touches below the workflows and the
+/// factory directory, and the authority keys of the agent files it changes. A list GitHub cut
+/// short, or files that do not read as a factory, leave the keys unnamed but still stop the task,
+/// because the paths alone are enough to pause.
+async fn pull_touch(
+    facts: &Facts<'_>,
+    number: u64,
+    base: &str,
+    head: &str,
+) -> Result<Touch, ProviderError> {
+    let failed = |error: millwright_adapters::github::GitHubError| ProviderError::Failed {
+        reason: error.to_string(),
+    };
+    let Some(changed) = diff::changed_paths(facts.client, facts.owner, facts.name, number)
+        .await
+        .map_err(failed)?
+    else {
+        return Ok(Touch {
+            paths: vec!["more files than GitHub lists for a pull request".to_owned()],
+            keys: Vec::new(),
+        });
+    };
+    let paths = factory_paths(changed.iter().map(String::as_str), &facts.directory);
+    if paths.is_empty() {
+        return Ok(Touch::default());
+    }
+    let in_factory_directory = paths.iter().any(|path| {
+        !path
+            .trim_start_matches("./")
+            .to_ascii_lowercase()
+            .starts_with(".github/workflows/")
+    });
+    if !in_factory_directory {
+        return Ok(Touch {
+            paths,
+            keys: Vec::new(),
+        });
+    }
+    let shape_at = |reference: &str| {
+        let reference = reference.to_owned();
+        async move {
+            let files = diff::factory_files(
+                facts.client,
+                facts.owner,
+                facts.name,
+                &reference,
+                &facts.directory,
+            )
+            .await
+            .map_err(failed)?;
+            Ok::<_, ProviderError>(files.and_then(|files| {
+                let sources: Vec<SourceFile> = files
+                    .into_iter()
+                    .map(|(path, text)| SourceFile { path, text })
+                    .collect();
+                millwright_config::resolve(&sources).shape
+            }))
+        }
+    };
+    let keys = match (shape_at(base).await?, shape_at(head).await?) {
+        (Some(before), Some(after)) => authority_changes(&before, &after)
+            .iter()
+            .map(Into::into)
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(Touch { paths, keys })
 }
 
 fn report<O: Write, E: Write>(

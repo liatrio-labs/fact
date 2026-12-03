@@ -471,3 +471,104 @@ fn the_login_of_the_factory_comes_from_the_app_name() {
         "github-actions[bot]"
     );
 }
+
+const AGENTS: &str = ".millwright/agents";
+const BASE: &str = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
+const HEAD: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+fn pull_changed(number: u64, by: &str) -> Value {
+    json!({ "action": "synchronize", "sender": { "login": by },
+            "pull_request": { "number": number, "head": { "ref": "mw/7-add-a-thing", "sha": HEAD },
+                              "base": { "sha": BASE }, "body": "Closes #7\n<!-- mw:item 7 -->" } })
+}
+
+fn factory_files() -> Vec<(String, String)> {
+    let dir = PathBuf::from(factory_path("factory")).join(AGENTS);
+    let mut files: Vec<(String, String)> = std::fs::read_dir(dir)
+        .expect("the agents directory")
+        .map(|entry| {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name().expect("a name").to_string_lossy();
+            (
+                format!("{AGENTS}/{name}"),
+                std::fs::read_to_string(&path).expect("an agent file"),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn snapshot(fake: &FakeGitHub, reference: &str, files: &[(String, String)]) {
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    fake.put_snapshot(reference, &borrowed);
+}
+
+#[test]
+fn a_pull_request_that_changes_an_authority_key_pauses_the_task_and_names_the_key() {
+    let fake = waiting_at_coder();
+    let base = factory_files();
+    let head: Vec<(String, String)> = base
+        .iter()
+        .map(|(path, text)| {
+            let text = if path.ends_with("coder.md") {
+                text.replace("budget: 8usd", "budget: 80usd")
+            } else {
+                text.clone()
+            };
+            (path.clone(), text)
+        })
+        .collect();
+    assert_ne!(base, head, "the fixture has the key the test changes");
+    snapshot(&fake, BASE, &base);
+    snapshot(&fake, HEAD, &head);
+    fake.put_issue(12, "Add a thing");
+    fake.put_pull_files(12, &["src/lib.rs", ".millwright/agents/coder.md"]);
+    let done = signal(&fake, "pull_request", &pull_changed(12, BOT), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("the record");
+    assert_eq!(record.status, Status::Paused);
+    let on_task = plain_replies(&fake).join("\n");
+    assert!(on_task.contains("limits.budget"), "{on_task}");
+    let on_pull: Vec<String> = fake
+        .issue_comments(12)
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    assert!(
+        on_pull.iter().any(|body| body.contains("limits.budget")),
+        "{on_pull:?}"
+    );
+}
+
+#[test]
+fn a_pull_request_that_leaves_the_factory_alone_changes_nothing() {
+    let fake = waiting_at_coder();
+    fake.put_pull_files(12, &["src/lib.rs", "README.md"]);
+    let writes = fake.writes();
+    let done = signal(&fake, "pull_request", &pull_changed(12, "alice"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(fake.writes(), writes);
+    assert_eq!(
+        record_of(&fake).map(|record| record.status),
+        Some(Status::Waiting)
+    );
+}
+
+#[test]
+fn a_pull_request_that_edits_a_workflow_pauses_the_task() {
+    let fake = waiting_at_coder();
+    fake.put_issue(12, "Add a thing");
+    fake.put_pull_files(12, &[".github/workflows/ci.yml"]);
+    let done = signal(&fake, "pull_request", &pull_changed(12, "alice"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        record_of(&fake).map(|record| record.status),
+        Some(Status::Paused)
+    );
+    let on_task = plain_replies(&fake).join("\n");
+    assert!(on_task.contains(".github/workflows/ci.yml"), "{on_task}");
+}

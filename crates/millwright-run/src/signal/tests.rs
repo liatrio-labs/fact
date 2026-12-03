@@ -582,3 +582,94 @@ fn nothing_changes_a_finished_task() {
         assert!(d.record.is_none());
     }
 }
+
+fn touch() -> crate::guard::Touch {
+    crate::guard::Touch {
+        paths: vec![".millwright/agents/coder.md".to_owned()],
+        keys: vec![crate::guard::KeyChange {
+            agent: "coder".to_owned(),
+            key: "outputs.open-pr.max".to_owned(),
+            before: Some("1".to_owned()),
+            after: Some("3".to_owned()),
+        }],
+    }
+}
+
+#[test]
+fn a_pull_request_that_changes_an_authority_key_pauses_the_task_and_names_the_key() {
+    let record = TaskRecord::new("acme", "acme/app#7", "coder");
+    let d = decide(
+        Some(&record),
+        &Incoming::Guard { touch: touch() },
+        &cx(None),
+    );
+    let next = d.record.expect("the task is paused");
+    assert_eq!(next.status, Status::Paused);
+    assert_eq!(
+        next.pause.as_ref().map(|p| p.resume_role.as_str()),
+        Some("maintain")
+    );
+    assert!(
+        d.replies[0].contains("outputs.open-pr.max"),
+        "{:?}",
+        d.replies
+    );
+    assert_eq!(d.pull_reply.as_deref(), Some(d.replies[0].as_str()));
+    assert!(!d.retrigger);
+}
+
+#[test]
+fn only_maintain_lifts_a_factory_pause() {
+    let record = TaskRecord::new("acme", "acme/app#7", "coder");
+    let paused = decide(
+        Some(&record),
+        &Incoming::Guard { touch: touch() },
+        &cx(None),
+    )
+    .record
+    .expect("paused");
+    let resume = |by: Person| {
+        decide(
+            Some(&paused),
+            &Incoming::Comment {
+                by,
+                trusted: true,
+                body: "/mw resume".to_owned(),
+            },
+            &cx(None),
+        )
+    };
+    let refused = resume(person("wendy", Permission::Write));
+    assert!(refused.record.is_none());
+    assert!(
+        refused.replies[0].contains("maintain"),
+        "{:?}",
+        refused.replies
+    );
+    let lifted = resume(person("mia", Permission::Maintain));
+    assert_eq!(lifted.record.expect("resumed").status, Status::Running);
+}
+
+#[test]
+fn a_task_that_is_already_paused_or_over_is_left_alone() {
+    for status in [Status::Paused, Status::Done, Status::Closed, Status::Failed] {
+        let mut record = TaskRecord::new("acme", "acme/app#7", "coder");
+        record.status = status;
+        let d = decide(
+            Some(&record),
+            &Incoming::Guard { touch: touch() },
+            &cx(None),
+        );
+        assert!(d.record.is_none(), "{status}");
+        assert!(d.pull_reply.is_none(), "{status}");
+    }
+}
+
+#[test]
+fn a_change_that_leaves_the_factory_alone_is_ignored() {
+    let record = TaskRecord::new("acme", "acme/app#7", "coder");
+    let empty = Incoming::Guard {
+        touch: crate::guard::Touch::default(),
+    };
+    assert!(decide(Some(&record), &empty, &cx(None)).record.is_none());
+}

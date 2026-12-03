@@ -48,7 +48,7 @@ impl Local {
 /// The repository root: the nearest directory above the factory directory that holds `.git`,
 /// because GitHub reads workflows only from the top of a repository. Without one, the default
 /// layout `<root>/.millwright/agents` gives the root, and any other directory stands for itself.
-fn root_of(dir: &Path) -> PathBuf {
+pub(crate) fn root_of(dir: &Path) -> PathBuf {
     if let Some(root) = dir
         .ancestors()
         .skip(1)
@@ -65,7 +65,7 @@ fn root_of(dir: &Path) -> PathBuf {
 }
 
 /// The directory from the repository root, with `/` between its parts.
-fn within(root: &Path, dir: &Path) -> String {
+pub(crate) fn within(root: &Path, dir: &Path) -> String {
     dir.strip_prefix(root)
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .ok()

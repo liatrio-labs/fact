@@ -7,7 +7,9 @@
 //! legal, and writes the result.
 
 pub mod comment;
+pub mod guard;
 pub mod limits;
+pub mod outputs;
 pub mod phase;
 pub mod record;
 pub mod signal;

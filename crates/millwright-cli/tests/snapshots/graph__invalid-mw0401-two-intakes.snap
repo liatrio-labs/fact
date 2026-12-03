@@ -89,7 +89,7 @@ error[MW0401]: `planner` is a second agent with `trigger: intake`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.23",
+  "mw_version": "0.0.24",
   "directory": ".millwright/agents",
   "stages": [
     {

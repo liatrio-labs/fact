@@ -372,6 +372,9 @@ pub struct NewPullRequest {
     pub base: String,
     /// The title.
     pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub draft: bool,
 }
 
 /// Where a pull request stands.
@@ -403,6 +406,7 @@ pub struct Review {
     pub author: Actor,
     /// Their verdict.
     pub verdict: Verdict,
+    pub body: String,
 }
 
 /// A pull request as the code host shows it.

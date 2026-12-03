@@ -111,6 +111,9 @@ fn status_and_detail(record: &TaskRecord, id: &str) -> (String, String) {
     )
 }
 
+/// The most rejected writes that one row of the status comment names.
+const MAX_REJECTED_SHOWN: usize = 3;
+
 fn detail(stage: &StageRecord) -> String {
     let mut parts = Vec::new();
     if let Some(approval) = &stage.approval_before {
@@ -124,19 +127,28 @@ fn detail(stage: &StageRecord) -> String {
     }
     let applied = stage.writes.iter().filter(|write| write.applied).count();
     let staged = stage.writes.iter().filter(|write| write.staged).count();
-    let rejected = stage
-        .writes
-        .iter()
-        .filter(|write| write.rejected.is_some())
-        .count();
-    for (count, word) in [
-        (applied, "applied"),
-        (staged, "staged"),
-        (rejected, "rejected"),
-    ] {
+    for (count, word) in [(applied, "applied"), (staged, "staged")] {
         if count > 0 {
             parts.push(format!("{count} {word}"));
         }
+    }
+    let rejected: Vec<&crate::record::WriteRecord> = stage
+        .writes
+        .iter()
+        .filter(|write| write.rejected.is_some())
+        .collect();
+    for write in rejected.iter().take(MAX_REJECTED_SHOWN) {
+        parts.push(format!(
+            "rejected {}: {}",
+            write.kind,
+            write.rejected.as_deref().unwrap_or_default()
+        ));
+    }
+    if rejected.len() > MAX_REJECTED_SHOWN {
+        parts.push(format!(
+            "{} more rejected",
+            rejected.len() - MAX_REJECTED_SHOWN
+        ));
     }
     if let Some(cost) = stage.cost_usd {
         parts.push(format!("${cost:.2}"));

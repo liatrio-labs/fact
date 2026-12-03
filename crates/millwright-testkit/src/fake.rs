@@ -392,6 +392,7 @@ impl CoordinationProvider for FakeCoordination {
 struct RepositoryState {
     branches: BTreeSet<String>,
     pull_requests: BTreeMap<PrRef, PullRequest>,
+    opened: Vec<NewPullRequest>,
 }
 
 /// A fake for the `repository` kind: a code host with the branches `main`, `mw/1-fix`, and `mw/2-new`, and the open pull request `pr-1` on `mw/1-fix`.
@@ -422,12 +423,19 @@ impl FakeRepository {
                     reviews: Vec::new(),
                 },
             )]),
+            opened: Vec::new(),
         };
         Self {
             caps,
             resources: ResourceStore::new(&["ruleset/mw-branches"]),
             state: Mutex::new(state),
         }
+    }
+
+    /// The pull requests that `open_pr` opened, as it was asked, oldest first.
+    #[must_use]
+    pub fn opened(&self) -> Vec<NewPullRequest> {
+        locked(&self.state).opened.clone()
     }
 
     /// The facts the repository suite needs about this fake.
@@ -494,6 +502,7 @@ impl RepositoryProvider for FakeRepository {
             return Ok(existing.clone());
         }
         let reference = PrRef::new(format!("pr-{}", state.pull_requests.len() + 1));
+        state.opened.push(pr.clone());
         state.pull_requests.insert(
             reference.clone(),
             PullRequest {

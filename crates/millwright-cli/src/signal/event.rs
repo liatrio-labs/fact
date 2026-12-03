@@ -11,9 +11,22 @@ use serde_json::Value;
 pub(crate) enum Kind {
     Labeled(String),
     Unlabeled(String),
-    Comment { author: String, body: String },
-    PullClosed { merged: bool },
-    Review { reviewer: String, state: String },
+    Comment {
+        author: String,
+        body: String,
+    },
+    PullClosed {
+        merged: bool,
+    },
+    PullChanged {
+        number: u64,
+        base: String,
+        head: String,
+    },
+    Review {
+        reviewer: String,
+        state: String,
+    },
     Other,
 }
 
@@ -27,6 +40,8 @@ pub(crate) struct Seen {
     issue: Option<u64>,
     /// The head branch and the body, when the event is about a pull request.
     pull: Option<(String, String)>,
+    /// The number of the pull request, when the event is about one.
+    pub(crate) pull_number: Option<u64>,
     /// The task a forwarded event names.
     dispatched: Option<u64>,
 }
@@ -48,6 +63,9 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
             text(pull, "/body").unwrap_or_default().to_owned(),
         )
     });
+    let pull_number = payload
+        .pointer("/pull_request/number")
+        .and_then(Value::as_u64);
     let label = text(payload, "/label/name").map(str::to_owned);
     let kind = match (name, action) {
         ("issues", "labeled") => label.map_or(Kind::Other, Kind::Labeled),
@@ -58,6 +76,17 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
                     .unwrap_or_default()
                     .to_owned(),
                 body: text(payload, "/comment/body")
+                    .unwrap_or_default()
+                    .to_owned(),
+            }
+        }
+        ("pull_request", "opened" | "reopened" | "synchronize" | "ready_for_review") => {
+            Kind::PullChanged {
+                number: pull_number.unwrap_or_default(),
+                base: text(payload, "/pull_request/base/sha")
+                    .unwrap_or_default()
+                    .to_owned(),
+                head: text(payload, "/pull_request/head/sha")
                     .unwrap_or_default()
                     .to_owned(),
             }
@@ -86,6 +115,7 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
         sender,
         issue,
         pull,
+        pull_number,
         dispatched,
     }
 }
