@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::factory::FactoryFile;
-use crate::grammar::parse_duration;
+use crate::grammar::{Amount, parse_amount, parse_duration};
 use crate::graph::{Edge, Graph, State};
 use crate::identity::{IdentityShape, Needs, identity};
 use crate::inherit::{EffectiveAgent, Origin, Plain, Setting, Value};
@@ -239,6 +239,12 @@ pub struct FactoryShape {
     pub max_items_in_flight: Option<u64>,
     /// `limits.max-runs-per-item`: agent runs for one task, or `None` for no limit.
     pub max_runs_per_item: Option<u64>,
+    /// `limits.max-runs-per-day`: agent runs across the factory in 24 hours, or `None` for no
+    /// limit.
+    pub max_runs_per_day: Option<u64>,
+    /// `limits.budget-per-day`: reported spend across the factory in 24 hours, or `None` for no
+    /// limit.
+    pub budget_per_day: Option<Amount>,
     /// `events.runner`: the `runs-on` labels of generated jobs.
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
@@ -352,6 +358,8 @@ pub fn shape(
             .collect(),
         max_items_in_flight: max_items_in_flight(entries),
         max_runs_per_item: max_runs_per_item(entries),
+        max_runs_per_day: Some(max_runs_per_day(entries)),
+        budget_per_day: budget_per_day(entries),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
@@ -734,6 +742,20 @@ fn max_runs_per_item(entries: &[Entry]) -> Option<u64> {
     }
     let number = number_in(entries, &["limits", "max-runs-per-item"]);
     Some(number.unwrap_or(DEFAULT_MAX_RUNS_PER_ITEM))
+}
+
+const DEFAULT_MAX_RUNS_PER_DAY: u64 = 50;
+
+/// `limits.max-runs-per-day`: the built-in 50 when unset.
+fn max_runs_per_day(entries: &[Entry]) -> u64 {
+    number_in(entries, &["limits", "max-runs-per-day"]).unwrap_or(DEFAULT_MAX_RUNS_PER_DAY)
+}
+
+/// `limits.budget-per-day`: no limit when unset or `none`. A text that is not an amount is a
+/// finding of `mw validate`, so it reads as no limit here.
+fn budget_per_day(entries: &[Entry]) -> Option<Amount> {
+    let text = text_in(entries, &["limits", "budget-per-day"])?;
+    parse_amount(&text).ok()
 }
 
 fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
@@ -1457,6 +1479,25 @@ mod tests {
             ("reviewer.md", REVIEWER),
         ]);
         assert_eq!(shape.max_runs_per_item, Some(10));
+    }
+
+    #[test]
+    fn factory_day_limits_default_to_fifty_runs_and_no_budget() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.max_runs_per_day, Some(50));
+        assert_eq!(shape.budget_per_day, None);
+    }
+
+    #[test]
+    fn the_factory_file_sets_the_day_limits() {
+        let factory = "---\nversion: 1\nname: acme\nlimits:\n  max-runs-per-day: 8\n  budget-per-day: 12usd\n---\nShared.\n";
+        let shape = shape_of(&[("_factory.md", factory), ("planner.md", PLANNER)]);
+        assert_eq!(shape.max_runs_per_day, Some(8));
+        assert_eq!(shape.budget_per_day, Some(Amount::from_cents(1200)));
     }
 
     #[test]
