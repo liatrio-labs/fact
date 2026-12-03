@@ -922,8 +922,11 @@ impl Session<'_> {
             repo.name(),
             &branch,
             files,
-            title,
-            &body,
+            pull::Proposal {
+                title,
+                body: &body,
+                draft: false,
+            },
         ));
         match opened {
             Ok(Ok(opened)) if opened.already_open => {

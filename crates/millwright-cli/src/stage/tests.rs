@@ -929,6 +929,40 @@ Review.
 }
 
 #[test]
+fn an_open_pr_with_files_opens_a_draft_when_the_output_says_draft() {
+    let root = finish_fixture_factory();
+    let coder = root.join(".millwright/agents/coder.md");
+    let text = fs::read_to_string(&coder).expect("coder");
+    let drafted = text.replace(
+        "  open-pr:\n    max: 1\n",
+        "  open-pr:\n    max: 1\n    draft: true\n",
+    );
+    assert_ne!(drafted, text);
+    fs::write(&coder, drafted).expect("coder");
+
+    let fake = tasks::repository();
+    tasks::seed(
+        &fake,
+        &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+    );
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[],
+        1_796_172_000,
+    );
+    let res = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "finish"],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    let pulls = fake.pulls();
+    assert_eq!(pulls.len(), 1);
+    assert!(pulls[0].draft, "{pulls:?}");
+}
+
+#[test]
 fn finish_applies_allowed_outputs_rejects_disallowed_and_advances_stage() {
     let root = finish_fixture_factory();
 
