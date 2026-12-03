@@ -213,6 +213,8 @@ pub struct FactoryNeeds {
     pub directory: String,
     /// The agents, in file name order.
     pub agents: Vec<AgentNeeds>,
+    /// Token-only mode: pull requests are opened with the job's own `GITHUB_TOKEN`.
+    pub token_only: bool,
 }
 
 /// The check on the limits of every agent. It needs no remote system. `mw validate` already
@@ -286,6 +288,7 @@ mod tests {
         FactoryNeeds {
             directory: ".millwright/agents".to_owned(),
             agents,
+            token_only: false,
         }
     }
 

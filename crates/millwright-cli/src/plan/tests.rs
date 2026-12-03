@@ -745,3 +745,60 @@ rules:
         );
     }
 }
+
+mod pull_request_setting {
+    use super::*;
+
+    fn against(github: &FakeGitHub, factory: &str, args: &[&str]) -> (u8, String, String) {
+        github.put_secret("MW_ANTHROPIC_API_KEY", "a value");
+        let transport = Arc::new(github.clone()) as Arc<dyn HttpTransport>;
+        plan(args, factory, &crate::testing::deps(true, Some(transport)))
+    }
+
+    #[test]
+    fn a_token_only_factory_that_opens_pull_requests_needs_the_setting_on() {
+        let github = FakeGitHub::new("acme", "web");
+        let (code, out, _) = against(&github, "token-only", &["--exit-code"]);
+        assert_eq!(code, 8, "{out}");
+        assert!(out.contains("manual setting create-pull-requests"), "{out}");
+        assert!(
+            out.contains("turn on \"Allow GitHub Actions to create and approve pull requests\""),
+            "{out}"
+        );
+        assert!(
+            out.contains("https://github.com/acme/web/settings/actions"),
+            "{out}"
+        );
+        insta::assert_snapshot!("token_only_setting_off", out);
+    }
+
+    #[test]
+    fn the_json_plan_marks_the_setting_as_a_manual_change() {
+        let github = FakeGitHub::new("acme", "web");
+        let (_, out, _) = against(&github, "token-only", &["--format", "json"]);
+        let document: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
+        let change = document["changes"]
+            .as_array()
+            .expect("changes")
+            .iter()
+            .find(|change| change["address"] == "github-actions.setting.create-pull-requests")
+            .expect("the setting is a change");
+        assert_eq!(change["action"], "manual");
+    }
+
+    #[test]
+    fn the_setting_being_on_leaves_no_row() {
+        let github = FakeGitHub::new("acme", "web");
+        github.set_pull_request_creation(true);
+        let (_, out, _) = against(&github, "token-only", &[]);
+        assert!(!out.contains("create-pull-requests"), "{out}");
+        assert!(!out.contains("Allow GitHub Actions"), "{out}");
+    }
+
+    #[test]
+    fn a_factory_with_an_app_does_not_read_the_setting() {
+        let github = repo();
+        let (_, out, _) = against(&github, "factory", &[]);
+        assert!(!out.contains("create-pull-requests"), "{out}");
+    }
+}

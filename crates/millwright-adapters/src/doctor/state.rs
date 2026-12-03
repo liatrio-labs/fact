@@ -231,6 +231,24 @@ async fn actions_settings(
     }
 }
 
+/// Whether "Allow GitHub Actions to create and approve pull requests" is on. One `GET`.
+pub async fn can_create_pull_requests(
+    client: &GitHubClient,
+    owner: &str,
+    name: &str,
+) -> Probe<bool> {
+    let workflow: Fetched<RawWorkflow> = fetch(
+        client,
+        &format!("/repos/{owner}/{name}/actions/permissions/workflow"),
+    )
+    .await;
+    match workflow {
+        Fetched::Body(workflow) => Probe::Found(workflow.can_approve_pull_request_reviews),
+        Fetched::Failed(reason) => Probe::Unavailable(reason),
+        Fetched::Missing(message) => Probe::Unavailable(format!("GitHub answered 404: {message}")),
+    }
+}
+
 #[derive(Deserialize)]
 struct RawBranchRule {
     #[serde(rename = "type")]

@@ -1,0 +1,46 @@
+---
+source: crates/millwright-cli/src/plan/tests.rs
+expression: out
+---
+Flow:  intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done
+
+Authority (new factory: what each agent may write and spend)
+  planner   writes  comment ≤1
+            limits  30m · 50 turns · 5usd · cooldown 1m
+  coder     writes  open-pr ≤1 [mw, draft] · comment ≤1
+            limits  45m · 60 turns · 8usd · cooldown 5m
+            gates   approval before by @acme/web-maintainers
+  reviewer  writes  review ≤1 · comment ≤2
+            limits  20m · 40 turns · 5usd · cooldown 1m
+            gates   approval after: pull request merged
+
+mw will make these changes to acme/web:
+
+  Labels
+  + create   label factory
+  + create   label mw:stage:planner         #5319E7
+  + create   label mw:stage:coder           #1D76DB
+  + create   label mw:stage:reviewer        #FBCA04
+  + create   label mw:stage:queued          #C5DEF5
+  + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
+  + create   label mw                       (coder: open-pr labels)
+  ! manual setting create-pull-requests (Actions cannot create pull requests, and an agent of this
+    factory opens them with GITHUB_TOKEN)
+               turn on "Allow GitHub Actions to create and approve pull requests":
+                 https://github.com/acme/web/settings/actions
+
+  Workflows (written to your working tree; commit and merge them to take effect)
+  + create   workflow mw-signal           (.github/workflows/mw-signal.yml)
+  + create   workflow mw-stage-planner    (.github/workflows/mw-stage-planner.yml)
+  + create   workflow mw-stage-coder      (.github/workflows/mw-stage-coder.yml)
+  + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
+  + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
+
+  Files (written to your working tree; commit them with the workflows)
+  + create   .millwright/agents/millwright.lock
+
+Plan: 17 to create, 0 to change, 0 to delete.
+Blocked: 1 cannot be planned. turn on "Allow GitHub Actions to create and approve pull requests":
+  https://github.com/acme/web/settings/actions
+
+Next: mw apply

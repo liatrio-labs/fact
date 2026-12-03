@@ -316,7 +316,13 @@ impl Session<'_> {
     ) -> Result<Remote, u8> {
         let started = Instant::now();
         let app_check = plan::app_check(self.shape, self.deps);
-        let remote = plan::read_remote(&client.client, self.repo, false, app_check.as_ref());
+        let remote = plan::read_remote(
+            &client.client,
+            self.repo,
+            false,
+            app_check.as_ref(),
+            plan::needs_pull_request_setting(self.shape),
+        );
         for line in client.traces() {
             output.hint(&line);
         }
