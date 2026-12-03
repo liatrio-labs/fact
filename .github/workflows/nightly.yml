@@ -1,0 +1,153 @@
+name: nightly
+
+# The checks that are too slow or too wide for a pull request (docs/specs/0009-testing-and-evals.md,
+# "Cadence"). The sandbox jobs need credentials that exist only in the protected `sandbox`
+# environment and run only from the default branch; everywhere else they are skipped and say so.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  # A change to this workflow or its scripts runs the jobs that need no credentials, so the
+  # change shows green before it merges.
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
+      - .github/scripts/**
+
+permissions: {}
+
+concurrency:
+  group: nightly-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  SANDBOX_ORG: liatrio-labs
+
+jobs:
+  audit:
+    name: cargo-audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  properties:
+    name: property tests (more cases)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PROPTEST_CASES: "4096"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Every test, not only the property tests: a property test that a test file does not
+      # configure itself takes its case count from PROPTEST_CASES.
+      - run: cargo test --workspace --locked
+
+  sweeper-test:
+    name: sandbox sweeper script
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/test-sweep-sandbox.sh
+
+  sandbox:
+    name: sandbox integration
+    # Credentials exist only in the `sandbox` environment, which only the default branch may
+    # use, and never for a pull request.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [audit, properties, sweeper-test]
+    runs-on: ubuntu-latest
+    environment: sandbox
+    permissions:
+      contents: read
+    env:
+      SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+    steps:
+      - id: credentials
+        run: |
+          if [[ -n "${SANDBOX_TOKEN}" ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::MW_SANDBOX_TOKEN is not set in the sandbox environment, so the sandbox integration tests were skipped."
+            echo "Sandbox integration skipped: MW_SANDBOX_TOKEN is not set in the \`sandbox\` environment." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.credentials.outputs.present == 'true'
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.credentials.outputs.present == 'true'
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.credentials.outputs.present == 'true'
+      - name: Create the throwaway repository
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+        run: |
+          set -euo pipefail
+          repository="${SANDBOX_ORG}/mw-sandbox-${GITHUB_RUN_ID}"
+          gh repo create "${repository}" --private --add-readme
+          echo "MW_SANDBOX_REPO=${repository}" >> "${GITHUB_ENV}"
+      - name: Apply against the sandbox
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+        run: cargo test -p millwright-testkit --test sandbox_apply --locked -- --ignored --nocapture
+      - name: Delete the throwaway repository
+        if: always() && steps.credentials.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+        run: |
+          if [[ -n "${MW_SANDBOX_REPO:-}" ]]; then
+            gh repo delete "${MW_SANDBOX_REPO}" --yes
+          fi
+
+  sweep:
+    name: sweep stale sandbox repositories
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    # Runs even when the tests failed: a run that died is the reason to sweep.
+    needs: [sandbox]
+    runs-on: ubuntu-latest
+    environment: sandbox
+    permissions:
+      contents: read
+    env:
+      SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Delete sandbox repositories older than a day
+        env:
+          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+        run: |
+          if [[ -z "${SANDBOX_TOKEN}" ]]; then
+            echo "::notice::MW_SANDBOX_TOKEN is not set in the sandbox environment, so nothing was swept."
+            exit 0
+          fi
+          .github/scripts/sweep-sandbox.sh "${SANDBOX_ORG}" 24

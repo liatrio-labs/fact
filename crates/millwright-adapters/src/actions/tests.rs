@@ -3,7 +3,7 @@ use super::*;
 fn spec() -> FactorySpec {
     FactorySpec {
         name: "acme-web".to_owned(),
-        mw_version: "0.0.18".to_owned(),
+        mw_version: "0.0.19".to_owned(),
         runner: vec!["ubuntu-latest".to_owned()],
         reconcile_every_minutes: Some(30),
         digest: "sha256:aa".to_owned(),

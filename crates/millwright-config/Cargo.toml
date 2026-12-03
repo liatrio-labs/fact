@@ -11,7 +11,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-millwright-diag = { version = "0.0.18", path = "../millwright-diag" }
+millwright-diag = { version = "0.0.19", path = "../millwright-diag" }
 minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "macros", "serde", "unstable_machinery"] }
 schemars = "1.2.3"
 semver = "1.0.28"

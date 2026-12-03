@@ -180,9 +180,25 @@ Added with the slice that needs them:
 | Schema golden files | Schema generation |
 | `actionlint` and `zizmor` on repository workflows | Release pipeline (PR 1); extended to generated workflows with the GitHub Actions generator |
 | gitleaks | First recorded cassette |
-| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 35, after the first adapters that talk to real services |
+| Nightly workflow: audit, sandbox, end-to-end, small evals | Roadmap slice 35, after the first adapters that talk to real services; built in part, see below |
 | Release workflow (5-target matrix, SHA-256 checksums, `git-cliff` changelog, Sigstore attestations) | Release pipeline (before slice 1) |
 | External link check (lychee online, weekly) | When the docs stabilize |
+
+### Nightly workflow (slice 35, in part)
+
+`.github/workflows/nightly.yml` runs on a schedule, on demand, and on a pull request that changes the workflow or `.github/scripts/`. It has these jobs:
+
+| Job | Does | Runs on |
+| --- | --- | --- |
+| `audit` | `cargo audit` against the current advisory database | every trigger |
+| `properties` | the whole test suite with `PROPTEST_CASES=4096` | every trigger |
+| `sweeper-test` | `.github/scripts/test-sweep-sandbox.sh`: the sweeper against a stub `gh` (also run by `ci.yml`) | every trigger |
+| `sandbox` | creates `liatrio-labs/mw-sandbox-<run id>`, runs `sandbox_apply` (`--ignored`) against it, deletes it | the default branch only, in the protected `sandbox` environment |
+| `sweep` | `.github/scripts/sweep-sandbox.sh liatrio-labs 24` deletes `mw-sandbox-<id>` repositories older than a day, even when the tests failed | the default branch only |
+
+The sandbox jobs need the secret `MW_SANDBOX_TOKEN` in the `sandbox` environment. Without it they report a notice and a line in the job summary, and pass: a missing credential is not a green sandbox test. The sweeper deletes only names that are exactly `mw-sandbox-` and a run id (digits), so `mw-sandbox-production` is never touched.
+
+Not built yet, because what they test does not exist: the re-record check (there is no command that re-records a cassette), the end-to-end run in a throwaway repository (it needs the run-time slices), the small eval corpus (it needs the harness, slice 36), and the report of how old the sandbox credentials are.
 
 ## Open questions
 
