@@ -204,7 +204,8 @@ fn the_defaults_write_the_recommended_pipeline() {
     ] {
         assert!(ran.output.contains(shown), "{shown}\n{}", ran.output);
     }
-    assert!(dir.join(".millwright/agents/planner.md").exists());
+    let planner = fs::read_to_string(dir.join(".millwright/agents/planner.md")).expect("planner");
+    assert!(planner.contains("profile: claude-managed\n"), "{planner}");
     validates(&dir);
 }
 
@@ -216,7 +217,7 @@ fn arrow_keys_and_typing_choose_a_pipeline_a_coder_and_a_label() {
         "",
         &[
             (PIPELINE, &[DOWN, DOWN, ENTER]),
-            (CODER, &[DOWN, ENTER]),
+            (CODER, &[DOWN, DOWN, ENTER]),
             (LABEL, &["s", "h", "i", "p", " ", "i", "t", ENTER]),
         ],
     );
@@ -279,7 +280,7 @@ fn cursor_as_the_coder_keeps_claude_for_the_other_stages() {
         "",
         &[
             (PIPELINE, &[ENTER]),
-            (CODER, &[DOWN, ENTER]),
+            (CODER, &[DOWN, DOWN, ENTER]),
             (LABEL, &[ENTER]),
         ],
     );
@@ -289,7 +290,7 @@ fn cursor_as_the_coder_keeps_claude_for_the_other_stages() {
     let coder = fs::read_to_string(agents.join("coder.md")).expect("coder file");
     let reviewer = fs::read_to_string(agents.join("reviewer.md")).expect("reviewer file");
     assert!(coder.contains("profile: cursor\n"), "{coder}");
-    assert!(reviewer.contains("profile: claude\n"), "{reviewer}");
+    assert!(reviewer.contains("profile: claude-managed\n"), "{reviewer}");
     validates(&dir);
 }
 

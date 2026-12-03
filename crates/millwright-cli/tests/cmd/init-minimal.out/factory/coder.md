@@ -3,7 +3,7 @@ description: Implement the task and open a draft pull request.
 intent: >
   Turn a task into the smallest change that does what it asks, with tests,
   so a maintainer reviews one focused pull request.
-profile: claude
+profile: claude-managed
 tools: [Read, Edit, Write, Grep, Glob, Bash]
 trigger: intake
 context: [task]

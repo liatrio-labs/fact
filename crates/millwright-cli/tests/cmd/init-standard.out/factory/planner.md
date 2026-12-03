@@ -3,7 +3,7 @@ description: Write a spec with acceptance criteria for the task.
 intent: >
   Turn a task into a spec that a coder can implement without asking questions,
   so a maintainer approves one clear plan before any code is written.
-profile: claude
+profile: claude-managed
 tools: [Read, Grep, Glob]
 trigger: intake
 context: [task]

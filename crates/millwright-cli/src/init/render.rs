@@ -43,12 +43,13 @@ pub(super) fn render(choices: &Choices) -> Vec<Generated> {
 fn provider_of(choices: &Choices, role: Role) -> AgentProvider {
     match role {
         Role::Coder => choices.coder,
-        Role::Planner | Role::Reviewer => AgentProvider::Claude,
+        Role::Planner | Role::Reviewer => choices.claude,
     }
 }
 
 fn profile_name(provider: AgentProvider) -> &'static str {
     match provider {
+        AgentProvider::ClaudeManaged => "claude-managed",
         AgentProvider::Claude => "claude",
         AgentProvider::Cursor => "cursor",
     }
@@ -59,6 +60,11 @@ fn factory_file(choices: &Choices) -> String {
         format!("\nrepository:\n  provider: github\n  repo: {repo}\n")
     });
     let mut profiles = String::new();
+    if choices.uses(AgentProvider::ClaudeManaged) {
+        profiles.push_str(
+            "  claude-managed:\n    provider: claude-managed\n    model: sonnet\n    limits: { budget: 5usd }\n",
+        );
+    }
     if choices.uses(AgentProvider::Claude) {
         profiles.push_str(
             "  claude:\n    provider: claude-code-action\n    model: sonnet\n    auth:\n      anthropic-api-key: { secret: MW_ANTHROPIC_API_KEY }\n    limits: { max-turns: 50, budget: 5usd }\n",
@@ -184,10 +190,34 @@ fn readme(choices: &Choices) -> String {
         );
     }
     format!(
-        "# {name} factory\n\nThis directory defines the software factory. Each Markdown file is one agent. The frontmatter is its settings. The body is its prompt. `mw` reads the files and infers the flow.\n\n{files}\n## Run it\n\n1. Check the files: `mw validate`.\n2. See what would change: `mw plan`.\n3. Make it real: `mw apply`.\n4. Start a task: add the `{label}` label to an issue.\n\nSee the flow with `mw graph`. A person always merges.\n\n## Secrets\n\nAgent credentials are references, such as `{{ secret: MW_ANTHROPIC_API_KEY }}`. Set the value with `mw secrets set NAME`. Never write a value in these files.\n",
+        "# {name} factory\n\nThis directory defines the software factory. Each Markdown file is one agent. The frontmatter is its settings. The body is its prompt. `mw` reads the files and infers the flow.\n\n{files}\n## Run it\n\n1. Check the files: `mw validate`.\n2. See what would change: `mw plan`.\n3. Make it real: `mw apply`.\n4. Start a task: add the `{label}` label to an issue.\n\nSee the flow with `mw graph`. A person always merges.\n{credentials}",
         name = choices.name,
         label = choices.label,
+        credentials = credentials(choices),
     )
+}
+
+fn credentials(choices: &Choices) -> String {
+    let mut text = String::new();
+    if choices.uses(AgentProvider::ClaudeManaged) {
+        text.push_str(
+            "\n## Claude Managed Agents\n\nThe `claude-managed` stages run as Claude Managed Agents sessions. Their jobs sign in to the Claude API with the GitHub OIDC token of the `mw-agents` environment, so there is no Anthropic API key to store. `mw apply` creates one agent for each stage, the environment the sessions run in, and the `mw-agents` GitHub environment.\n\n`mw plan` prints the workload identity issuer and rule to add in the Claude Console. Put the rule id and your organization id in `identities.anthropic` in `_factory.md`:\n\n```yaml\nidentities:\n  anthropic:\n    federation-rule: fdrl_...\n    organization: <organization uuid>\n```\n\nThen `mw apply` sets the Actions variables that the jobs read.\n",
+        );
+    }
+    let secret = if choices.uses(AgentProvider::Claude) {
+        Some("MW_ANTHROPIC_API_KEY")
+    } else if choices.uses(AgentProvider::Cursor) {
+        Some("MW_CURSOR_API_KEY")
+    } else {
+        None
+    };
+    if let Some(secret) = secret {
+        let _ = write!(
+            text,
+            "\n## Secrets\n\nAgent credentials are references, such as `{{ secret: {secret} }}`. Set the value with `mw secrets set NAME`. Never write a value in these files.\n"
+        );
+    }
+    text
 }
 
 /// A YAML scalar for text that a person typed. Plain when that is safe, else double-quoted.

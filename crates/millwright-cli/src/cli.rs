@@ -497,10 +497,13 @@ pub(crate) enum Events {
 /// Values of `mw init --agent`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum AgentProvider {
-    /// Cursor.
-    Cursor,
-    /// Claude.
+    /// Claude Managed Agents, the default: sessions on Anthropic's platform, signed in with
+    /// GitHub OIDC.
+    ClaudeManaged,
+    /// Claude through claude-code-action, on the Actions runner with an API key.
     Claude,
+    /// Cursor cloud agents. Cursor only codes.
+    Cursor,
 }
 
 /// Values of `mw init --stage-marker`.

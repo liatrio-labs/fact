@@ -19,12 +19,10 @@ events:
   provider: github-actions
 
 profiles:
-  claude:
-    provider: claude-code-action
+  claude-managed:
+    provider: claude-managed
     model: sonnet
-    auth:
-      anthropic-api-key: { secret: MW_ANTHROPIC_API_KEY }
-    limits: { max-turns: 50, budget: 5usd }
+    limits: { budget: 5usd }
 
 defaults:
   limits: { timeout: 30m, cooldown: 1m }

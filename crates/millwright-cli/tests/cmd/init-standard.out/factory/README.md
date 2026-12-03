@@ -16,6 +16,17 @@ This directory defines the software factory. Each Markdown file is one agent. Th
 
 See the flow with `mw graph`. A person always merges.
 
-## Secrets
+## Claude Managed Agents
 
-Agent credentials are references, such as `{ secret: MW_ANTHROPIC_API_KEY }`. Set the value with `mw secrets set NAME`. Never write a value in these files.
+The `claude-managed` stages run as Claude Managed Agents sessions. Their jobs sign in to the Claude API with the GitHub OIDC token of the `mw-agents` environment, so there is no Anthropic API key to store. `mw apply` creates one agent for each stage, the environment the sessions run in, and the `mw-agents` GitHub environment.
+
+`mw plan` prints the workload identity issuer and rule to add in the Claude Console. Put the rule id and your organization id in `identities.anthropic` in `_factory.md`:
+
+```yaml
+identities:
+  anthropic:
+    federation-rule: fdrl_...
+    organization: <organization uuid>
+```
+
+Then `mw apply` sets the Actions variables that the jobs read.

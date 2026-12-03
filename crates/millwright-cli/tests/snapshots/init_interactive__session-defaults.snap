@@ -10,7 +10,7 @@ expression: screen(&ran.output)
 │  Plan → Code → Review → Human merge
 │
 ◇  Which agent should write code?
-│  Claude (claude-code-action)
+│  Claude (Managed Agents)
 │
 ◇  Which label starts the factory?
 │  factory
