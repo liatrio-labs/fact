@@ -26,5 +26,7 @@ expression: out
   warn  .github/CODEOWNERS does not cover .github/workflows (MW-S010)
         fix: add a line such as `/.github/workflows/ @your-org/platform` to CODEOWNERS
         see: mw explain MW-S010
+  ok    app millwright-factory (id 912345) is set and its key is stored
+        note: GitHub was not asked: MW_APP_PRIVATE_KEY is not in the environment
 
 5 warnings, 1 failure.

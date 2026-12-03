@@ -30,7 +30,15 @@ fn collect_from(name: &str) -> TestResult<RepoState> {
     collect_cassette(load(name)?)
 }
 
-fn collect_cassette(cassette: Cassette) -> TestResult<RepoState> {
+fn collect_cassette(mut cassette: Cassette) -> TestResult<RepoState> {
+    if let Some(app) = cassette.exchanges.iter().position(|exchange| {
+        exchange
+            .request
+            .path
+            .contains("/actions/variables/MW_APP_ID")
+    }) {
+        cassette.exchanges.truncate(app);
+    }
     let replay = Arc::new(ReplayTransport::new(cassette));
     let client = GitHubClient::with_transport(SecretString::new("tok_replay"), replay.clone());
     block_on(client.authenticated_user())??;
