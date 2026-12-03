@@ -2,6 +2,7 @@
 //! stage for one task (`docs/specs/0004-providers.md`, `docs/specs/0005-state-and-reconcile.md`).
 
 mod admit;
+mod automation;
 mod cursor;
 mod hooks;
 mod prompt;
@@ -704,6 +705,14 @@ async fn execute_prepare(
             summary: None,
         });
     };
+    if automation::is_automation(ctx)
+        && record.stage == ctx.args.id
+        && record.phase == Some(RunPhase::Agent)
+        && !ctx.args.run.dry_run
+        && let Some(outcome) = prepare_automation(ctx, env, &cx, &task_id, &record).await?
+    {
+        return Ok(outcome);
+    }
     let outcome = match decide_prepare(marker.as_deref(), Some(&record), env.config, env.now) {
         PrepareDecision::Ignore(why) => Ok(PrepareOutcome {
             next: NextJob::None,
@@ -724,10 +733,51 @@ async fn execute_prepare(
             prepare_before_hooks(ctx, env, &cx, &task_id, &record).await
         }
     }?;
-    if matches!(outcome.next, NextJob::Agent) && cursor::is_cursor(ctx) && !ctx.args.run.dry_run {
+    if !matches!(outcome.next, NextJob::Agent) || ctx.args.run.dry_run {
+        return Ok(outcome);
+    }
+    if cursor::is_cursor(ctx) {
         prepare_cursor_branch(ctx, env, &record).await?;
     }
+    if automation::is_automation(ctx) {
+        let started = env.adapter.record(&cx, &task_id).await?.unwrap_or(record);
+        return prepare_automation(ctx, env, &cx, &task_id, &started)
+            .await
+            .map(|waiting| waiting.unwrap_or(outcome));
+    }
     Ok(outcome)
+}
+
+async fn prepare_automation(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    cx: &RunCx,
+    task_id: &TaskId,
+    record: &TaskRecord,
+) -> Result<Option<PrepareOutcome>, StageError> {
+    let waiting = |summary: &str| PrepareOutcome {
+        next: NextJob::None,
+        status: "running".to_owned(),
+        ignored: None,
+        summary: Some(summary.to_owned()),
+    };
+    if automation::set_marker(ctx, env, cx, task_id, record).await? {
+        return Ok(Some(waiting(
+            "set the run marker; waiting for the automation",
+        )));
+    }
+    if !millwright_run::automation::awaits_result(record) {
+        return Ok(None);
+    }
+    if automation::latest_result(ctx, env, record).await?.is_some() {
+        return Ok(Some(PrepareOutcome {
+            next: NextJob::Finish,
+            status: "running".to_owned(),
+            ignored: None,
+            summary: None,
+        }));
+    }
+    Ok(Some(waiting("waiting for the automation's result comment")))
 }
 
 async fn prepare_cursor_branch(
@@ -1492,6 +1542,11 @@ async fn execute_finish(
                 .map_err(|err| StageError::Runtime(err.to_string()))?;
             apply_finish_outcome(ctx, env.client, env.adapter, &cx, &task_id, &finished, &[]).await
         }
+        FinishDecision::ApplyAgentResult
+            if automation::is_automation(ctx) && record.phase == Some(RunPhase::Agent) =>
+        {
+            finish_automation_result(ctx, env, &cx, &task_id, &record).await
+        }
         FinishDecision::ApplyAgentResult => {
             finish_agent_result(ctx, env, &cx, &task_id, &record).await
         }
@@ -1536,6 +1591,93 @@ fn parse_agent_result(text: Option<&str>) -> AgentResult {
             cost_usd: None,
             failure_reason: Some("interrupted".to_owned()),
         })
+}
+
+async fn finish_automation_result(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    cx: &RunCx,
+    task_id: &TaskId,
+    record: &TaskRecord,
+) -> Result<FinishPhaseOutcome, StageError> {
+    let ignored = |why: &str| FinishPhaseOutcome {
+        status: "ignored".to_owned(),
+        outcome: None,
+        retriggered: false,
+        ignored: Some(why.to_owned()),
+        summary: None,
+    };
+    let Some(found) = automation::latest_result(ctx, env, record).await? else {
+        return Ok(ignored("the automation has left no result comment"));
+    };
+    if ctx.args.run.dry_run {
+        return Ok(ignored("dry run: would check the automation's result"));
+    }
+    let expected = automation::expected_digest(ctx)?;
+    let mut agent_result = AgentResult {
+        outcome: found.result.document.outcome.clone(),
+        summary: found.result.document.summary.clone(),
+        writes: Vec::new(),
+        cost_usd: None,
+        failure_reason: None,
+    };
+    if let Err(detail) = automation::stale(ctx, &expected, &found) {
+        let failed = millwright_run::automation::fail_stale(record, &detail, env.now)
+            .map_err(|err| StageError::Runtime(err.to_string()))?;
+        env.adapter.write_record(cx, task_id, &failed).await?;
+        automation::clear_marker(ctx, env).await;
+        return finish_limit_stop(ctx, env.adapter, cx, task_id, &failed, &agent_result).await;
+    }
+    let seen = automation::observed(ctx, env, record, found.comment).await?;
+    let excess = automation::excess(ctx, &seen);
+    if !excess.is_empty() {
+        let paused = millwright_run::automation::pause_for_excess(record, &excess, env.now)
+            .map_err(|err| StageError::Runtime(err.to_string()))?;
+        env.adapter.write_record(cx, task_id, &paused).await?;
+        automation::clear_marker(ctx, env).await;
+        let reason = paused
+            .pause
+            .as_ref()
+            .map_or_else(String::new, |p| p.reason.clone());
+        env.adapter
+            .reply(
+                cx,
+                task_id,
+                &format!("Stage `{}` paused: {reason}", ctx.args.id),
+            )
+            .await?;
+        return Ok(FinishPhaseOutcome {
+            status: "paused".to_owned(),
+            outcome: Some(agent_result.outcome),
+            retriggered: false,
+            ignored: None,
+            summary: Some(reason),
+        });
+    }
+    apply_spend_limit(&mut agent_result, &parse_run_limits(ctx.effective), env.now);
+    let (after_outputs_rec, _) = begin_outputs(record, &agent_result, env.now)
+        .map_err(|err| StageError::Runtime(err.to_string()))?;
+    env.adapter
+        .write_record(cx, task_id, &after_outputs_rec)
+        .await?;
+    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let after_hooks_rec = begin_hooks_after(&after_outputs_rec, Vec::new(), env.now)
+        .map_err(|err| StageError::Runtime(err.to_string()))?;
+    env.adapter
+        .write_record(cx, task_id, &after_hooks_rec)
+        .await?;
+    automation::clear_marker(ctx, env).await;
+    finish_after_hooks(
+        ctx,
+        env,
+        cx,
+        task_id,
+        item_meta,
+        &after_hooks_rec,
+        &agent_result,
+        &[],
+    )
+    .await
 }
 
 async fn finish_agent_result(

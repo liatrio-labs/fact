@@ -80,6 +80,15 @@ pub fn note_marker(record: &TaskRecord, now: Seconds) -> TaskRecord {
     updated
 }
 
+/// Whether the task waits for the automation's result: running in the `agent` phase of its stage
+/// with the marker set for this attempt.
+#[must_use]
+pub fn awaits_result(record: &TaskRecord) -> bool {
+    record.status == Status::Running
+        && record.phase == Some(Phase::Agent)
+        && marker_step(record) == MarkerStep::AlreadySet
+}
+
 /// A write that the automation made, as found on the tracker after the fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {

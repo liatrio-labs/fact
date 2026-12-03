@@ -975,3 +975,60 @@ mod targets {
         );
     }
 }
+
+fn awaiting_the_automation(noted: bool) -> FakeGitHub {
+    let fake = repository();
+    let mut record = at("coder", Status::Running, Some(Phase::Agent));
+    if noted {
+        record.current_mut().run = Some(millwright_run::automation::marker_note(record.attempt));
+    }
+    seed(&fake, &record);
+    fake
+}
+
+const RESULT_COMMENT: &str = "Done.\n```json\n{\"outcome\":\"done\"}\n```";
+
+#[test]
+fn a_result_comment_from_cursor_starts_the_finish_of_a_task_that_waits_for_it() {
+    let fake = awaiting_the_automation(true);
+    let done = signal_with(
+        &fake,
+        "issue_comment",
+        &comment(RESULT_COMMENT, "cursor[bot]"),
+        &["--json"],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let document: Value = serde_json::from_str(done.out.trim()).expect("one JSON document");
+    assert_eq!(document["retriggered"], true, "{document}");
+}
+
+#[test]
+fn a_result_comment_from_anyone_else_changes_nothing() {
+    let fake = awaiting_the_automation(true);
+    let done = signal_with(
+        &fake,
+        "issue_comment",
+        &comment(RESULT_COMMENT, "mallory"),
+        &["--json"],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let document: Value = serde_json::from_str(done.out.trim()).expect("one JSON document");
+    assert_eq!(document["retriggered"], false, "{document}");
+}
+
+#[test]
+fn a_result_comment_before_the_run_marker_was_set_changes_nothing() {
+    let fake = awaiting_the_automation(false);
+    let done = signal_with(
+        &fake,
+        "issue_comment",
+        &comment(RESULT_COMMENT, "cursor[bot]"),
+        &["--json"],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let document: Value = serde_json::from_str(done.out.trim()).expect("one JSON document");
+    assert_eq!(document["retriggered"], false, "{document}");
+}
