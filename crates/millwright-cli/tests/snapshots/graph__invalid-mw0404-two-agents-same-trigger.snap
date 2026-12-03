@@ -111,7 +111,7 @@ error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.19",
+  "mw_version": "0.0.20",
   "directory": ".millwright/agents",
   "stages": [
     {

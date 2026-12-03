@@ -1,0 +1,76 @@
+name: install-test
+
+# Installs mw the way a user does, from a published release, on each operating system with an
+# installer, and checks the checksum and the build provenance attestation on the way
+# (docs/specs/0009-testing-and-evals.md, "Release hardening"). The release workflow calls it after
+# it publishes a tag; it also runs daily, on demand, and for a change to the installers.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag to install, such as v0.1.0. Empty means the latest release.
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to install, such as v0.1.0. Empty means the latest release.
+        type: string
+        default: ""
+  schedule:
+    - cron: "43 4 * * *"
+  pull_request:
+    paths:
+      - install/**
+      - .github/workflows/install-test.yml
+
+permissions: {}
+
+env:
+  MW_VERSION: ${{ inputs.version }}
+
+jobs:
+  install:
+    name: install on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MW_REQUIRE_ATTESTATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install with install.sh
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          export MW_INSTALL_DIR="${RUNNER_TEMP}/mw-bin"
+          sh install/install.sh
+          echo "${MW_INSTALL_DIR}" >> "${GITHUB_PATH}"
+
+      - name: Install with install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:MW_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'mw-bin'
+          ./install/install.ps1
+          Add-Content -Path $env:GITHUB_PATH -Value $env:MW_INSTALL_DIR
+
+      - name: Run the installed mw
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(mw --version)"
+          echo "${output}"
+          if [[ -n "${MW_VERSION}" && "${output}" != *"${MW_VERSION#v}"* ]]; then
+            echo "::error::mw --version does not say ${MW_VERSION}"
+            exit 1
+          fi
