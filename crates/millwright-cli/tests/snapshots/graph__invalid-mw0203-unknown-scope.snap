@@ -67,7 +67,7 @@ error[MW0203]: `auth.anthropic-api-key` has a `scope` that is not one of repo, o
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.27",
+  "mw_version": "0.0.28",
   "directory": ".millwright/agents",
   "stages": [
     {
