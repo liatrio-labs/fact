@@ -1,6 +1,6 @@
 //! Synthetic eval corpus loader (`evals/`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -466,12 +466,20 @@ fn load_tasks(
     paths.sort();
 
     let mut tasks = Vec::with_capacity(paths.len());
+    let mut seen_ids = BTreeSet::new();
     for path in paths {
         let text = read_text(&path)?;
         let spec: RawEvalTask = serde_saphyr::from_str(&text).map_err(|err| EvalError::Parse {
             path: path.clone(),
             message: err.to_string(),
         })?;
+        if !seen_ids.insert(spec.id.clone()) {
+            return Err(EvalError::InvalidCorpus(format!(
+                "task id `{}` is used by more than one task file, at `{}`",
+                spec.id,
+                path.display()
+            )));
+        }
         if !stages.contains_key(&spec.stage) {
             return Err(EvalError::InvalidCorpus(format!(
                 "task `{}` targets unknown stage `{}`",

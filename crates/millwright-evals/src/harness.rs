@@ -3,8 +3,10 @@
 
 use millwright_config::inherit::EffectiveAgent;
 use millwright_config::outputs::rules_for;
+use millwright_config::plan::agent_shape;
 use millwright_config::prompt::render;
 use millwright_run::limits::{LimitTexts, RunLimits};
+use millwright_run::outputs::Policy as OutputPolicy;
 
 use crate::checks::{ScratchRepo, evaluate_deterministic};
 use crate::corpus::{Corpus, EvalTask, Suite};
@@ -115,6 +117,7 @@ fn run_task(
         })?;
 
     let rules = rules_for(&stage.effective);
+    let policy = OutputPolicy::from_agent(&agent_shape(&stage.effective));
     let limits = resolve_limits(&stage.effective)?;
     let runner_worktree = ScratchRepo::init_from(&task.fixture_dir)?;
     let scratch = ScratchRepo::init_from(&task.fixture_dir)?;
@@ -129,7 +132,7 @@ fn run_task(
         allowed_outputs: rules.clone(),
     };
     let result = runner.run_stage(&request)?;
-    let checks = evaluate_deterministic(task, &rules, &limits, &result, &scratch);
+    let checks = evaluate_deterministic(task, &policy, &limits, &result, &scratch);
     let deterministic_passed = checks.all_passed();
 
     let judge_result = match (judge, judge_model) {

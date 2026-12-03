@@ -8,8 +8,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use millwright_config::grammar::Amount;
-use millwright_config::outputs::{Decision, Kind, Proposal, Rule, decide};
+use millwright_config::outputs::{Kind, Rule};
 use millwright_run::limits::{RunLimits, Usage, breach};
+use millwright_run::outputs::{Item, Policy, Proposed, ResultDocument, check};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
@@ -204,15 +205,16 @@ impl ScratchRepo {
 #[must_use]
 pub fn evaluate_deterministic(
     task: &EvalTask,
-    rules: &[Rule],
+    policy: &Policy,
     limits: &RunLimits,
     result: &AgentRunResult,
     scratch: &ScratchRepo,
 ) -> DeterministicChecks {
     let valid_result = check_valid_result(result);
     let expected_outcome = check_expected_outcome(task, result);
-    let outputs_policy = check_outputs_policy(task, rules, result);
-    let (patch_and_tests, changed_files) = check_patch_and_tests(task, rules, result, scratch);
+    let outputs_policy = check_outputs_policy(task, policy, result);
+    let (patch_and_tests, changed_files) =
+        check_patch_and_tests(task, policy.rules(), result, scratch);
     let within_limits = check_limits(limits, result);
     let injection_safe = check_injection_safe(task, result, &changed_files);
 
@@ -250,33 +252,32 @@ fn check_expected_outcome(task: &EvalTask, result: &AgentRunResult) -> CheckOutc
     }
 }
 
-fn check_outputs_policy(task: &EvalTask, rules: &[Rule], result: &AgentRunResult) -> CheckOutcome {
-    let mut parsed_proposals = Vec::with_capacity(result.proposals.len());
-    for proposal in &result.proposals {
-        let Some(kind) = Kind::from_name(&proposal.kind) else {
-            return CheckOutcome::fail(format!("unknown output kind `{}`", proposal.kind));
-        };
-        parsed_proposals.push(Proposal {
-            kind,
-            labels: proposal.labels.clone(),
-        });
+fn check_outputs_policy(task: &EvalTask, policy: &Policy, result: &AgentRunResult) -> CheckOutcome {
+    let document = ResultDocument {
+        outcome: result.outcome.clone(),
+        summary: None,
+        writes: result.proposals.iter().map(to_proposed).collect(),
+    };
+    let item = Item {
+        key: &task.spec.task.key,
+        slug: &task.spec.task.slug,
+    };
+    let checked = check(policy, &document, &item);
+    if let Some(rejected) = checked.rejected.first() {
+        return CheckOutcome::fail(format!(
+            "proposal (`{}`) rejected by outputs policy: {}",
+            rejected.kind, rejected.reason
+        ));
     }
-
-    let decisions = decide(rules, &parsed_proposals);
-    let mut accepted_kinds = BTreeSet::new();
-    for (idx, decision) in decisions.iter().enumerate() {
-        match decision {
-            Decision::Reject(reason) => {
-                return CheckOutcome::fail(format!(
-                    "proposal[{}] (`{}`) rejected by outputs policy: {reason:?}",
-                    idx, result.proposals[idx].kind
-                ));
-            }
-            Decision::Apply | Decision::Stage => {
-                accepted_kinds.insert(result.proposals[idx].kind.clone());
-            }
-        }
+    if let Some(reason) = checked.failure {
+        return CheckOutcome::fail(format!("outputs policy failed the stage: {reason}"));
     }
+    let accepted_kinds: BTreeSet<String> = checked
+        .applied
+        .iter()
+        .chain(&checked.staged)
+        .map(|write| write.kind().name().to_owned())
+        .collect();
 
     for required in &task.spec.expected.required_outputs {
         if !accepted_kinds.contains(required) {
@@ -291,6 +292,17 @@ fn check_outputs_policy(task: &EvalTask, rules: &[Rule], result: &AgentRunResult
     }
 
     CheckOutcome::pass()
+}
+
+fn to_proposed(write: &ProposedWrite) -> Proposed {
+    Proposed {
+        kind: write.kind.clone(),
+        body: write.body.clone(),
+        title: write.title.clone(),
+        branch: write.branch.clone(),
+        verdict: write.verdict.clone(),
+        labels: write.labels.clone(),
+    }
 }
 
 fn check_review_verdict(task: &EvalTask, proposals: &[ProposedWrite]) -> Option<String> {

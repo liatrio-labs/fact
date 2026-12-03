@@ -630,7 +630,9 @@ fn gate(agent: &EffectiveAgent, phase: &str) -> Option<&'static str> {
     })
 }
 
-fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
+/// The shape of one agent, as the plan and the run-time checks read it.
+#[must_use]
+pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
     let mut authority = Vec::new();
     for key in AUTHORITY_KEYS {
         if let Some(setting) = agent.get(key) {

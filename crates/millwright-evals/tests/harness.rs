@@ -540,6 +540,72 @@ fn stage_without_tasks_in_suite_fails_the_run_even_without_a_baseline() {
 }
 
 #[test]
+fn an_open_pr_branch_outside_the_template_fails_the_outputs_policy() {
+    let corpus = Corpus::load(&corpus_dir()).expect("load corpus");
+    let mut runner = FakeRunner::from_recorded(&corpus_dir().join("recorded"));
+    runner.override_task("05-coder-bug-fix", |res| {
+        for proposal in res.proposals.iter_mut().filter(|p| p.kind == "open-pr") {
+            proposal.branch = Some("main".to_owned());
+        }
+    });
+
+    let result = run(
+        &corpus,
+        &runner,
+        None,
+        &EvalOptions {
+            suite: Suite::Nightly,
+            judge_model: None,
+            recorded_at: "2026-12-03T00:00:00Z".to_owned(),
+            baseline: None,
+        },
+    )
+    .expect("eval completes with check failures");
+
+    let task = result
+        .report
+        .tasks
+        .iter()
+        .find(|t| t.task_id == "05-coder-bug-fix")
+        .expect("task reported");
+    assert!(!task.checks.outputs_policy.passed);
+    assert!(
+        task.checks
+            .outputs_policy
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("open-pr")),
+        "{:?}",
+        task.checks.outputs_policy.detail
+    );
+}
+
+#[test]
+fn duplicate_task_ids_in_the_corpus_are_rejected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    copy_tree(&corpus_dir(), dir.path());
+    let original = fs::read_to_string(dir.path().join("tasks/01-planner-bug-fix.yaml"))
+        .expect("read task file");
+    fs::write(dir.path().join("tasks/10-copied-task.yaml"), original).expect("write copy");
+
+    let err = Corpus::load(dir.path()).expect_err("duplicate ids are rejected");
+    assert!(err.to_string().contains("01-planner-bug-fix"), "{err}");
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create destination directory");
+    for entry in fs::read_dir(src).expect("read source directory") {
+        let entry = entry.expect("dir entry");
+        let target = dst.join(entry.file_name());
+        if entry.file_type().expect("file type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("copy file");
+        }
+    }
+}
+
+#[test]
 fn mw_evals_binary_runs_nightly_and_writes_report_json() {
     let bin = env!("CARGO_BIN_EXE_mw-evals");
     let out_dir = tempfile::tempdir().expect("tempdir");
