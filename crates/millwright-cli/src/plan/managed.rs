@@ -25,9 +25,9 @@ use serde_json::{Value, json};
 use crate::anthropic::{self, factory_name};
 use crate::auth::AuthDeps;
 
-const GITHUB: &str = "github";
-const ENVIRONMENT_KIND: &str = "environment";
-const VARIABLE_KIND: &str = "variable";
+pub(crate) const GITHUB: &str = "github";
+pub(crate) const ENVIRONMENT_KIND: &str = "environment";
+pub(crate) const VARIABLE_KIND: &str = "variable";
 const SYSTEM: &str = "Claude Managed Agents";
 
 /// What was read about the resources.
@@ -40,6 +40,13 @@ pub(crate) struct Read {
     variables: BTreeMap<String, Option<String>>,
     /// The client that read them, for apply.
     client: Option<ManagedClient>,
+}
+
+impl Read {
+    /// Why the Anthropic resources cannot be read, if they cannot.
+    pub(crate) fn anthropic_error(&self) -> Option<&str> {
+        self.anthropic.as_ref().err().map(String::as_str)
+    }
 }
 
 #[derive(Default)]
