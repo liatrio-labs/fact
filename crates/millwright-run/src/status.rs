@@ -75,7 +75,8 @@ pub enum TaskEvent {
     Approved,
     /// Rejected; `triggers_file` is whether an agent file is triggered by `rejected`.
     Rejected { triggers_file: bool },
-    /// Failure, timeout, loop limit, budget, or a failed hook.
+    /// Failure, timeout, loop limit, budget, or a failed hook; also, from `waiting`, changes
+    /// requested at `approval.after` when no file is triggered by them (`unhandled-changes`).
     Failed,
     /// `/mw retry` or `mw retry`.
     Retry,
@@ -168,7 +169,7 @@ pub fn next_status(current: Option<Status>, event: TaskEvent) -> Result<Status, 
                 triggers_file: true,
             },
         ) => Running,
-        (Some(Running), E::Failed) => Failed,
+        (Some(Running | Waiting), E::Failed) => Failed,
         (Some(Failed), E::Retry) => Running,
         (Some(Running | Waiting), E::Pause) => Paused,
         (Some(Paused), E::Resume) => Running,
@@ -235,6 +236,14 @@ mod tests {
                 "{event:?}"
             );
         }
+    }
+
+    #[test]
+    fn changes_requested_with_no_handler_fail_a_waiting_task() {
+        assert_eq!(
+            next_status(Some(Status::Waiting), TaskEvent::Failed),
+            Ok(Status::Failed)
+        );
     }
 
     #[test]

@@ -150,6 +150,7 @@ stateDiagram-v2
     waiting --> running: approved, or trusted reply to needs-info
     waiting --> closed: rejected, and no file is triggered by rejected
     running --> failed: failure, timeout, loop limit, budget, failed hook
+    waiting --> failed: changes requested at approval.after, and no file is triggered by it
     failed --> running: /mw retry or mw retry
     running --> paused: a person pauses the task
     waiting --> paused: a person pauses the task

@@ -59,14 +59,12 @@ impl Phase {
         matches!(self, Phase::ApprovalBefore | Phase::ApprovalAfter)
     }
 
-    /// Whether the phase may write to the tracker. The agent phase never does, and never shares
-    /// a job with the phase that does, so the agent never holds a write token.
+    /// Whether the phase may write to the tracker (asking approvers, setting the status, hook
+    /// actions, applying outputs). Only the agent phase may not, and it never shares a job with a
+    /// phase that does, so the agent never holds a write token.
     #[must_use]
     pub fn writes(self) -> bool {
-        matches!(
-            self,
-            Phase::Outputs | Phase::HooksBefore | Phase::HooksAfter
-        )
+        self != Phase::Agent
     }
 }
 
@@ -234,16 +232,14 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_never_shares_a_phase_with_a_write() {
-        assert!(!Phase::Agent.writes());
-        assert!(Phase::Outputs.writes());
+    fn only_the_agent_phase_cannot_write() {
+        let cannot: Vec<Phase> = Phase::ALL
+            .into_iter()
+            .filter(|phase| !phase.writes())
+            .collect();
+        assert_eq!(cannot, vec![Phase::Agent]);
         assert!(Phase::ApprovalBefore.waits() && Phase::ApprovalAfter.waits());
-        assert!(
-            Phase::ALL
-                .iter()
-                .filter(|phase| phase.waits())
-                .all(|phase| !phase.writes())
-        );
+        assert!(Phase::ApprovalBefore.writes() && Phase::ApprovalAfter.writes());
     }
 
     #[test]
