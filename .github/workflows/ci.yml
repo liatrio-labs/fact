@@ -106,6 +106,10 @@ jobs:
         run: git-cliff --config cliff.toml --unreleased -o /dev/null
       - name: Test the sandbox sweeper
         run: .github/scripts/test-sweep-sandbox.sh
+      - name: Test the installer and the Homebrew formula generator
+        run: |
+          install/test-install.sh
+          install/homebrew/test-formula.sh
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable

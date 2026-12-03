@@ -176,15 +176,26 @@ acme/web · factory acme-web · mw 0.1.0
 - **Tested from day one.** Every behaviour ships with its tests; adapters pass a shared conformance suite. See [0009](docs/specs/0009-testing-and-evals.md).
 - **A human merges.**
 
-## Install (planned)
+## Install
 
-None of these work yet.
+The installers work now. Homebrew and crates.io are planned (slice 37).
 
 ```bash
-# Standalone installer (planned in slice 37)
-curl -LsSf https://github.com/liatrio-labs/millwright/releases/latest/download/millwright-cli-installer.sh | sh
+# Linux and macOS: downloads the release, checks the checksum and the attestation, installs to ~/.local/bin
+curl -LsSf https://raw.githubusercontent.com/liatrio-labs/millwright/main/install/install.sh | sh
+```
 
-# Homebrew
+```powershell
+# Windows (PowerShell): installs to %LOCALAPPDATA%\millwright\bin
+irm https://raw.githubusercontent.com/liatrio-labs/millwright/main/install/install.ps1 | iex
+```
+
+Both read `MW_VERSION` (a release tag; the default is the latest), `MW_INSTALL_DIR`, `MW_REQUIRE_ATTESTATION=1` (fail instead of skipping the attestation check when `gh` is not installed), and `MW_SKIP_ATTESTATION=1`. The checksum is always checked and nothing is installed when a check fails.
+
+Planned:
+
+```bash
+# Homebrew (install/homebrew/formula.sh writes the formula; the tap repository is not created yet)
 brew install liatrio-labs/tap/millwright
 
 # From crates.io (the binary is `mw`; the crate is millwright-cli because `millwright` and `mw` are taken)
@@ -194,7 +205,7 @@ cargo install millwright-cli
 cargo binstall millwright-cli
 ```
 
-Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub artifact attestation). Verify a download with `gh attestation verify <file> --repo liatrio-labs/millwright`. The shell installer and the setup action (`liatrio-labs/millwright/setup`) check the checksum, and the setup action also verifies the attestation and fails if it cannot ([0007](docs/specs/0007-security.md#supply-chain-of-mw-itself)).
+Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub artifact attestation). Verify a download with `gh attestation verify <file> --repo liatrio-labs/millwright`. The installers and the setup action (`liatrio-labs/millwright/setup`) check the checksum, and the setup action also verifies the attestation and fails if it cannot ([0007](docs/specs/0007-security.md#supply-chain-of-mw-itself)).
 
 ## Commands
 

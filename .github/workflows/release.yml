@@ -215,3 +215,12 @@ jobs:
             --notes-file release-notes.md \
             "${prerelease_flag[@]}" \
             dist/*.tar.gz dist/*.zip dist/*.sha256 dist/sha256.sum
+
+  install-test:
+    name: install the published release
+    needs: [verify-tag, publish]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/install-test.yml # zizmor: ignore[self-repository] the same commit as the tag is the point
+    with:
+      version: ${{ needs.verify-tag.outputs.tag }}
