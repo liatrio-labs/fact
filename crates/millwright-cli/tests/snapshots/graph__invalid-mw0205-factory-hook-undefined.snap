@@ -67,7 +67,7 @@ error[MW0205]: `stage.nope` is not defined in `defaults.hooks.after[0].comment`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.25",
+  "mw_version": "0.0.26",
   "directory": ".millwright/agents",
   "stages": [
     {

@@ -6,6 +6,7 @@ pub mod auth;
 pub mod bundle;
 pub mod capability;
 pub mod claude;
+pub mod cursor;
 pub mod diff;
 pub mod doctor;
 pub mod github;

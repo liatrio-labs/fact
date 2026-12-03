@@ -6,6 +6,7 @@
 mod app;
 pub mod clock;
 pub mod conformance;
+pub mod cursor;
 pub mod fake;
 pub mod fixture;
 pub mod github;
