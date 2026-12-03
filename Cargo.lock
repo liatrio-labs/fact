@@ -1835,6 +1835,7 @@ dependencies = [
  "dryoc",
  "millwright-adapters",
  "millwright-diag",
+ "millwright-run",
  "serde",
  "serde_json",
  "thiserror",

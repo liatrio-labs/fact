@@ -111,6 +111,12 @@ pub enum ProviderError {
         /// What was looked up.
         what: String,
     },
+    /// The vendor failed or refused the call.
+    #[error("{reason}")]
+    Failed {
+        /// What the vendor said, with secrets removed.
+        reason: String,
+    },
     /// The adapter refused the call on a factory rule.
     #[error("refused: {reason}")]
     Refused {

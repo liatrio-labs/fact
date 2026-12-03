@@ -11,6 +11,7 @@ pub mod fixture;
 pub mod github;
 pub mod http;
 pub mod ids;
+mod issues;
 mod secrets;
 
 pub use clock::{Clock, FixedClock, SyncClock};
