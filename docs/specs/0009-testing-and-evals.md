@@ -226,6 +226,17 @@ The release workflow cannot hold back a release on this test, because the files 
 
 The check proves that the paths of the build machine do not reach the binary. It does not cover the other release targets: the Linux musl builds use `cargo zigbuild`, and the macOS and Windows builds need their own runners. The `release.yml` build step does not set the remap flags, so the released binaries are not yet the ones that the check builds. OPEN (Q-RELEASE-REMAP): set the same flags in `release.yml` so that a release is bit-for-bit what the check builds, and extend the check to the other targets.
 
+### Publish readiness for crates.io (slice 37, in part)
+
+`millwright-cli` depends on `millwright-diag`, `millwright-config`, `millwright-run`, and `millwright-adapters`, so a crates.io upload of the CLI needs all five (`OPEN (Q-CRATES-PUBLISH-SET)`: a human decides whether to publish the four libraries or to merge them). `millwright-testkit` stays out of the set. These checks leave `publish = false` in place; removing it is the owner's decision.
+
+| Check | Does | Runs on |
+| --- | --- | --- |
+| `crates/millwright-cli/tests/publish_ready.rs` | Derives the publish set from `cargo metadata` and fails if it changes. Checks each crate for a description, the MIT license, a repository, and a Rust version. Checks that each internal dependency names a version. Checks that each crate holds a copy of the root `LICENSE`. Checks that no source file reads a file from outside its crate (`include_str!` and the like). Checks that `site/app/index.html` and the copy in `crates/millwright-adapters/assets/app/` are the same bytes. Checks that each `cargo package --list` holds `Cargo.toml`, `LICENSE`, and `src/`, and no `.pem` or `.env` file. No network. | every pull request |
+| `.github/scripts/package-dry-run.sh`, job `crates.io dry run` in `ci.yml` | Copies the repository, removes the `publish = false` lines from the copy, and runs `cargo package` for the five crates of the publish set (not `millwright-testkit` or `millwright-evals`, which are dev-only). Cargo builds each crate from its tarball against the others. Uploads nothing. Needs the crates.io index. | every pull request |
+
+These checks found and fixed three blockers: a path dependency with no version (`millwright-adapters` on `millwright-diag`, and the CLI on `millwright-adapters`), the app page that `millwright-adapters` read from `site/`, outside the crate, and the missing `LICENSE` in each crate.
+
 Not built: the crates.io publish and the removal of `publish = false` (a release decision that needs the owner's confirmation) and the eval-corpus gate (slice 36).
 
 ## Open questions
