@@ -20,6 +20,7 @@ use millwright_run::record::WriteRecord;
 use millwright_run::stage::AgentResult;
 use millwright_run::{Status, TaskRecord};
 use millwright_testkit::SyncClock;
+use millwright_testkit::cursor::FakeCursor;
 use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value as Json, json};
 
@@ -56,6 +57,8 @@ struct StageTransport {
     combined_status_json: Mutex<Json>,
     reviews: Mutex<Vec<(u64, Json)>>,
     installation_perms: Mutex<Option<Json>>,
+    cursor: Mutex<Option<FakeCursor>>,
+    refs: Mutex<Vec<String>>,
 }
 
 impl StageTransport {
@@ -70,7 +73,13 @@ impl StageTransport {
             combined_status_json: Mutex::new(json!({ "state": "pending", "total_count": 0 })),
             reviews: Mutex::new(Vec::new()),
             installation_perms: Mutex::new(None),
+            cursor: Mutex::new(None),
+            refs: Mutex::new(Vec::new()),
         }
+    }
+
+    fn set_cursor(&self, cursor: FakeCursor) {
+        *self.cursor.lock().expect("lock") = Some(cursor);
     }
 
     fn set_issue_body(&self, item: u64, body: &str) {
@@ -114,6 +123,37 @@ impl StageTransport {
             .expect("lock")
             .clone()
             .unwrap_or_else(Self::default_installation_perms)
+    }
+
+    fn intercept_refs(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+    ) -> Option<HttpResponse> {
+        if method == Method::Get && path.starts_with("/repos/acme/web/git/ref/heads/") {
+            return Some(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: json!({ "object": { "sha": "0123456789abcdef0123456789abcdef01234567" } })
+                    .to_string(),
+            });
+        }
+        if method == Method::Post && path == "/repos/acme/web/git/refs" {
+            let parsed: Json = body
+                .and_then(|b| serde_json::from_str(b).ok())
+                .unwrap_or(Json::Null);
+            let name = parsed["ref"].as_str().unwrap_or_default().to_owned();
+            let mut refs = self.refs.lock().expect("lock");
+            let status = if refs.contains(&name) { 422 } else { 201 };
+            refs.push(name);
+            return Some(HttpResponse {
+                status,
+                headers: BTreeMap::new(),
+                body: json!({ "message": "Reference already exists" }).to_string(),
+            });
+        }
+        None
     }
 
     fn intercept(&self, method: Method, path: &str, body: Option<&str>) -> Option<HttpResponse> {
@@ -162,6 +202,11 @@ impl StageTransport {
                 })
                 .to_string(),
             });
+        }
+        if self.cursor.lock().expect("lock").is_some()
+            && let Some(hit) = self.intercept_refs(method, path, body)
+        {
+            return Some(hit);
         }
         if method == Method::Post && path == "/graphql" {
             return Some(self.intercept_graphql(body));
@@ -260,6 +305,12 @@ impl StageTransport {
 impl HttpTransport for StageTransport {
     fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
         Box::pin(async move {
+            let cursor = self.cursor.lock().expect("lock").clone();
+            if request.url.starts_with("https://api.cursor.com")
+                && let Some(cursor) = cursor
+            {
+                return cursor.send(request).await;
+            }
             let path = request
                 .url
                 .strip_prefix(DEFAULT_GITHUB_API_URL)
@@ -1061,7 +1112,6 @@ fn collect_then_finish_preserves_writes_and_review_changes_requested() {
     assert_eq!(finished.code, 0, "{}", finished.err);
     let doc: Json = serde_json::from_str(&finished.out).expect("json");
     assert_eq!(doc["outcome"], "reviewer.changes-requested");
-
     assert_eq!(fake.pulls().len(), 1);
     assert_eq!(fake.pulls()[0].title, "Valid PR");
     assert!(
@@ -1187,20 +1237,16 @@ fn a_task_number_is_matched_whole_in_pull_request_bodies() {
 
 #[test]
 fn collect_without_a_structured_result_fails_closed() {
-    let root = temp_factory(&[
-        ("_factory.md", basic_factory_md()),
-        ("coder.md", default_coder_md()),
-    ]);
-    let transport = Arc::new(StageTransport::new(tasks::repository()));
     for env in [
         vec![("MW_AGENT_CONCLUSION", "success".to_owned())],
         Vec::new(),
     ] {
-        let deps = deps_with_env(
-            Arc::clone(&transport) as Arc<dyn HttpTransport>,
-            &env,
-            1_796_172_000,
-        );
+        let root = temp_factory(&[
+            ("_factory.md", basic_factory_md()),
+            ("coder.md", default_coder_md()),
+        ]);
+        let transport = Arc::new(StageTransport::new(tasks::repository()));
+        let deps = deps_with_env(transport as Arc<dyn HttpTransport>, &env, 1_796_172_000);
         let res = run_stage(
             &root,
             &[
@@ -1362,4 +1408,219 @@ fn a_run_over_its_budget_fails_with_a_budget_reason() {
     };
     apply_spend_limit(&mut already_failed, &limits, 1_796_172_000);
     assert_eq!(already_failed.failure_reason.as_deref(), Some("max-turns"));
+}
+
+const CURSOR_KEY: &str = "cursor-test-key";
+
+fn cursor_coder() -> &'static str {
+    r"---
+description: Implement the task.
+trigger: intake
+provider: cursor
+model: composer-2
+auth:
+  api-key: { secret: MW_CURSOR_API_KEY }
+limits:
+  timeout: 15m
+outputs:
+  open-pr:
+    max: 1
+    draft: false
+approval:
+  after:
+    wait-for: pr-merged
+---
+Implement {{ item.key }} on {{ stage.branch }}.
+"
+}
+
+fn cursor_agent_id() -> String {
+    millwright_adapters::cursor::agent_id("https://github.com/acme/web", "7:coder:1")
+}
+
+fn run_cursor_agent(
+    root: &Path,
+    cursor: &FakeCursor,
+    key: Option<&str>,
+) -> (RunOutput, Arc<StageTransport>, FakeGitHub) {
+    let fake = tasks::repository();
+    let pem = fake.register_app(
+        4242,
+        "acme-web-factory",
+        &[("contents", "write"), ("issues", "write")],
+    );
+    let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    tasks::seed(&fake, &rec);
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_cursor(cursor.clone());
+    let mut env = vec![
+        ("MW_APP_ID", "4242".to_owned()),
+        ("MW_APP_PRIVATE_KEY", pem),
+    ];
+    if let Some(key) = key {
+        env.push(("MW_CURSOR_API_KEY", key.to_owned()));
+    }
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &env,
+        1_796_172_000,
+    );
+    let res = run_stage(
+        root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "agent",
+        ],
+        &deps,
+    );
+    (res, transport, fake)
+}
+
+#[test]
+fn a_cursor_agent_is_dispatched_once_and_its_message_becomes_the_result() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    let id = cursor_agent_id();
+    cursor.put_agent(&id);
+    cursor.end(
+        &id,
+        "FINISHED",
+        "Done.\n```json\n{\"outcome\":\"done\",\"summary\":\"Added it\",\"writes\":[{\"kind\":\"open-pr\",\"title\":\"Add it\",\"body\":\"Adds it\"}]}\n```",
+    );
+    let (res, transport, _fake) = run_cursor_agent(&root, &cursor, Some(CURSOR_KEY));
+    assert_eq!(res.code, 0, "{}", res.err);
+
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "done");
+    assert_eq!(saved["summary"], "Added it");
+    let raw: Json =
+        serde_json::from_str(&fs::read_to_string(root.join(".mw/result/raw.json")).expect("raw"))
+            .expect("json");
+    assert_eq!(raw["writes"][0]["kind"], "open-pr");
+
+    assert_eq!(cursor.runs_of(&id), 1, "no second run was started");
+    assert_eq!(transport.refs.lock().expect("lock").len(), 0);
+
+    let collected = deps_with_env(transport, &[], 1_796_172_000);
+    let again = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "collect",
+        ],
+        &collected,
+    );
+    assert_eq!(again.code, 0, "{}", again.err);
+    let kept: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(
+        kept["outcome"], "done",
+        "collect kept the result of the agent phase"
+    );
+}
+
+#[test]
+fn a_cursor_stage_creates_its_branch_in_the_prepare_job_with_contents_write() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let fake = tasks::repository();
+    let pem = fake.register_app(
+        4242,
+        "acme-web-factory",
+        &[("contents", "write"), ("issues", "write")],
+    );
+    tasks::seed(&fake, &tasks::at("coder", Status::Running, None));
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    transport.set_cursor(FakeCursor::new(CURSOR_KEY));
+    let deps = deps_with_env(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        &[
+            ("MW_APP_ID", "4242".to_owned()),
+            ("MW_APP_PRIVATE_KEY", pem),
+        ],
+        1_796_172_000,
+    );
+    let res = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    );
+    assert_eq!(res.code, 0, "{}", res.err);
+    let doc: Json = serde_json::from_str(&res.out).expect("json");
+    assert_eq!(doc["next"], "agent");
+    let asked = transport.token_requests.lock().expect("lock").clone();
+    assert!(
+        asked
+            .iter()
+            .any(|perms| perms.get("contents").map(String::as_str) == Some("write")),
+        "the prepare job asks for contents:write: {asked:?}"
+    );
+    let created = transport.refs.lock().expect("lock").clone();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].starts_with("refs/heads/mw/7-"), "{created:?}");
+}
+
+#[test]
+fn a_cursor_run_that_errors_becomes_a_failed_result() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    let id = cursor_agent_id();
+    cursor.put_agent(&id);
+    cursor.end(&id, "ERROR", "the clone failed");
+    let (res, _transport, _fake) = run_cursor_agent(&root, &cursor, Some(CURSOR_KEY));
+    assert_eq!(res.code, 0, "{}", res.err);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "failed");
+    assert_eq!(saved["failure_reason"], "agent_failed");
+    assert!(!root.join(".mw/result/raw.json").exists());
+}
+
+#[test]
+fn a_cursor_message_without_a_result_block_fails_closed() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    let id = cursor_agent_id();
+    cursor.put_agent(&id);
+    cursor.end(&id, "FINISHED", "I made the change.");
+    let (res, _transport, _fake) = run_cursor_agent(&root, &cursor, Some(CURSOR_KEY));
+    assert_eq!(res.code, 0, "{}", res.err);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "failed");
+    assert_eq!(saved["failure_reason"], "invalid_output");
+}
+
+#[test]
+fn a_cursor_stage_without_its_key_stops_before_any_call() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    let (res, transport, _fake) = run_cursor_agent(&root, &cursor, None);
+    assert_ne!(res.code, 0);
+    assert!(res.err.contains("MW_CURSOR_API_KEY"), "{}", res.err);
+    assert_eq!(cursor.requests().len(), 0);
+    assert!(transport.refs.lock().expect("lock").is_empty());
 }

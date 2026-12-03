@@ -1,6 +1,7 @@
 //! `mw run stage <id>`: executes one job phase (`prepare`, `agent`, `collect`, `finish`) of one
 //! stage for one task (`docs/specs/0004-providers.md`, `docs/specs/0005-state-and-reconcile.md`).
 
+mod cursor;
 mod hooks;
 mod prompt;
 mod summary;
@@ -704,7 +705,7 @@ async fn execute_prepare(
             summary: None,
         });
     };
-    match decide_prepare(marker.as_deref(), Some(&record), env.config, env.now) {
+    let outcome = match decide_prepare(marker.as_deref(), Some(&record), env.config, env.now) {
         PrepareDecision::Ignore(why) => Ok(PrepareOutcome {
             next: NextJob::None,
             status: "ignored".to_owned(),
@@ -723,7 +724,28 @@ async fn execute_prepare(
         PrepareDecision::RunBeforeHooks => {
             prepare_before_hooks(ctx, env, &cx, &task_id, &record).await
         }
+    }?;
+    if matches!(outcome.next, NextJob::Agent) && cursor::is_cursor(ctx) && !ctx.args.run.dry_run {
+        prepare_cursor_branch(ctx, env, &record).await?;
     }
+    Ok(outcome)
+}
+
+async fn prepare_cursor_branch(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    record: &TaskRecord,
+) -> Result<(), StageError> {
+    let meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let branch = branch_for_task(ctx.item, &meta.title, record);
+    cursor::create_branch(
+        env,
+        ctx.repo.owner(),
+        ctx.repo.name(),
+        &branch,
+        &meta.default_branch,
+    )
+    .await
 }
 
 async fn prepare_approval_before(
@@ -1097,6 +1119,9 @@ async fn execute_agent(
         review: review_var,
     };
     let rendered_prompt = prompt::render(&body_template, &vars).map_err(StageError::Runtime)?;
+    if cursor::is_cursor(ctx) {
+        return execute_cursor_agent(ctx, env, &record, &branch, &rendered_prompt).await;
+    }
     let claude_args = prompt::claude_args(ctx.effective, &env.config.limits);
     write_agent_outputs(
         ctx,
@@ -1108,6 +1133,10 @@ async fn execute_agent(
         &claude_args,
     );
 
+    Ok(prepared_outcome(ctx, &record))
+}
+
+fn prepared_outcome(ctx: &PhaseRunArgs<'_>, record: &TaskRecord) -> AgentPhaseOutcome {
     let md = summary::render(&summary::SummaryInput {
         factory: ctx.shape.name.as_deref().unwrap_or("factory"),
         stage: &ctx.args.id,
@@ -1121,11 +1150,93 @@ async fn execute_agent(
         writes: &[],
         note: None,
     });
+    AgentPhaseOutcome {
+        status: "running".to_owned(),
+        ignored: None,
+        summary: Some(md),
+    }
+}
+
+async fn execute_cursor_agent(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    record: &TaskRecord,
+    branch: &str,
+    prompt: &str,
+) -> Result<AgentPhaseOutcome, StageError> {
+    if ctx.args.run.dry_run {
+        return Ok(AgentPhaseOutcome {
+            status: "running".to_owned(),
+            ignored: None,
+            summary: Some(format!(
+                "dry run: would dispatch a Cursor agent for `{}`",
+                ctx.args.id
+            )),
+        });
+    }
+    let ended = cursor::run(ctx, env, record, branch, prompt).await?;
+    let mut result = normalize_agent_result(ended.conclusion, &ended.output);
+    if let Some(message) = &ended.message {
+        result.summary = Some(format!("the Cursor run failed: {message}"));
+        result.failure_reason = Some("agent_failed".to_owned());
+    }
+    let root = workspace_root(ctx.found, ctx.global);
+    write_result_files(&root, &result, &ended.output);
+    let intent = IntentFile {
+        stage: ctx.args.id.clone(),
+        item: ctx.item,
+        attempt: record.attempt,
+        branch: Some(branch.to_owned()),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&intent) {
+        let _ = write_local_file(root.join(INTENT_PATH), &json);
+    }
+
+    let cx = RunCx::factory();
+    let task_id = TaskId::new(ctx.item.to_string());
+    let mut noted = record.clone();
+    let stage = noted.current_mut();
+    stage.provider = Some("cursor".to_owned());
+    stage.run = Some(ended.agent.clone());
+    stage.branch = Some(branch.to_owned());
+    env.adapter.write_record(&cx, &task_id, &noted).await?;
+
+    let link = ended
+        .url
+        .as_deref()
+        .map_or_else(String::new, |url| format!(" ({url})"));
+    let md = summary::render(&summary::SummaryInput {
+        factory: ctx.shape.name.as_deref().unwrap_or("factory"),
+        stage: &ctx.args.id,
+        phase: "agent",
+        item: ctx.item,
+        attempt: record.attempt,
+        status: "running",
+        outcome: Some(&result.outcome),
+        summary: Some(&format!(
+            "Cursor agent `{}`{link} ended with `{}`",
+            ended.agent, ended.conclusion
+        )),
+        cost_usd: None,
+        writes: &[],
+        note: None,
+    });
     Ok(AgentPhaseOutcome {
         status: "running".to_owned(),
         ignored: None,
         summary: Some(md),
     })
+}
+
+fn write_result_files(root: &std::path::Path, result: &AgentResult, raw_output: &str) {
+    if let Ok(text) = serde_json::to_string_pretty(result) {
+        let _ = write_local_file(root.join(RESULT_PATH), &text);
+    }
+    if result.failure_reason.is_none() && !raw_output.trim().is_empty() {
+        let _ = write_local_file(root.join(RAW_RESULT_PATH), raw_output);
+    } else {
+        let _ = fs::remove_file(root.join(RAW_RESULT_PATH));
+    }
 }
 
 fn read_prompt_body(ctx: &PhaseRunArgs<'_>) -> Result<String, StageError> {
@@ -1183,26 +1294,27 @@ fn run_collect<O: Write, E: Write>(
     deps: &AuthDeps,
     output: &mut Output<O, E>,
 ) -> u8 {
-    let conclusion = deps
-        .env
-        .var("MW_AGENT_CONCLUSION")
-        .unwrap_or_else(|| "success".to_owned());
-    let raw_output = deps.env.var("MW_AGENT_OUTPUT").unwrap_or_default();
-    let result = normalize_agent_result(&conclusion, &raw_output);
     let root = global
         .directory
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    if !args.run.dry_run {
-        if let Ok(text) = serde_json::to_string_pretty(&result) {
-            let _ = write_local_file(root.join(RESULT_PATH), &text);
+    let reported = deps.env.var("MW_AGENT_CONCLUSION");
+    let written = if reported.is_none() && deps.env.var("MW_AGENT_OUTPUT").is_none() {
+        fs::read_to_string(root.join(RESULT_PATH))
+            .ok()
+            .and_then(|text| serde_json::from_str::<AgentResult>(&text).ok())
+    } else {
+        None
+    };
+    let conclusion = reported.unwrap_or_else(|| "success".to_owned());
+    let result = written.unwrap_or_else(|| {
+        let raw_output = deps.env.var("MW_AGENT_OUTPUT").unwrap_or_default();
+        let result = normalize_agent_result(&conclusion, &raw_output);
+        if !args.run.dry_run {
+            write_result_files(&root, &result, &raw_output);
         }
-        if result.failure_reason.is_none() && !raw_output.trim().is_empty() {
-            let _ = write_local_file(root.join(RAW_RESULT_PATH), &raw_output);
-        } else {
-            let _ = fs::remove_file(root.join(RAW_RESULT_PATH));
-        }
-    }
+        result
+    });
     let intent_item = fs::read_to_string(root.join(INTENT_PATH))
         .ok()
         .and_then(|s| serde_json::from_str::<IntentFile>(&s).ok())

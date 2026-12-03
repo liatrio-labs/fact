@@ -670,7 +670,7 @@ pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         finish_secrets: phase_refs(agent, "after", "secret"),
         prepare_variables: phase_refs(agent, "before", "variable"),
         finish_variables: phase_refs(agent, "after", "variable"),
-        prepare: phase_permissions(agent, "before"),
+        prepare: prepare_permissions(agent),
         finish: finish_permissions(agent),
         gate_before: gate_shape(agent, "before"),
         gate_after: gate_shape(agent, "after"),
@@ -856,6 +856,14 @@ fn collect_plain_refs(plain: &Plain, kind: &str, names: &mut BTreeSet<String>) {
 }
 
 /// What the approval gate and the hooks of one phase need to write.
+fn prepare_permissions(agent: &EffectiveAgent) -> BTreeSet<&'static str> {
+    let mut needs = phase_permissions(agent, "before");
+    if text_at(agent, &["provider"]) == Some("cursor") {
+        needs.insert("contents:write");
+    }
+    needs
+}
+
 fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static str> {
     let mut needs = BTreeSet::new();
     if setting_at(agent, &["approval", phase])
