@@ -261,9 +261,10 @@ jobs:
     with:
       version: ${{ needs.verify-tag.outputs.tag }}
 
-  # The tap token lives in a secret, which a job-level `if` cannot read, so the check runs as a job of its own.
-  tap-token:
-    name: check for the Homebrew tap token
+  # The app ID is an Actions variable and the key is a secret, which a job-level `if` cannot read, so the check runs as
+  # a job of its own. Both must be set; if either is missing the formula is not pushed, and the summary says why.
+  tap-app:
+    name: check for the Homebrew tap app
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
@@ -271,29 +272,30 @@ jobs:
     steps:
       - id: check
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          APP_ID: ${{ vars.HOMEBREW_TAP_APP_ID }}
+          APP_KEY: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
         run: |
-          if [ -n "$TAP_TOKEN" ]; then
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
             echo "set=true" >> "$GITHUB_OUTPUT"
           else
             echo "set=false" >> "$GITHUB_OUTPUT"
-            echo "HOMEBREW_TAP_TOKEN is not set, so the Homebrew formula is not pushed to liatrio-labs/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"
+            echo "HOMEBREW_TAP_APP_ID (variable) or HOMEBREW_TAP_APP_PRIVATE_KEY (secret) is not set, so the Homebrew formula is not pushed to liatrio-labs/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. Only a stable
-  # release (no `-` in the version) reaches the tap, as inkup's formula does. The secret is HOMEBREW_TAP_TOKEN, the
-  # name inkup uses, so one secret serves both tap pushes.
+  # release (no `-` in the version) reaches the tap. The push uses an installation token minted from the tap GitHub App
+  # (HOMEBREW_TAP_APP_ID and HOMEBREW_TAP_APP_PRIVATE_KEY, the names inkup uses), and the commit is authored as the app's
+  # bot identity.
   homebrew:
     name: push the Homebrew formula
-    needs: [verify-tag, tap-token, install-test]
-    if: needs.tap-token.outputs.set == 'true' && !contains(needs.verify-tag.outputs.version, '-')
+    needs: [verify-tag, tap-app, install-test]
+    if: needs.tap-app.outputs.set == 'true' && !contains(needs.verify-tag.outputs.version, '-')
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       TAG: ${{ needs.verify-tag.outputs.tag }}
       VERSION: ${{ needs.verify-tag.outputs.version }}
-      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,9 +305,23 @@ jobs:
           set -euo pipefail
           install/homebrew/formula.sh "$TAG" > "$RUNNER_TEMP/millwright.rb"
           test -s "$RUNNER_TEMP/millwright.rb"
+      - id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOMEBREW_TAP_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: liatrio-labs
+          repositories: homebrew-tap
+          permission-contents: write
       - name: Push the formula to the tap
+        env:
+          TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
+          APP_SLUG: ${{ steps.tap-token.outputs.app-slug }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          bot="${APP_SLUG}[bot]"
+          bot_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
           basic="$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w 0)"
           echo "::add-mask::$basic"
           auth="AUTHORIZATION: basic $basic"
@@ -314,8 +330,8 @@ jobs:
           mkdir -p "$tap/Formula"
           cp "$RUNNER_TEMP/millwright.rb" "$tap/Formula/millwright.rb"
           cd "$tap"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name "$bot"
+          git config user.email "${bot_id}+${bot}@users.noreply.github.com"
           git add Formula/millwright.rb
           if git diff --cached --quiet; then
             echo "Formula/millwright.rb is already at $VERSION; nothing to push"
