@@ -126,6 +126,12 @@ impl<O: Write, E: Write> Output<O, E> {
         writeln!(self.out, "{line}").ok();
     }
 
+    /// Clear the terminal and put the cursor at the top, for a view that redraws. `anstream`
+    /// removes the sequence when stdout is not a terminal, so a pipe sees plain lines.
+    pub(crate) fn redraw(&mut self) {
+        write!(self.out, "\x1b[H\x1b[2J").ok();
+    }
+
     /// Print a result line of prose on stdout: `prefix` and then `text`, wrapped to the width
     /// of stdout, with continuation lines indented by `indent`.
     pub(crate) fn result_hanging(&mut self, prefix: &str, indent: usize, text: &str) {
@@ -212,6 +218,18 @@ mod tests {
         output.result("ok");
         assert_eq!(text(output.out), "ok\n");
         assert_eq!(text(output.err), "");
+    }
+
+    #[test]
+    fn redraw_clears_a_terminal_and_leaves_a_pipe_alone() {
+        let mut piped = captured(ColorWhen::Never);
+        piped.redraw();
+        piped.result("row");
+        assert_eq!(text(piped.out), "row\n");
+
+        let mut terminal = captured(ColorWhen::Always);
+        terminal.redraw();
+        assert_eq!(text(terminal.out), "\u{1b}[H\u{1b}[2J");
     }
 
     #[test]

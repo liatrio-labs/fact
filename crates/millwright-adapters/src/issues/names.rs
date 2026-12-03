@@ -81,6 +81,11 @@ impl Names {
         labels
     }
 
+    /// The label of a done task.
+    pub(super) fn done_label(&self) -> String {
+        format!("{}done", self.prefix)
+    }
+
     /// The marker the labels show, if they show one.
     pub(super) fn marker(&self, labels: &BTreeSet<String>) -> Option<StageMarker> {
         let stage_prefix = self.stage_prefix();

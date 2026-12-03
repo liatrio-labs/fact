@@ -11,30 +11,20 @@ mod event;
 use std::io::Write;
 use std::path::Path;
 
-use millwright_adapters::http::block_on;
-use millwright_adapters::issues::GitHubIssues;
 use millwright_adapters::{
-    Actor, Comment, CoordinationProvider, ProviderError, RunCx, Stage, StageMarker, StageStatus,
-    TaskId, TaskRecord, Trust,
+    Actor, Comment, CoordinationProvider, ProviderError, RunCx, TaskId, Trust,
 };
-use millwright_config::plan::{AgentShape, FactoryShape, GateShape};
 use millwright_diag::{Diagnostic, codes};
-use millwright_run::limits::{FactoryLimits, FactoryUsage, Intake, intake};
-use millwright_run::{
-    Context, Gate, Incoming, Permission, Person, Review, Status, WaitFor, decide,
-};
+use millwright_run::{Context, Gate, Incoming, Review, WaitFor, decide};
 use serde::Serialize;
 
 use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
-use crate::plan;
-use crate::policy::home_repo;
+use crate::task::{self, Facts, at_capacity, gate_of, person};
 use event::{Kind, Seen};
 
 const USAGE: u8 = 2;
-const RUNTIME: u8 = 1;
-const REMOTE: u8 = 5;
 
 pub(crate) fn run<O: Write, E: Write>(
     args: &RunSignalArgs,
@@ -65,67 +55,21 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         output.hint("  This event is not about a task, so there is nothing to do.");
         return 0;
     };
-    if global.offline {
-        output.diagnostic(
-            &Diagnostic::new(
-                &codes::MW0707,
-                "`mw run signal` reads GitHub and cannot run offline",
-            )
-            .help("run it without --offline"),
-        );
-        return 7;
-    }
-    plan::with_factory(global, output, |found, _resolved, shape, _graph, output| {
-        let Some(repo) = home_repo(&found.dir, global.repo.as_deref()).or_else(|| {
-            deps.env
-                .var("GITHUB_REPOSITORY")
-                .and_then(|name| millwright_config::policy::RepoName::parse(&name))
-        }) else {
-            output.diagnostic(
-                &Diagnostic::new(&codes::MW0003, "cannot tell which repository to use").help(
-                    "pass --repo owner/name, or run mw in a checkout that has an `origin` remote",
-                ),
-            );
-            return RUNTIME;
-        };
-        let client = match plan::client(global, deps) {
-            Ok(client) => client,
-            Err((diagnostic, exit)) => {
-                output.diagnostic(&diagnostic);
-                return exit;
+    task::with_tasks(
+        "mw run signal",
+        global,
+        deps,
+        args.run.dry_run,
+        output,
+        |facts, output| {
+            let id = TaskId::new(item.to_string());
+            match task::run_async(handle(facts, &id, &seen), output) {
+                Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
+                Ok(Err(error)) => task::failed(&error, output),
+                Err(code) => code,
             }
-        };
-        let login = factory_login(shape, deps);
-        let adapter =
-            GitHubIssues::new(client.client.duplicate(), repo.owner(), repo.name(), &login)
-                .with_prefix(&shape.label_prefix)
-                .with_intake_label(&shape.intake_label)
-                .with_flow(flow(shape));
-        let facts = Facts {
-            adapter: &adapter,
-            shape,
-            login: &login,
-            repository: format!("{repo}"),
-            now: now(deps),
-            dry_run: args.run.dry_run,
-        };
-        let id = TaskId::new(item.to_string());
-        let code = match block_on(handle(&facts, &id, &seen)) {
-            Ok(Ok(outcome)) => report(&outcome, item, global.json, output),
-            Ok(Err(error)) => failed(&error, output),
-            Err(error) => {
-                output.diagnostic(
-                    &Diagnostic::new(&codes::MW0003, "could not run the async runtime")
-                        .note(error.to_string()),
-                );
-                RUNTIME
-            }
-        };
-        for line in client.traces() {
-            output.hint(&line);
-        }
-        code
-    })
+        },
+    )
 }
 
 fn read_event(deps: &AuthDeps) -> Result<Seen, Box<Diagnostic>> {
@@ -172,52 +116,6 @@ fn resolve<O: Write, E: Write>(
     }
     output.result(&item.to_string());
     0
-}
-
-fn now(deps: &AuthDeps) -> u64 {
-    deps.clock
-        .now()
-        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// The login the factory's writes carry: `MW_FACTORY_LOGIN`, or the bot of the app by its slug.
-fn factory_login(shape: &FactoryShape, deps: &AuthDeps) -> String {
-    deps.env
-        .var("MW_FACTORY_LOGIN")
-        .unwrap_or_else(|| login_of(&shape.identity))
-}
-
-fn login_of(identity: &millwright_config::identity::IdentityShape) -> String {
-    if identity.kind == millwright_config::identity::IdentityKind::ActionsToken {
-        return "github-actions[bot]".to_owned();
-    }
-    let mut slug = String::new();
-    for c in identity.name.to_lowercase().chars() {
-        let dash = !c.is_ascii_alphanumeric();
-        if dash && (slug.is_empty() || slug.ends_with('-')) {
-            continue;
-        }
-        slug.push(if dash { '-' } else { c });
-    }
-    format!("{}[bot]", slug.trim_end_matches('-'))
-}
-
-fn flow(shape: &FactoryShape) -> Vec<(String, String)> {
-    shape
-        .agents
-        .iter()
-        .map(|agent| (agent.id.clone(), String::new()))
-        .collect()
-}
-
-struct Facts<'a> {
-    adapter: &'a GitHubIssues,
-    shape: &'a FactoryShape,
-    login: &'a str,
-    repository: String,
-    now: u64,
-    dry_run: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -280,127 +178,8 @@ async fn handle(facts: &Facts<'_>, id: &TaskId, seen: &Seen) -> Result<Outcome, 
     if facts.dry_run {
         return Ok(outcome);
     }
-    apply(facts, id, &decision, shown, &mut outcome).await?;
+    outcome.retriggered = task::apply(facts, id, &decision, shown).await?.retriggered;
     Ok(outcome)
-}
-
-async fn apply(
-    facts: &Facts<'_>,
-    id: &TaskId,
-    decision: &millwright_run::Decision,
-    shown: Option<&TaskRecord>,
-    outcome: &mut Outcome,
-) -> Result<(), ProviderError> {
-    let cx = RunCx::factory();
-    let adapter = facts.adapter;
-    if let Some(record) = &decision.record {
-        adapter.write_record(&cx, id, record).await?;
-    }
-    let moved = if decision.record.is_some() || decision.revert_marker {
-        match shown {
-            Some(record) => project(adapter, &cx, id, record).await?,
-            None => false,
-        }
-    } else {
-        false
-    };
-    for reply in &decision.replies {
-        adapter.reply(&cx, id, reply).await?;
-    }
-    if decision.retrigger && !moved {
-        adapter.retrigger(&cx, id).await?;
-        outcome.retriggered = true;
-    }
-    outcome.retriggered |= decision.retrigger && moved;
-    Ok(())
-}
-
-/// Shows the record's stage and status as labels. True when the stage label is new, which
-/// starts the stage's job by itself.
-async fn project(
-    adapter: &GitHubIssues,
-    cx: &RunCx,
-    id: &TaskId,
-    record: &TaskRecord,
-) -> Result<bool, ProviderError> {
-    let before = adapter.task(cx, id).await?.stage.map(|marker| marker.stage);
-    let marker = marker_of(record);
-    adapter.set_stage(cx, id, &marker).await?;
-    Ok(marker.status != StageStatus::Closed && before.as_ref() != Some(&marker.stage))
-}
-
-fn marker_of(record: &TaskRecord) -> StageMarker {
-    let status = match record.status {
-        Status::Queued => StageStatus::Queued,
-        Status::Running => StageStatus::Running,
-        Status::Waiting => StageStatus::Waiting,
-        Status::Failed => StageStatus::Failed,
-        Status::Paused => StageStatus::Paused,
-        Status::Done => StageStatus::Done,
-        Status::Closed => StageStatus::Closed,
-    };
-    StageMarker {
-        stage: Stage::new(&record.stage),
-        status,
-    }
-}
-
-async fn at_capacity(facts: &Facts<'_>, id: &TaskId) -> Result<bool, ProviderError> {
-    let listed = facts.adapter.in_flight(&RunCx::factory()).await?;
-    let running = listed
-        .iter()
-        .filter(|task| task.id != *id && task.stage.status != StageStatus::Queued)
-        .count();
-    let limits = FactoryLimits {
-        max_items_in_flight: facts.shape.max_items_in_flight,
-        ..FactoryLimits::default()
-    };
-    let usage = FactoryUsage {
-        items_in_flight: running as u64,
-        ..FactoryUsage::default()
-    };
-    Ok(intake(&limits, &usage) == Intake::Queue)
-}
-
-/// The gate the task waits at, with the approvers it names.
-fn gate_of(shape: &FactoryShape, record: Option<&TaskRecord>) -> Option<(Gate, Vec<String>)> {
-    use millwright_run::phase::Phase;
-    let record = record?;
-    let agent: &AgentShape = shape.agent(&record.stage)?;
-    let gate: &GateShape = match record.phase? {
-        Phase::ApprovalBefore => agent.gate_before.as_ref()?,
-        Phase::ApprovalAfter => agent.gate_after.as_ref()?,
-        _ => return None,
-    };
-    let wait_for = match gate.wait_for.as_str() {
-        "signal" => WaitFor::Signal {
-            approve: gate.approve_label.clone(),
-            reject: gate.reject_label.clone(),
-        },
-        "pr-approval" => WaitFor::PrApproval,
-        "pr-merged" => WaitFor::PrMerged,
-        _ => WaitFor::Command,
-    };
-    let min_role = Permission::parse(&gate.min_role).unwrap_or(Permission::Write);
-    Some((Gate { wait_for, min_role }, gate.approvers.clone()))
-}
-
-async fn person(
-    facts: &Facts<'_>,
-    login: &str,
-    gate: Option<&(Gate, Vec<String>)>,
-) -> Result<Person, ProviderError> {
-    let cx = RunCx::factory();
-    let permission = facts.adapter.permission(&cx, &Actor::new(login)).await?;
-    let approver = match gate {
-        Some((_, approvers)) => facts.adapter.is_listed(login, approvers).await,
-        None => true,
-    };
-    Ok(Person {
-        login: login.to_owned(),
-        permission,
-        approver,
-    })
 }
 
 async fn incoming(
@@ -510,28 +289,6 @@ fn report<O: Write, E: Write>(
     };
     output.result(&line);
     0
-}
-
-fn failed<O: Write, E: Write>(error: &ProviderError, output: &mut Output<O, E>) -> u8 {
-    match error {
-        ProviderError::NotFound { what } => {
-            output.diagnostic(&Diagnostic::new(
-                &codes::MW0706,
-                format!("GitHub has no {what}"),
-            ));
-            REMOTE
-        }
-        ProviderError::Failed { reason } => {
-            output.diagnostic(
-                &Diagnostic::new(&codes::MW0706, "GitHub refused a request").note(reason.clone()),
-            );
-            REMOTE
-        }
-        other => {
-            output.diagnostic(&Diagnostic::new(&codes::MW0003, other.to_string()));
-            RUNTIME
-        }
-    }
 }
 
 #[cfg(test)]
