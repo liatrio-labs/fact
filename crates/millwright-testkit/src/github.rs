@@ -22,6 +22,7 @@ use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
 mod permissions;
+mod projects;
 mod pulls;
 
 pub use crate::app::FakeConversion;
@@ -96,6 +97,7 @@ struct FakeFile {
 
 #[derive(Default)]
 struct State {
+    projects: projects::Projects,
     labels: Vec<FakeLabel>,
     blobs: BTreeMap<String, String>,
     trees: BTreeMap<String, Vec<(String, String)>>,
@@ -696,6 +698,9 @@ impl FakeGitHub {
         state.requests.push(format!("{} {path}", request.method));
         if path == "/user" {
             return reply(200, &json!({ "id": 1, "login": "alice", "name": "Alice" }));
+        }
+        if path == "/graphql" && request.method == Method::Post {
+            return state.projects.graphql(&body);
         }
         let authorization = request
             .headers
