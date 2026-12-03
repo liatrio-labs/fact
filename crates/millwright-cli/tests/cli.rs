@@ -39,6 +39,7 @@ const NESTED_COMMANDS: &[&str] = &[
     "auth logout",
     "run stage",
     "run signal",
+    "run forward",
     "self update",
 ];
 
@@ -258,4 +259,18 @@ fn auth_status_without_credentials_exits_four() {
         .code(4)
         .stdout("")
         .stderr(predicate::str::contains("MW0701"));
+}
+
+#[test]
+fn run_forward_outside_a_job_exits_two_and_names_the_event_variable() {
+    mw().args(["run", "forward", "--home", "acme/factory"])
+        .env_remove("GITHUB_EVENT_NAME")
+        .env_remove("GITHUB_EVENT_PATH")
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(
+            predicates::str::contains("MW0901")
+                .and(predicates::str::contains("GITHUB_EVENT_NAME is not set")),
+        );
 }

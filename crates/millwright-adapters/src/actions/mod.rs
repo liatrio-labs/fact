@@ -6,9 +6,12 @@
 //! a plan can say exactly which file changed. Every workflow starts with an ownership header,
 //! and that header is how a later plan tells a file mw wrote from one that a person wrote.
 
+mod dispatch;
 mod pins;
 mod render;
 pub mod target;
+
+pub use dispatch::dispatch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

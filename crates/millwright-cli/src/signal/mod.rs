@@ -77,28 +77,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
 }
 
 fn read_event(deps: &AuthDeps) -> Result<Seen, Box<Diagnostic>> {
-    let unreadable = |why: String| {
-        Box::new(
-            Diagnostic::new(
-                &codes::MW0901,
-                "the event that started this job cannot be read",
-            )
-            .note(why)
-            .help("run `mw run signal` in a job that GitHub Actions started"),
-        )
-    };
-    let name = deps
-        .env
-        .var("GITHUB_EVENT_NAME")
-        .ok_or_else(|| unreadable("GITHUB_EVENT_NAME is not set".to_owned()))?;
-    let path = deps
-        .env
-        .var("GITHUB_EVENT_PATH")
-        .ok_or_else(|| unreadable("GITHUB_EVENT_PATH is not set".to_owned()))?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| unreadable(format!("{path}: {error}")))?;
-    let payload =
-        serde_json::from_str(&text).map_err(|error| unreadable(format!("{path}: {error}")))?;
+    let (name, payload) = crate::forward::load_event(deps, "mw run signal")?;
     Ok(event::read(&name, &payload))
 }
 
