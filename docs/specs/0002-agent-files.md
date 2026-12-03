@@ -256,7 +256,7 @@ Why limits matter for chained triggers: each stage is started by another stage's
 1. `max-loops` bounds each edge that closes a cycle (required, `MW0406`).
 2. Per-run `limits` bound the cost of each run in the loop.
 3. `cooldown` spaces reruns, so a loop cannot burn its whole budget in minutes and a person has time to notice and `/mw pause`.
-4. Factory limits in `_factory.md` (`max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) bound the total across all stages and tasks.
+4. Factory limits in `_factory.md` (`max-runs-per-item`, `max-runs-per-day`, `budget-per-day`) bound the total across all stages and tasks. At run time, `max-items-in-flight` is checked at intake, `max-runs-per-item` is checked before each agent run, and a run that reports more spend than its `budget` fails with the reason `budget`. `max-runs-per-day` and `budget-per-day` are not checked at run time yet: they need the records of finished tasks, which the adapter does not list.
 
 `mw validate` warns on a trigger cycle where an agent has no limits set by the team, in its file or in `_factory.md` `defaults.limits`, or has any limit set to `none` (`MW0412`).
 

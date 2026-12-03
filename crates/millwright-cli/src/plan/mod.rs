@@ -800,6 +800,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         labels: Vec::new(),
         agents: Vec::new(),
         max_items_in_flight: None,
+        max_runs_per_item: None,
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),

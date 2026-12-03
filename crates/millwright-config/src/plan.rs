@@ -235,6 +235,8 @@ pub struct FactoryShape {
     pub agents: Vec<AgentShape>,
     /// `limits.max-items-in-flight`: tasks in the factory at once, or `None` for no limit.
     pub max_items_in_flight: Option<u64>,
+    /// `limits.max-runs-per-item`: agent runs for one task, or `None` for no limit.
+    pub max_runs_per_item: Option<u64>,
     /// `events.runner`: the `runs-on` labels of generated jobs.
     pub runner: Vec<String>,
     /// `events.reconcile-every` in minutes, or `None` when it is `off`.
@@ -347,6 +349,7 @@ pub fn shape(
             })
             .collect(),
         max_items_in_flight: max_items_in_flight(entries),
+        max_runs_per_item: max_runs_per_item(entries),
         runner: runner(entries),
         reconcile_every_minutes: reconcile_every(entries),
         secrets: secret_needs(&ordered),
@@ -714,6 +717,18 @@ fn max_items_in_flight(entries: &[Entry]) -> Option<u64> {
     }
     let number = number_in(entries, &["limits", "max-items-in-flight"]);
     Some(number.unwrap_or(DEFAULT_MAX_ITEMS_IN_FLIGHT))
+}
+
+const DEFAULT_MAX_RUNS_PER_ITEM: u64 = 10;
+
+/// `limits.max-runs-per-item`: the built-in 10 when unset, and `None` for `none`.
+fn max_runs_per_item(entries: &[Entry]) -> Option<u64> {
+    let text = text_in(entries, &["limits", "max-runs-per-item"]);
+    if text.as_deref() == Some("none") {
+        return None;
+    }
+    let number = number_in(entries, &["limits", "max-runs-per-item"]);
+    Some(number.unwrap_or(DEFAULT_MAX_RUNS_PER_ITEM))
 }
 
 fn number_in(entries: &[Entry], path: &[&str]) -> Option<u64> {
@@ -1392,6 +1407,16 @@ mod tests {
             ("reviewer.md", REVIEWER),
         ]);
         assert_eq!(shape.max_items_in_flight, Some(5));
+    }
+
+    #[test]
+    fn factory_limits_default_to_ten_runs_per_item() {
+        let shape = shape_of(&[
+            ("planner.md", PLANNER),
+            ("coder.md", CODER),
+            ("reviewer.md", REVIEWER),
+        ]);
+        assert_eq!(shape.max_runs_per_item, Some(10));
     }
 
     #[test]
