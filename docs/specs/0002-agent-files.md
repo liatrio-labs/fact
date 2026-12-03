@@ -699,7 +699,7 @@ Built in slice 21, except the parts that need later slices:
 - A file digest is `sha256:` and the SHA-256 of the file's bytes as written, so any change to a file changes it, including a change of spacing. The graph digest is taken over the stages and edges without their positions, so it changes with a trigger and not with a prompt.
 - `[adapters.github-actions.actions]` lists each action that a generated job uses, with the tag and the commit SHA that the job is pinned to. These are the pins that ship with `mw`. `mw plan` and `mw apply` ask GitHub which commit each tag names now and warn with `MW0617` when it is not the pinned one. The jobs keep the pin. The warning is a check: a tag that cannot be resolved says nothing. `action-ref` is not a setting yet, so there is no user choice to resolve.
 - `mw validate --locked` exits `3` with `MW0614` (no lock), `MW0616` (unreadable), or `MW0615` (a file or the graph differs). It compares files and the graph only, and it makes no request. A newer `mw` than the one in `[mw].version` is the business of `mw plan`, because it says nothing about the files.
-- Not built: `sha256` of the `mw` binaries under `[mw]` (they need the release checksums), the `cursor` and `claude-code-action` adapter tables (no run-time adapter reads them yet), the `[policy]` table, and the `lock-stale` check at run time (`mw run`).
+- Not built: `sha256` of the `mw` binaries under `[mw]` (they need the release checksums), the `cursor` and `claude-code-action` adapter tables (no run-time adapter reads them yet), and the `lock-stale` check at run time (`mw run`).
 
 ## Durations and amounts
 
