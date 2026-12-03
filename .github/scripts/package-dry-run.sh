@@ -26,6 +26,13 @@ done
 
 cd "${work}"
 export CARGO_TARGET_DIR="${work}/target"
-cargo package --workspace --exclude millwright-testkit --locked
+# The publish set. The test `the_dry_run_script_packages_the_publish_set` keeps this list equal to the
+# crates that millwright-cli needs. The dev-only crates (millwright-testkit, millwright-evals) are not in it.
+cargo package --locked \
+  --package millwright-diag \
+  --package millwright-config \
+  --package millwright-run \
+  --package millwright-adapters \
+  --package millwright-cli
 
 echo "package dry run: ok"

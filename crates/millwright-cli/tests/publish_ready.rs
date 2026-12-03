@@ -213,7 +213,23 @@ fn the_publish_set_is_the_cli_and_its_libraries_and_never_the_test_kit() {
     assert_eq!(
         closure, expected,
         "millwright-cli needs a different set of workspace crates on crates.io; update PUBLISH_SET \
-         and docs/roadmap.md (Q-CRATES-PUBLISH-SET), and keep millwright-testkit a dev-dependency"
+         and the dry run script (spec 0009, Q-CRATES-PUBLISH-SET), and keep millwright-testkit a dev-dependency"
+    );
+}
+
+#[test]
+fn the_dry_run_script_packages_the_publish_set() {
+    let script = fs::read_to_string(root().join(".github/scripts/package-dry-run.sh"))
+        .expect("read the dry run script");
+    let packaged: BTreeSet<String> = script
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("--package "))
+        .map(|name| name.trim_end_matches(" \\").to_owned())
+        .collect();
+    let expected: BTreeSet<String> = PUBLISH_SET.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        packaged, expected,
+        "the dry run must package exactly the publish set"
     );
 }
 
