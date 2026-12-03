@@ -206,6 +206,29 @@ Why the labeler check matters: GitHub sends a `labeled` event for labels attache
 
 Adapter id `github`. Branches, pull requests, reviews, and checks through the GitHub REST API, as the factory app. Pull request, review, and check-suite events reach GitHub Actions directly (`events.push: native`).
 
+| Capability | Level | How |
+| --- | --- | --- |
+| `branch.create` | native | `POST /repos/{o}/{r}/git/refs` from the sha of the `from` branch. Only `mw/` branches. A branch that exists is left as it is. |
+| `pr.open` | native | `POST /repos/{o}/{r}/pulls`, then `POST /repos/{o}/{r}/issues/{n}/labels` for the labels that the pull request lacks. |
+| `pr.read` | native | `GET /repos/{o}/{r}/pulls/{n}` and its reviews. |
+| `pr.review` | native | `POST /repos/{o}/{r}/pulls/{n}/reviews` with the event `APPROVE`, `REQUEST_CHANGES`, or `COMMENT`. |
+| `checks.read` | native | The check runs of the head commit of the pull request. Commit statuses are not read. |
+| `events.push` | native | Pull request and pull request review events reach GitHub Actions directly. |
+| `identity` | native | The factory GitHub App. |
+| `provision`, `drift.read` | unsupported | This adapter owns no resource that `mw plan` shows. |
+
+Built in slice 25. The adapter is `GitHubRepository` in `millwright-adapters`. A pull request is `#<number>` (`PrRef`).
+
+- `create_branch` refuses a name outside `mw/` before any request. A missing `from` branch is `NotFound`. A `422` on the create is read as "the branch exists" when the branch is there.
+- `open_pr` needs the head branch to exist (`NotFound` if not), and a branch with an open pull request gets that pull request back with no write, except for labels it lacks. When another client opens a pull request for the branch between the list and the create, GitHub answers `422` and the adapter returns the pull request that exists. A pull request that was merged or closed does not count: the branch gets a new one. The text, the base, and the draft flag come from the request. The outputs step adds the task marker to the body.
+- `pr` maps `merged` to `Merged`, a closed pull request to `Closed`, and any other to `Open`. It lists the reviews that stand: `APPROVED`, `CHANGES_REQUESTED`, and `COMMENTED`. A pending review is a draft and a dismissed review no longer counts, so neither is listed. The author of a review is the login that GitHub reports, not a name that the caller passes.
+- `review` posts as the identity of the credential. GitHub answers `422` to a review that approves or asks for changes on a pull request that the same identity opened, and to a review that asks for changes or comments with no text. The adapter returns that answer as `Refused`, and the outputs step records the write as rejected with the reason. A factory whose app opens the pull request can therefore only comment on it. Whether the reviewer stage should use another identity is a decision for a human; it is not decided here.
+- `checks` is `Pending` for a run that has not completed, `Passed` for `success`, `neutral`, and `skipped`, and `Failed` for any other conclusion.
+- `interpret` reads the raw event by `name` and the fields `action`, `branch` (the head branch), and `merged`: `pull_request` with `opened` or `reopened` is `PrOpened`, `pull_request` with `closed` and `merged: true` is `PrMerged`, and `pull_request_review` with `submitted` is `PrReviewed`. Any other event, and an event with no branch, is not an event of the factory.
+- The adapter does not edit a workflow, a secret, or a repository setting, and it has no method that merges a pull request.
+
+The conformance suite for the repository kind and the fake pull request API in the test kit cover each call. The fake answers like GitHub on the points above: a pull request needs an existing head branch and base, a branch has one open pull request, and the rules for your own pull request and for an empty review body. The suite checks that a review keeps its verdict and text, and leaves the author to the code host.
+
 ## GitHub Actions event adapter
 
 Adapter id `github-actions`. mw generates these workflows in the factory's home repository (the target repository, in the default layout). They are committed. Each starts with an ownership header.
