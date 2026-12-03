@@ -70,7 +70,7 @@ error[MW0205]: `pr` is not defined in `approval.after.message`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.31",
+  "mw_version": "0.0.32",
   "directory": ".millwright/agents",
   "stages": [
     {
