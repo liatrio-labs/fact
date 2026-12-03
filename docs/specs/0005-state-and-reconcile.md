@@ -204,6 +204,8 @@ One factory-authored record per task, created at intake and updated in place. It
 
 mw trusts a record only if the factory identity authored it. A record from anyone else is ignored and reported.
 
+In [token-only mode](0006-identity-and-secrets.md#token-only-mode) the author is `github-actions[bot]`, which every workflow in the repository shares. The record then carries `written_by_run`, the id of the Actions run that wrote it. mw trusts the record only if that run belongs to a workflow under `.github/workflows/mw-`. The field is absent in the other modes.
+
 ### The stage marker wins on stage
 
 If a person moves a task by changing its stage marker in the tracker, that is a valid instruction. `mw run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and mw rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.

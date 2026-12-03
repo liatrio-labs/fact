@@ -358,3 +358,179 @@ fn assigning_people_is_idempotent() {
         ["alice"]
     );
 }
+
+const BOT: &str = "github-actions[bot]";
+const STAGE_RUN: &str = "9001";
+
+fn token_only(run_id: Option<&str>) -> (FakeGitHub, GitHubIssues) {
+    let fake = FakeGitHub::new("acme", "web");
+    fake.set_factory_login(BOT);
+    fake.put_issue(7, "Add a thing");
+    fake.put_role("alice", "write");
+    fake.put_run_path(STAGE_RUN, ".github/workflows/mw-stage-coder.yml");
+    fake.put_run_path("9002", ".github/workflows/build.yml");
+    let client =
+        GitHubClient::with_transport(SecretString::new("tok_fake"), Arc::new(fake.clone()));
+    let issues = GitHubIssues::new(client, "acme", "web", BOT);
+    let issues = match run_id {
+        Some(id) => issues.with_actions_run(id),
+        None => issues.with_token_only(),
+    };
+    (fake, issues)
+}
+
+#[test]
+fn the_adapter_in_token_only_mode_passes_the_coordination_conformance_suite() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    fake.put_role("mallory", "none");
+    let mut fixtures = fixtures();
+    fixtures.stranger = Actor::new("mallory");
+    conformance::coordination(&issues, &fixtures)
+        .into_result()
+        .expect("conformance");
+}
+
+#[test]
+fn a_record_is_stamped_with_the_run_that_wrote_it_and_read_back() {
+    let (_fake, issues) = token_only(Some(STAGE_RUN));
+    let record = TaskRecord::new("acme", "7", "coder");
+    run(issues.write_record(&RunCx::factory(), &task(), &record)).expect("writes");
+    let read = run(issues.record(&RunCx::factory(), &task()))
+        .expect("reads")
+        .expect("a record");
+    assert_eq!(read.written_by_run.as_deref(), Some(STAGE_RUN));
+    assert_eq!(read.stage, "coder");
+}
+
+#[test]
+fn a_record_written_by_another_workflow_of_the_repository_is_ignored() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    let mut forged = TaskRecord::new("acme", "7", "forged");
+    forged.written_by_run = Some("9002".to_owned());
+    fake.put_comment(7, BOT, "NONE", &forged_state(&forged));
+    assert_eq!(
+        run(issues.record(&RunCx::factory(), &task())).expect("reads"),
+        None
+    );
+}
+
+#[test]
+fn a_record_with_no_run_or_a_run_that_is_gone_is_ignored() {
+    for stamp in [None, Some("4040".to_owned()), Some("../9001".to_owned())] {
+        let (fake, issues) = token_only(None);
+        let mut forged = TaskRecord::new("acme", "7", "forged");
+        forged.written_by_run = stamp.clone();
+        fake.put_comment(7, BOT, "NONE", &forged_state(&forged));
+        assert_eq!(
+            run(issues.record(&RunCx::factory(), &task())).expect("reads"),
+            None,
+            "{stamp:?}"
+        );
+        assert!(
+            fake.requests().iter().all(|line| !line.contains("..")),
+            "{stamp:?}"
+        );
+    }
+}
+
+#[test]
+fn a_forged_record_does_not_hide_the_real_one() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    let mut forged = TaskRecord::new("acme", "7", "forged");
+    forged.written_by_run = Some("9002".to_owned());
+    fake.put_comment(7, BOT, "NONE", &forged_state(&forged));
+    let real = TaskRecord::new("acme", "7", "coder");
+    run(issues.write_record(&RunCx::factory(), &task(), &real)).expect("writes");
+    assert_eq!(
+        run(issues.record(&RunCx::factory(), &task()))
+            .expect("reads")
+            .map(|r| r.stage),
+        Some("coder".to_owned())
+    );
+}
+
+#[test]
+fn an_app_adapter_reads_a_record_without_asking_about_runs() {
+    let (fake, issues) = setup();
+    let real = TaskRecord::new("acme", "7", "coder");
+    run(issues.write_record(&RunCx::factory(), &task(), &real)).expect("writes");
+    run(issues.record(&RunCx::factory(), &task())).expect("reads");
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|line| !line.contains("/actions/"))
+    );
+}
+
+#[test]
+fn a_job_token_starts_the_next_stage_by_dispatch() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    run(issues.set_stage(
+        &RunCx::factory(),
+        &task(),
+        &marker("coder", StageStatus::Running),
+    ))
+    .expect("moves");
+    assert_eq!(
+        fake.dispatches(),
+        [(
+            "mw-stage-coder.yml".to_owned(),
+            serde_json::json!({ "ref": "main", "inputs": { "item": "7" } })
+        )]
+    );
+    assert_eq!(
+        fake.issue_labels(7).into_iter().collect::<Vec<_>>(),
+        ["mw:running", "mw:stage:coder"]
+    );
+}
+
+#[test]
+fn moving_to_the_same_stage_again_dispatches_nothing() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    let running = marker("coder", StageStatus::Running);
+    run(issues.set_stage(&RunCx::factory(), &task(), &running)).expect("first");
+    run(issues.set_stage(&RunCx::factory(), &task(), &running)).expect("second");
+    assert_eq!(fake.dispatches().len(), 1);
+}
+
+#[test]
+fn a_queued_or_closed_task_has_no_workflow_to_dispatch() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    for status in [StageStatus::Queued, StageStatus::Closed] {
+        run(issues.set_stage(&RunCx::factory(), &task(), &marker("coder", status))).expect("moves");
+    }
+    assert_eq!(fake.dispatches(), []);
+}
+
+#[test]
+fn retrigger_dispatches_the_current_stage_and_leaves_the_labels() {
+    let (fake, issues) = token_only(Some(STAGE_RUN));
+    run(issues.set_stage(
+        &RunCx::factory(),
+        &task(),
+        &marker("coder", StageStatus::Failed),
+    ))
+    .expect("moves");
+    let before = fake.issue_labels(7);
+    run(issues.retrigger(&RunCx::factory(), &task())).expect("retriggers");
+    assert_eq!(fake.dispatches().len(), 2);
+    assert_eq!(fake.issue_labels(7), before);
+}
+
+#[test]
+fn a_person_or_an_app_retriggers_with_the_label_and_dispatches_nothing() {
+    let (fake, issues) = setup();
+    run(issues.set_stage(
+        &RunCx::factory(),
+        &task(),
+        &marker("coder", StageStatus::Failed),
+    ))
+    .expect("moves");
+    run(issues.retrigger(&RunCx::factory(), &task())).expect("retriggers");
+    assert_eq!(fake.dispatches(), []);
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|line| line.starts_with("DELETE") && line.contains("/labels/mw%3Astage%3Acoder"))
+    );
+}

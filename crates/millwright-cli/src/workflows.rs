@@ -9,6 +9,7 @@ use millwright_adapters::actions::{
     self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow,
 };
 use millwright_config::graph::Graph;
+use millwright_config::identity::IdentityKind;
 use millwright_config::lock::{self, PolicyLock};
 use millwright_config::plan::{AgentShape, FactoryShape};
 use millwright_diag::{Diagnostic, codes};
@@ -180,6 +181,7 @@ pub(crate) fn prepare(
         reconcile_every_minutes: shape.reconcile_every_minutes,
         digest: actions::factory_digest(&parts),
         directory: directory.clone(),
+        job_token: shape.identity.kind == IdentityKind::ActionsToken,
     };
     let stages: Vec<Stage> = shape
         .agents
@@ -202,7 +204,7 @@ pub(crate) fn prepare(
             .note(error.to_string()),
         ]
     })?;
-    let excess = actions::excess(&workflows, &stages);
+    let excess = actions::excess(&workflows, &stages, spec.job_token);
     if !excess.is_empty() {
         return Err(excess
             .iter()

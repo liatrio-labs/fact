@@ -100,6 +100,9 @@ struct State {
     secrets: Store,
     app: AppStore,
     issues: IssueStore,
+    run_paths: BTreeMap<String, String>,
+    dispatches: Vec<(String, Value)>,
+    can_create_pull_requests: bool,
 }
 
 impl State {
@@ -500,6 +503,23 @@ impl FakeGitHub {
         }
     }
 
+    /// A workflow run `id` of the workflow file `path`, for example
+    /// `.github/workflows/mw-stage-coder.yml`.
+    pub fn put_run_path(&self, id: &str, path: &str) {
+        self.lock().run_paths.insert(id.to_owned(), path.to_owned());
+    }
+
+    /// The `workflow_dispatch` calls so far: the workflow file and the request body.
+    #[must_use]
+    pub fn dispatches(&self) -> Vec<(String, Value)> {
+        self.lock().dispatches.clone()
+    }
+
+    /// Sets "Allow GitHub Actions to create and approve pull requests" (off by default).
+    pub fn set_pull_request_creation(&self, allowed: bool) {
+        self.lock().can_create_pull_requests = allowed;
+    }
+
     /// Makes the owner of the repository an organization (the default is a user).
     pub fn set_org_owner(&self, org: bool) {
         self.lock().org_owner = org;
@@ -828,8 +848,24 @@ fn route(
                 .route(method, other, query, body)
                 .unwrap_or_else(not_found)
         }
+        (Method::Get, "/actions/permissions/workflow") => reply(
+            200,
+            &json!({
+                "default_workflow_permissions": "read",
+                "can_approve_pull_request_reviews": state.can_create_pull_requests
+            }),
+        ),
+        (Method::Post, other)
+            if other.starts_with("/actions/workflows/") && other.ends_with("/dispatches") =>
+        {
+            let file =
+                other["/actions/workflows/".len()..other.len() - "/dispatches".len()].to_owned();
+            state.dispatches.push((file, body.clone()));
+            reply(204, &Value::Null)
+        }
         (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
             workflow_run(state, method, &other["/actions/runs/".len()..])
+        }
         }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state
@@ -849,6 +885,11 @@ fn workflow_run(state: &mut State, method: Method, rest: &str) -> HttpResponse {
     let (id, cancel) = rest
         .strip_suffix("/cancel")
         .map_or((rest, false), |id| (id, true));
+    if matches!(method, Method::Get) && !cancel {
+        if let Some(path) = state.run_paths.get(id) {
+            return reply(200, &json!({ "path": format!("{path}@refs/heads/main") }));
+        }
+    }
     let Some((status, conclusion)) = state.runs.get_mut(id) else {
         return not_found();
     };
