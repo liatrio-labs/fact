@@ -30,6 +30,8 @@ use crate::output::Output;
 use crate::policy::home_repo;
 use crate::validate;
 
+mod local;
+
 /// Exit code for a factory directory that is invalid (spec 0003, exit code 3).
 const INVALID_DIRECTORY: u8 = 3;
 /// Exit code for an authentication or permission problem.
@@ -114,6 +116,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         ),
     )];
     let repo = home_repo(&found.dir, global.repo.as_deref());
+    checks.extend(local::checks(&found, &resolved, repo.as_ref()));
     let (remote, exit) = if global.offline {
         (offline_checks(&needs), 0)
     } else {
