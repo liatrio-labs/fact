@@ -263,12 +263,10 @@ jobs:
 
   # The app ID is an Actions variable and the key is a secret, which a job-level `if` cannot read, so the check runs as
   # a job of its own. Both must be set; if either is missing the formula is not pushed, and the summary says why. The
-  # key lives in the protected `release` environment, which a job reads only when it names that environment, so this
-  # job names it too.
+  # variable and the key are organization-level, so any job reads them.
   tap-app:
     name: check for the Homebrew tap app
     runs-on: ubuntu-latest
-    environment: release
     permissions: {}
     outputs:
       set: ${{ steps.check.outputs.set }}
@@ -288,7 +286,8 @@ jobs:
   # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. Only a stable
   # release (no `-` in the version) reaches the tap. The push uses an installation token minted from the tap GitHub App
   # (HOMEBREW_TAP_APP_ID and HOMEBREW_TAP_APP_PRIVATE_KEY, the names inkup uses), and the commit is authored as the app's
-  # bot identity. The key is read from the `release` environment, which Casey limits to v* tags.
+  # bot identity. The job names the `release` environment, which Casey limits to v* tags; the organization secret
+  # resolves inside it.
   homebrew:
     name: push the Homebrew formula
     needs: [verify-tag, tap-app, install-test]
