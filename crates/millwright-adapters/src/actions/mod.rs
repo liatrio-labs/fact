@@ -87,11 +87,9 @@ pub struct Stage {
     pub credentials: Vec<(String, String)>,
     /// The names of the secrets that the prepare job reads.
     pub prepare_secrets: Vec<String>,
-    /// The names of the Actions variables that the prepare job reads.
     pub prepare_variables: Vec<String>,
     /// The names of the secrets that the finish job reads.
     pub finish_secrets: Vec<String>,
-    /// The names of the Actions variables that the finish job reads.
     pub finish_variables: Vec<String>,
     /// The stage label that starts the workflow. `None` when the stage marker is not a label.
     pub label: Option<String>,
