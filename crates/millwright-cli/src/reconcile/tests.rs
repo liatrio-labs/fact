@@ -439,3 +439,28 @@ fn a_task_that_changes_between_the_read_and_the_write_is_left_to_the_next_run() 
     assert_eq!(record_on(&fake, 41).map(|r| r.status), Some(Status::Paused));
     assert_eq!(plain_replies_on(&fake, 41).len(), 0);
 }
+
+#[test]
+fn a_stage_label_that_a_person_moved_is_left_for_a_signal() {
+    let fake = repository();
+    let mut late = task(&fake, 41, "coder", Status::Running);
+    late.current_mut().deadline = Some(ago(60));
+    seed(&fake, 41, &late);
+    fake.unlabel_issue(41, "mw:stage:coder");
+    fake.label_issue(41, "mw:stage:planner");
+    let done = reconcile(&fake);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert!(
+        done.err
+            .contains("#41: skipped (its stage marker does not match its record)"),
+        "{}",
+        done.err
+    );
+    assert_eq!(
+        record_on(&fake, 41).map(|r| r.status),
+        Some(Status::Running)
+    );
+    assert_eq!(labels(&fake, 41), ["mw:running", "mw:stage:planner"]);
+    assert_eq!(plain_replies_on(&fake, 41).len(), 0);
+}

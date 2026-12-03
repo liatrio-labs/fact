@@ -6,6 +6,7 @@
 //! interval and nothing else.
 
 use crate::limits::{RunLimits, Seconds, cooldown_over, timed_out};
+use crate::phase::Phase;
 use crate::record::TaskRecord;
 use crate::signal::Decision;
 use crate::status::{Status, TaskEvent, next_status};
@@ -86,7 +87,10 @@ pub fn decide(seen: &Seen<'_>) -> Reconciled {
 
 fn running(seen: &Seen<'_>) -> Reconciled {
     let stage = seen.record.stages.get(&seen.record.stage);
+    // The deadline limits the agent phase. After a retry, a resume, or the end of the agent, the
+    // stage record may still hold the deadline of an earlier run.
     let deadline = stage
+        .filter(|_| seen.record.phase == Some(Phase::Agent))
         .and_then(|stage| stage.deadline.as_deref())
         .and_then(parse_utc);
     if timed_out(deadline, seen.now) {

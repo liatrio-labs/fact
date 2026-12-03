@@ -127,10 +127,10 @@ async fn reconcile(
         let done = decide(&seen);
         let Some(action) = done.action else { continue };
         if !facts.dry_run {
-            if !unchanged(facts, &cx, &task.id, &record).await? {
+            if let Some(why) = stale(facts, &cx, &task.id, &record).await? {
                 report.skipped.push(Skipped {
                     item: task.id.as_str().to_owned(),
-                    why: "the task changed while reconcile was reading it".to_owned(),
+                    why: why.to_owned(),
                 });
                 continue;
             }
@@ -156,18 +156,28 @@ async fn reconcile(
     Ok(report)
 }
 
-/// Whether the record is still the one that was decided on. Reconcile holds no lock on the
-/// task, so a signal that wrote in between wins and the next run decides again.
-async fn unchanged(
+/// Why the task must not be written now, or `None` when the record is still the one that was
+/// decided on and the stage marker still shows it. Reconcile holds no lock on the task, so a
+/// signal that wrote in between wins; and a marker that a person moved while the signal was lost
+/// is theirs to keep, so reconcile leaves it for a signal.
+async fn stale(
     facts: &Facts<'_>,
     cx: &RunCx,
     id: &millwright_adapters::TaskId,
     seen: &millwright_adapters::TaskRecord,
-) -> Result<bool, ProviderError> {
-    Ok(matches!(
-        facts.adapter.record_state(cx, id).await?,
-        RecordState::Read(now) if *now == *seen
-    ))
+) -> Result<Option<&'static str>, ProviderError> {
+    match facts.adapter.record_state(cx, id).await? {
+        RecordState::Read(now) if *now == *seen => {}
+        _ => return Ok(Some("the task changed while reconcile was reading it")),
+    }
+    let shown = facts.adapter.task(cx, id).await?.stage;
+    let wanted = task::marker_of(seen);
+    // A queued task shows the one label `stage:queued`, whatever its stage.
+    let matches = shown.is_some_and(|shown| {
+        shown.status == wanted.status
+            && (wanted.status == StageStatus::Queued || shown.stage == wanted.stage)
+    });
+    Ok((!matches).then_some("its stage marker does not match its record"))
 }
 
 fn limits_of(facts: &Facts<'_>, stage: &str) -> RunLimits {

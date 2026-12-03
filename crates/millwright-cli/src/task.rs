@@ -249,7 +249,7 @@ async fn project(
     Ok(marker.status != StageStatus::Closed && before.as_ref() != Some(&marker.stage))
 }
 
-fn marker_of(record: &TaskRecord) -> StageMarker {
+pub(crate) fn marker_of(record: &TaskRecord) -> StageMarker {
     let status = match record.status {
         Status::Queued => StageStatus::Queued,
         Status::Running => StageStatus::Running,

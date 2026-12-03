@@ -250,12 +250,12 @@ Built in slice 29, in part. `millwright_run::reconcile::decide` is a pure functi
 
 | State of the task | What reconcile does |
 | --- | --- |
-| `running`, and the deadline of the stage record has passed | Fails the task with the reason `timeout`, sets `last_run_ended_at`, and comments that a person can run `/mw retry`. mw has no agent adapter yet, so it does not ask a provider whether the agent finished. |
+| `running` in the agent phase, and the deadline of the stage record has passed (a deadline in any other phase belongs to an earlier run and is ignored) | Fails the task with the reason `timeout`, sets `last_run_ended_at`, and comments that a person can run `/mw retry`. mw has no agent adapter yet, so it does not ask a provider whether the agent finished. |
 | `running`, the stage record has no `started_at`, and the last line of the event log is older than 15 minutes | Starts the stage job again (removes and adds the stage label) and logs `restarted`. |
 | The same, after two `restarted` lines in a row | Fails the task with the reason `interrupted` and comments. |
 | `queued`, `max-items-in-flight` leaves room, and the cooldown of its stage is over | Moves it to `running` and starts the stage job. Room counts the tasks that reconcile started in the same run. |
 
-Reconcile does not hold the lock of a task, because its job runs under the factory's own group. So it reads the record again just before it writes, and when the record changed, it skips the task with a line on stderr and the next run decides again. A second run on the same state changes nothing: the grace period and the `restarted` lines in the log bound each step. Not built yet, and listed in the spec above: provider polling and the completion of a run that ended (needs the agent adapters), polled intake and polling of target repositories with `forward: false`, detection of approvals that arrived while the event source was down, repair of a stale marker (needs the timeline to tell who moved it), and the drift task.
+Reconcile does not hold the lock of a task, because its job runs under the factory's own group. So it reads the record and the stage marker again just before it writes. When the record changed, or the marker does not show the record (a person moved the label and the signal is lost or late), it skips the task with a line on stderr and leaves the move to a signal. A second run on the same state changes nothing: the grace period and the `restarted` lines in the log bound each step. Not built yet, and listed in the spec above: provider polling and the completion of a run that ended (needs the agent adapters), polled intake and polling of target repositories with `forward: false`, detection of approvals that arrived while the event source was down, repair of a stale marker (needs the timeline to tell who moved it), and the drift task.
 
 ## GitHub adapter: labels, the state comment, and the inventory
 

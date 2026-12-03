@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::phase::Phase;
 use crate::record::StageRecord;
 
 const NOW: Seconds = 1_796_000_000;
@@ -23,6 +24,7 @@ fn record(status: Status) -> TaskRecord {
 }
 
 fn with_stage(mut record: TaskRecord, stage: StageRecord) -> TaskRecord {
+    record.phase = Some(Phase::Agent);
     record.stages.insert("coder".to_owned(), stage);
     record
 }
@@ -58,6 +60,26 @@ fn a_running_stage_past_its_deadline_fails_with_a_reason_and_a_reply() {
     assert_eq!(next.events.last().map(|e| e.1.as_str()), Some("timeout"));
     assert!(done.decision.replies[0].contains("/mw retry"));
     assert!(!done.decision.retrigger);
+}
+
+#[test]
+fn a_deadline_of_an_earlier_run_does_not_time_out_a_retried_task() {
+    let mut retried = with_stage(
+        record(Status::Running),
+        StageRecord {
+            started_at: Some(at(7200)),
+            deadline: Some(at(3600)),
+            ..StageRecord::default()
+        },
+    );
+    retried.attempt = 2;
+    retried.phase = None;
+    retried.log(&at(30), "retry", "wendy");
+    assert_eq!(run(&retried).action, None);
+    for phase in [Phase::ApprovalAfter, Phase::HooksAfter, Phase::Outputs] {
+        retried.phase = Some(phase);
+        assert_eq!(run(&retried).action, None, "{phase:?}");
+    }
 }
 
 #[test]
