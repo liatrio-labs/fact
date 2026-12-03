@@ -17,7 +17,7 @@ use millwright_run::{Status, TaskRecord};
 use millwright_testkit::github::FakeGitHub;
 use serde_json::Value;
 
-use super::poll::AgentPoll;
+use super::poll::{AgentPoll, NoPoll};
 use super::*;
 use crate::cli::{Cli, Command};
 use crate::testing::tasks::{at, plain_replies_on, record_on, repository, seed_task};
@@ -1032,4 +1032,169 @@ fn a_repository_that_cannot_be_read_skips_the_drift_check_and_the_rest_goes_on()
     assert!(!done.out.contains("Drift"), "{}", done.out);
     assert!(done.err.contains("Drift check skipped"), "{}", done.err);
     assert_eq!(drift_tasks(&fake), Vec::<u64>::new());
+}
+
+/// Sends the Cursor API to its fake and everything else to the fake of GitHub.
+#[derive(Debug)]
+struct Both {
+    github: FakeGitHub,
+    cursor: millwright_testkit::cursor::FakeCursor,
+}
+
+impl HttpTransport for Both {
+    fn send(
+        &self,
+        request: millwright_adapters::http::HttpRequest,
+    ) -> millwright_adapters::http::BoxFuture<
+        '_,
+        Result<millwright_adapters::http::HttpResponse, millwright_adapters::http::TransportError>,
+    > {
+        if request.url.starts_with("https://api.cursor.com") {
+            self.cursor.send(request)
+        } else {
+            self.github.send(request)
+        }
+    }
+}
+
+/// `mw reconcile` as the workflow runs it: the providers answer for the stages that name them.
+fn reconcile_providers(
+    transport: Arc<dyn HttpTransport>,
+    factory: &str,
+    env: &[(&str, &str)],
+) -> Outcome {
+    let mut deps = testing::deps(true, Some(transport));
+    let mut vars = BTreeMap::from([("GH_TOKEN".to_owned(), testing::fake_token())]);
+    vars.extend(env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+    deps.env = Arc::new(Env(vars));
+    let directory = factory_path(factory);
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &directory,
+        "--repo",
+        "acme/web",
+        "reconcile",
+    ])
+    .expect("the command line parses");
+    let Command::Reconcile(command) = &cli.command else {
+        panic!("not a reconcile command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    let code = run_with_deps(command, &cli.global, &deps, &mut output);
+    let (out, err) = output.into_parts();
+    Outcome {
+        code,
+        out: String::from_utf8(out.into_inner()).expect("stdout is text"),
+        err: String::from_utf8(err.into_inner()).expect("stderr is text"),
+    }
+}
+
+fn provider_run(fake: &FakeGitHub, number: u64, stage: &str, provider: &str, run: &str) {
+    let mut record = task(fake, number, stage, Status::Running);
+    let current = record.current_mut();
+    current.started_at = Some(ago(600));
+    current.deadline = Some(format_utc(NOW + 1800));
+    current.provider = Some(provider.to_owned());
+    current.run = Some(run.to_owned());
+    seed(fake, number, &record);
+}
+
+#[test]
+fn a_claude_stage_whose_workflow_run_failed_fails_the_task_before_its_deadline() {
+    let fake = repository();
+    provider_run(&fake, 41, "coder", "claude-code-action", "9001");
+    fake.put_run("9001", "completed", Some("failure"));
+    let done = reconcile_providers(Arc::new(fake.clone()), "reconcile", &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        done.out,
+        "  #41: run-failed, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    let replies = plain_replies_on(&fake, 41);
+    assert!(replies[0].contains("failure"), "{replies:?}");
+}
+
+#[test]
+fn a_claude_stage_whose_workflow_run_is_still_going_is_left_alone() {
+    let fake = repository();
+    provider_run(&fake, 41, "coder", "claude-code-action", "9001");
+    fake.put_run("9001", "in_progress", None);
+    let done = reconcile_providers(Arc::new(fake.clone()), "reconcile", &[]);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+}
+
+#[test]
+fn a_claude_stage_past_its_deadline_has_its_workflow_run_cancelled() {
+    let fake = repository();
+    provider_run(&fake, 41, "coder", "claude-code-action", "9001");
+    let mut late = record_on(&fake, 41).expect("record");
+    late.current_mut().deadline = Some(ago(60));
+    let body = millwright_run::comment::render(
+        &late,
+        &millwright_run::comment::View {
+            rows: &[],
+            description: "",
+            intent: "",
+        },
+    );
+    let id = fake.issue_comments(41)[0].id;
+    drop(fake.send(millwright_adapters::http::HttpRequest {
+        method: millwright_adapters::http::Method::Patch,
+        url: format!("https://api.github.com/repos/acme/web/issues/comments/{id}"),
+        headers: BTreeMap::new(),
+        body: Some(serde_json::json!({ "body": body }).to_string()),
+    }));
+    fake.put_run("9001", "in_progress", None);
+    let done = reconcile_providers(Arc::new(fake.clone()), "reconcile", &[]);
+    assert_eq!(
+        done.out,
+        "  #41: timed-out, now failed at coder\n  Checked 1 tasks, changed 1.\n"
+    );
+    assert!(
+        fake.requests()
+            .contains(&"POST /repos/acme/web/actions/runs/9001/cancel".to_owned()),
+        "{:?}",
+        fake.requests()
+    );
+}
+
+fn cursor_stage(
+    key: Option<&str>,
+) -> (FakeGitHub, millwright_testkit::cursor::FakeCursor, Outcome) {
+    let fake = repository();
+    provider_run(&fake, 41, "builder", "cursor", "bc-9");
+    let cursor = millwright_testkit::cursor::FakeCursor::new("key-1");
+    cursor.put_agent("bc-9");
+    cursor.end("bc-9", "ERROR", "the build broke");
+    let transport = Arc::new(Both {
+        github: fake.clone(),
+        cursor: cursor.clone(),
+    });
+    let env: Vec<(&str, &str)> = key
+        .map(|key| ("MW_CURSOR_API_KEY", key))
+        .into_iter()
+        .collect();
+    let done = reconcile_providers(transport, "reconcile-cursor", &env);
+    (fake, cursor, done)
+}
+
+#[test]
+fn a_cursor_stage_whose_agent_run_failed_fails_the_task_when_the_job_has_the_key() {
+    let (fake, _cursor, done) = cursor_stage(Some("key-1"));
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(
+        done.out,
+        "  #41: run-failed, now failed at builder\n  Checked 1 tasks, changed 1.\n"
+    );
+    assert!(plain_replies_on(&fake, 41)[0].contains("builder"));
+}
+
+#[test]
+fn a_cursor_stage_gets_no_answer_without_the_key() {
+    let (fake, cursor, done) = cursor_stage(None);
+    assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
+    assert!(cursor.requests().is_empty(), "{:?}", cursor.requests());
+    drop(fake);
 }

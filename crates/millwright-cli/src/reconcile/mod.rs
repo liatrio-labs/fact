@@ -22,7 +22,7 @@ use crate::task::{self, Facts};
 
 mod poll;
 
-use poll::{NoPoll, Poll};
+use poll::{Poll, Providers};
 
 /// How long one run may take when `--time-budget` does not say.
 pub(crate) const DEFAULT_BUDGET: Duration = Duration::from_secs(5 * 60);
@@ -41,18 +41,6 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     deps: &AuthDeps,
     output: &mut Output<O, E>,
 ) -> u8 {
-    run_with_poll(args, global, deps, &NoPoll, output)
-}
-
-/// `mw reconcile` with a poller that asks the providers where the agent runs stand.
-pub(crate) fn run_with_poll<P: Poll, O: Write, E: Write>(
-    args: &ReconcileArgs,
-    global: &GlobalArgs,
-    deps: &AuthDeps,
-    poll: &P,
-    output: &mut Output<O, E>,
-) -> u8 {
-    let budget = args.time_budget.unwrap_or(DEFAULT_BUDGET);
     task::with_tasks(
         "mw reconcile",
         global,
@@ -60,20 +48,52 @@ pub(crate) fn run_with_poll<P: Poll, O: Write, E: Write>(
         args.dry_run,
         output,
         |facts, output| {
-            let clock = || task::now(deps);
-            match task::run_async(reconcile(facts, budget, &clock, poll), output) {
-                Ok(Ok(mut report)) => {
-                    match drift::check(facts) {
-                        Ok(drift) => report.drift = Some(drift),
-                        Err(why) => output.hint(&format!("  Drift check skipped ({why}).")),
-                    }
-                    print(&report, args.dry_run, global.json, output)
-                }
-                Ok(Err(error)) => task::failed(&error, output),
-                Err(code) => code,
-            }
+            let poll = Providers::new(facts.client, facts.owner, facts.name, facts.shape, deps);
+            report_on(facts, args, global, deps, &poll, output)
         },
     )
+}
+
+/// `mw reconcile` with a poller that asks the providers where the agent runs stand.
+#[cfg(test)]
+pub(crate) fn run_with_poll<P: Poll, O: Write, E: Write>(
+    args: &ReconcileArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    poll: &P,
+    output: &mut Output<O, E>,
+) -> u8 {
+    task::with_tasks(
+        "mw reconcile",
+        global,
+        deps,
+        args.dry_run,
+        output,
+        |facts, output| report_on(facts, args, global, deps, poll, output),
+    )
+}
+
+fn report_on<P: Poll, O: Write, E: Write>(
+    facts: &Facts<'_>,
+    args: &ReconcileArgs,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    poll: &P,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let budget = args.time_budget.unwrap_or(DEFAULT_BUDGET);
+    let clock = || task::now(deps);
+    match task::run_async(reconcile(facts, budget, &clock, poll), output) {
+        Ok(Ok(mut report)) => {
+            match drift::check(facts) {
+                Ok(drift) => report.drift = Some(drift),
+                Err(why) => output.hint(&format!("  Drift check skipped ({why}).")),
+            }
+            print(&report, args.dry_run, global.json, output)
+        }
+        Ok(Err(error)) => task::failed(&error, output),
+        Err(code) => code,
+    }
 }
 
 /// What one task came to.

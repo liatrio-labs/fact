@@ -39,6 +39,8 @@ pub enum Polled {
 /// The run of a task that reconcile can ask its provider about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PollTarget<'a> {
+    /// The stage whose agent file names the provider.
+    pub stage: &'a str,
     /// The provider named in the agent file, as the stage record keeps it.
     pub provider: &'a str,
     /// The provider's id of the run.
@@ -55,7 +57,11 @@ pub fn pollable(record: &TaskRecord) -> Option<PollTarget<'_>> {
     let stage = record.stages.get(&record.stage)?;
     let provider = stage.provider.as_deref().filter(|name| !name.is_empty())?;
     let run = stage.run.as_deref().filter(|id| !id.is_empty())?;
-    Some(PollTarget { provider, run })
+    Some(PollTarget {
+        stage: &record.stage,
+        provider,
+        run,
+    })
 }
 
 /// What reconcile needs to know about one task.

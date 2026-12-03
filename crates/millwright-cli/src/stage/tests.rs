@@ -598,6 +598,40 @@ Run hook.
 }
 
 #[test]
+fn a_claude_stage_records_its_workflow_run_when_the_agent_starts() {
+    let coder = r"---
+description: Implement the task.
+trigger: intake
+provider: claude-code-action
+limits:
+  timeout: 15m
+---
+Go.
+";
+    let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
+    let fake = tasks::repository();
+    tasks::seed(&fake, &tasks::at("coder", Status::Running, None));
+    let transport = Arc::new(StageTransport::new(fake.clone()));
+    let deps = deps_with_env(
+        transport,
+        &[("GITHUB_RUN_ID", "9001".to_owned())],
+        1_796_274_000,
+    );
+    let prepared = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "prepare",
+        ],
+        &deps,
+    );
+    assert_eq!(prepared.code, 0, "{}", prepared.err);
+    let record = tasks::record_on(&fake, 7).expect("record");
+    let stage = &record.stages["coder"];
+    assert_eq!(stage.provider.as_deref(), Some("claude-code-action"));
+    assert_eq!(stage.run.as_deref(), Some("9001"));
+}
+
+#[test]
 fn agent_phase_mints_read_only_app_token_and_masks_secrets() {
     let factory_app = r"---
 version: 1
