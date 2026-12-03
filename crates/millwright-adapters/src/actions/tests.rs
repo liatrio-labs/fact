@@ -457,7 +457,7 @@ fn the_forwarding_workflow_is_the_same_bytes_every_time_and_holds_no_token() {
 #[test]
 fn a_forwarding_job_never_exceeds_the_token_ceiling() {
     let forward = generate_forward(&spec(), "acme/factory").expect("generates");
-    assert_eq!(excess(&[forward], &[]), []);
+    assert_eq!(excess(&[forward], &[], spec().job_token), []);
 }
 
 #[test]

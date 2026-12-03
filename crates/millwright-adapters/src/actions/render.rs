@@ -2,7 +2,7 @@
 //! refuses anything that could change what a workflow does, so that an agent id or a label
 //! prefix cannot add a step or an expression.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::pins;
@@ -302,12 +302,16 @@ pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error>
     text.push_str("    timeout-minutes: 5\n    permissions: {}\n    steps:\n");
     setup(&mut text, spec);
     let _ = writeln!(text, "      - run: mw run forward --home {home}");
-    app_env(&mut text, "        ");
+    app_env(&mut text, "        ", spec);
     Ok(Workflow {
         name: "mw-forward".to_owned(),
         path: ".github/workflows/mw-forward.yml".to_owned(),
         text,
-        jobs: vec![job("forward", JobKind::Forward, &[])],
+        jobs: vec![Job {
+            id: "forward".to_owned(),
+            kind: JobKind::Forward,
+            token: BTreeMap::new(),
+        }],
     })
 }
 
