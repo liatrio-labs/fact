@@ -16,9 +16,11 @@ use millwright_adapters::http::{
 use serde_json::{Value, json};
 
 use crate::app::AppStore;
+use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
 pub use crate::app::FakeConversion;
+pub use crate::issues::FakeComment;
 pub use crate::secrets::FakeOrgSecret;
 
 const API: &str = "https://api.github.com";
@@ -84,6 +86,7 @@ struct State {
     pulls: Vec<FakePull>,
     secrets: Store,
     app: AppStore,
+    issues: IssueStore,
 }
 
 impl State {
@@ -339,6 +342,72 @@ impl FakeGitHub {
             .insert(format!("{repository}@{reference}"), sha.to_owned());
     }
 
+    /// An open issue.
+    pub fn put_issue(&self, number: u64, title: &str) {
+        self.lock().issues.put_issue(number, title, false);
+    }
+
+    /// An open pull request, which the issues API also lists but a task is never.
+    pub fn put_pull_issue(&self, number: u64, title: &str) {
+        self.lock().issues.put_issue(number, title, true);
+    }
+
+    /// Close an issue.
+    pub fn close_issue(&self, number: u64) {
+        self.lock().issues.close(number);
+    }
+
+    /// The labels on an issue.
+    #[must_use]
+    pub fn issue_labels(&self, number: u64) -> std::collections::BTreeSet<String> {
+        self.lock().issues.labels(number)
+    }
+
+    /// Someone puts a label on an issue.
+    pub fn label_issue(&self, number: u64, label: &str) {
+        self.lock().issues.put_label(number, label);
+    }
+
+    /// Someone takes a label off an issue.
+    pub fn unlabel_issue(&self, number: u64, label: &str) {
+        self.lock().issues.remove_label_of(number, label);
+    }
+
+    /// The people assigned to an issue.
+    #[must_use]
+    pub fn issue_assignees(&self, number: u64) -> std::collections::BTreeSet<String> {
+        self.lock().issues.assignees(number)
+    }
+
+    /// What `login` may do in the repository: `admin`, `maintain`, `write`, `triage`, or `read`.
+    pub fn put_role(&self, login: &str, role: &str) {
+        self.lock().issues.put_role(login, role);
+    }
+
+    /// Make `login` an active member of the team `org/team`.
+    pub fn put_team_member(&self, org: &str, team: &str, login: &str) {
+        self.lock().issues.put_team_member(org, team, login);
+    }
+
+    /// The login that the client's writes are made as.
+    pub fn set_factory_login(&self, login: &str) {
+        self.lock().issues.set_factory(login);
+    }
+
+    /// Someone comments on an issue. Returns the comment id.
+    #[allow(clippy::must_use_candidate)]
+    pub fn put_comment(&self, number: u64, author: &str, association: &str, body: &str) -> u64 {
+        self.lock()
+            .issues
+            .put_comment(number, author, association, body)
+    }
+
+    /// The comments on an issue, oldest first.
+    #[must_use]
+    pub fn issue_comments(&self, number: u64) -> Vec<FakeComment> {
+        self.lock().issues.comments(number)
+    }
+
     /// Makes the owner of the repository an organization (the default is a user).
     pub fn set_org_owner(&self, org: bool) {
         self.lock().org_owner = org;
@@ -452,6 +521,12 @@ impl FakeGitHub {
                 None => not_found(),
             };
         }
+        if request.method == Method::Get && path.starts_with("/orgs/") && path.contains("/teams/") {
+            return state.issues.membership(path);
+        }
+        if path == "/search/issues" && request.method == Method::Get {
+            return state.issues.search(query);
+        }
         let write = !matches!(request.method, Method::Get);
         if write {
             let nth = state.writes;
@@ -481,7 +556,7 @@ impl FakeGitHub {
     }
 }
 
-fn reply(status: u16, body: &Value) -> HttpResponse {
+pub(crate) fn reply(status: u16, body: &Value) -> HttpResponse {
     HttpResponse {
         status,
         headers: BTreeMap::new(),
@@ -489,11 +564,11 @@ fn reply(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-fn not_found() -> HttpResponse {
+pub(crate) fn not_found() -> HttpResponse {
     reply(404, &json!({ "message": "Not Found" }))
 }
 
-fn decode(segment: &str) -> String {
+pub(crate) fn decode(segment: &str) -> String {
     let bytes = segment.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
@@ -567,6 +642,12 @@ fn route(
         }
         (Method::Get, other) if other.starts_with("/contents/") => not_found(),
         (Method::Get, "/pulls") => open_pulls(state, query),
+        (_, other) if other.starts_with("/issues/") || other.starts_with("/collaborators/") => {
+            state
+                .issues
+                .route(method, other, query, body)
+                .unwrap_or_else(not_found)
+        }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state
                 .app

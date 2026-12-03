@@ -307,6 +307,8 @@ The task record is one comment per issue, authored by the factory app, created a
 
 A label change by a user with write access is a manual move. A label change by someone below write access, or by any bot other than the factory app, is reverted.
 
+Built in slice 23. The record is `TaskRecord` in `millwright-run` (`mw:state v1`); the comment is `comment::render` and `comment::parse`. The hidden JSON escapes `<`, `>`, and `--`, so no value in it can close the block or open another, and the visible part escapes `<`, `>`, `|`, and newlines in every cell. The visible part holds only text that mw wrote and the descriptions from the agent files; text an agent wrote reaches the record only as data inside the hidden block. A record with a version other than `v1` is an error that names both versions, and a comment without the marker is not a record. `signal::decide` is the whole decision for one event, as a pure function of the record, the event, and what the signal job read about who acted and what they may do. It handles intake, `/mw approve|reject|retry|cancel|pause|resume`, a trusted reply to a task that waits for information, the signal labels, reviews, merges and closes of the pull request, and changes of the marker. A pause by authority change needs `maintain` to resume; any other pause needs `write`. A manual move starts the new stage at attempt 1 and does not start its job again, because the person's label did. Any other command word is handed to the stage triggers, which the stage runner will match.
+
 ### Concurrency (GitHub)
 
 mw serializes all work on one issue with an Actions concurrency group shared by every mw workflow:

@@ -7,6 +7,7 @@ pub mod capability;
 pub mod doctor;
 pub mod github;
 pub mod http;
+pub mod issues;
 pub mod model;
 pub mod plan;
 pub mod provider;
@@ -32,6 +33,7 @@ pub use http::{
     BoxFuture, Clock, ClockJitter, HttpRequest, HttpResponse, HttpTransport, Jitter, Method,
     ReqwestTransport, Sleeper, SystemClock, TokioSleeper, TransportError, ZeroJitter, block_on,
 };
+pub use issues::GitHubIssues;
 pub use model::*;
 pub use provider::{
     AgentProvider, CoordinationProvider, EventProvider, Provider, Reconcile, RepositoryProvider,

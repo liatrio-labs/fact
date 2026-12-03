@@ -222,6 +222,9 @@ registry! {
     MW0804 = "MW0804", Error, "mw init could not write or read a file",
         "The operating system refused to read or write a path in the factory directory. Check that the directory exists, that you can write to it, and that no path in it is a directory where a file should be.";
 
+    MW0901 = "MW0901", Error, "the event that started this job cannot be read",
+        "`mw run signal` reads the event that started the job from `GITHUB_EVENT_NAME` and the file at `GITHUB_EVENT_PATH`. One of them is missing, or the file is not JSON. Run it in a job that GitHub Actions started. To act on one task by hand, pass `--item <number>` in a job that has an event, or use `mw retry` and `mw cancel`.";
+
     MW1103 = "MW1103", Error, "factory app cannot add labels",
         "GitHub refused a label request because the factory app lacks a permission. The app has `issues:read`, but the stage needs `issues:write`. Run `mw plan` to see the permission change, then `mw apply`. An organization owner must approve the new permission in the installation settings.";
 

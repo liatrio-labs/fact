@@ -1,0 +1,239 @@
+//! Reads the event that started a job (`GITHUB_EVENT_NAME` and the file at
+//! `GITHUB_EVENT_PATH`) into what the signal job needs, and finds the task it is about.
+//!
+//! Nothing here trusts the payload for anything but naming things: who acted and what changed.
+//! Whether that person may do it is asked of GitHub by the signal job.
+
+use serde_json::Value;
+
+/// What happened, in the words of the factory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Labeled(String),
+    Unlabeled(String),
+    Comment { author: String, body: String },
+    PullClosed { merged: bool },
+    Review { reviewer: String, state: String },
+    Other,
+}
+
+/// One event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) kind: Kind,
+    /// The login of the person or bot that caused it.
+    pub(crate) sender: String,
+    /// The issue number, when the event is about an issue.
+    issue: Option<u64>,
+    /// The head branch and the body, when the event is about a pull request.
+    pull: Option<(String, String)>,
+    /// The task a forwarded event names.
+    dispatched: Option<u64>,
+}
+
+fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+    value.pointer(pointer).and_then(Value::as_str)
+}
+
+/// Reads an event. An event that is not one the factory acts on is `Kind::Other`.
+pub(crate) fn read(name: &str, payload: &Value) -> Seen {
+    let action = text(payload, "/action").unwrap_or_default();
+    let sender = text(payload, "/sender/login")
+        .unwrap_or_default()
+        .to_owned();
+    let issue = payload.pointer("/issue/number").and_then(Value::as_u64);
+    let pull = payload.get("pull_request").map(|pull| {
+        (
+            text(pull, "/head/ref").unwrap_or_default().to_owned(),
+            text(pull, "/body").unwrap_or_default().to_owned(),
+        )
+    });
+    let label = text(payload, "/label/name").map(str::to_owned);
+    let kind = match (name, action) {
+        ("issues", "labeled") => label.map_or(Kind::Other, Kind::Labeled),
+        ("issues", "unlabeled") => label.map_or(Kind::Other, Kind::Unlabeled),
+        ("issue_comment", "created") if payload.pointer("/issue/pull_request").is_none() => {
+            Kind::Comment {
+                author: text(payload, "/comment/user/login")
+                    .unwrap_or_default()
+                    .to_owned(),
+                body: text(payload, "/comment/body")
+                    .unwrap_or_default()
+                    .to_owned(),
+            }
+        }
+        ("pull_request", "closed") => Kind::PullClosed {
+            merged: payload
+                .pointer("/pull_request/merged")
+                .and_then(Value::as_bool)
+                == Some(true),
+        },
+        ("pull_request_review", "submitted") => Kind::Review {
+            reviewer: text(payload, "/review/user/login")
+                .unwrap_or_default()
+                .to_owned(),
+            state: text(payload, "/review/state")
+                .unwrap_or_default()
+                .to_lowercase(),
+        },
+        _ => Kind::Other,
+    };
+    let dispatched = (name == "workflow_dispatch")
+        .then(|| dispatch_item(payload))
+        .flatten();
+    Seen {
+        kind,
+        sender,
+        issue,
+        pull,
+        dispatched,
+    }
+}
+
+impl Seen {
+    /// The task this event is about: the issue itself, or the task a pull request names with
+    /// the marker `<!-- mw:item 42 -->` on a branch under `mw/`.
+    pub(crate) fn item(&self) -> Option<u64> {
+        if self.dispatched.is_some() {
+            return self.dispatched;
+        }
+        if let Some((branch, body)) = &self.pull {
+            return branch.starts_with("mw/").then(|| marked(body)).flatten();
+        }
+        self.issue
+    }
+}
+
+/// The task a `workflow_dispatch` names: `item` for a run that someone started by hand, or
+/// `number` for an event that was forwarded for an issue. A forwarded pull request carries only
+/// its own number, which is not the task, so it names none.
+fn dispatch_item(payload: &Value) -> Option<u64> {
+    let number = |pointer: &str| {
+        payload
+            .pointer(pointer)
+            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
+    };
+    number("/inputs/item").or_else(|| {
+        let event = text(payload, "/inputs/event")?;
+        matches!(event, "issues" | "issue_comment")
+            .then(|| number("/inputs/number"))
+            .flatten()
+    })
+}
+
+fn marked(body: &str) -> Option<u64> {
+    let rest = body.split("<!-- mw:item ").nth(1)?;
+    let (number, _) = rest.split_once(" -->")?;
+    number.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_label_event_names_the_label_the_issue_and_the_sender() {
+        let seen = read(
+            "issues",
+            &json!({ "action": "labeled", "label": { "name": "factory" },
+                     "issue": { "number": 7 }, "sender": { "login": "alice" } }),
+        );
+        assert_eq!(seen.kind, Kind::Labeled("factory".into()));
+        assert_eq!((seen.sender.as_str(), seen.item()), ("alice", Some(7)));
+    }
+
+    #[test]
+    fn a_comment_on_an_issue_is_a_comment_and_one_on_a_pull_request_is_not() {
+        let on_issue = json!({ "action": "created", "issue": { "number": 7 },
+            "comment": { "body": "/mw approve", "user": { "login": "alice" } },
+            "sender": { "login": "alice" } });
+        assert_eq!(
+            read("issue_comment", &on_issue).kind,
+            Kind::Comment {
+                author: "alice".into(),
+                body: "/mw approve".into()
+            }
+        );
+        let mut on_pull = on_issue;
+        on_pull["issue"]["pull_request"] = json!({ "url": "x" });
+        assert_eq!(read("issue_comment", &on_pull).kind, Kind::Other);
+    }
+
+    #[test]
+    fn a_pull_request_names_its_task_by_branch_and_marker() {
+        let event = |branch: &str, body: &str| {
+            read(
+                "pull_request",
+                &json!({ "action": "closed", "sender": { "login": "bob" },
+                         "pull_request": { "merged": true, "head": { "ref": branch }, "body": body } }),
+            )
+        };
+        let seen = event("mw/7-add-thing", "Closes #7\n<!-- mw:item 7 -->");
+        assert_eq!(
+            (seen.kind.clone(), seen.item()),
+            (Kind::PullClosed { merged: true }, Some(7))
+        );
+        assert_eq!(event("feature/x", "<!-- mw:item 7 -->").item(), None);
+        assert_eq!(event("mw/7-add-thing", "no marker").item(), None);
+        assert_eq!(
+            event("mw/7-add-thing", "<!-- mw:item nope -->").item(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_review_carries_its_state_in_lowercase() {
+        let seen = read(
+            "pull_request_review",
+            &json!({ "action": "submitted", "sender": { "login": "rae" },
+                     "review": { "state": "CHANGES_REQUESTED", "user": { "login": "rae" } },
+                     "pull_request": { "head": { "ref": "mw/7-x" }, "body": "<!-- mw:item 7 -->" } }),
+        );
+        assert_eq!(
+            seen.kind,
+            Kind::Review {
+                reviewer: "rae".into(),
+                state: "changes_requested".into()
+            }
+        );
+        assert_eq!(seen.item(), Some(7));
+    }
+
+    #[test]
+    fn a_forwarded_event_names_its_task_in_an_input() {
+        let seen = read(
+            "workflow_dispatch",
+            &json!({ "inputs": { "item": "12" }, "sender": { "login": "x" } }),
+        );
+        assert_eq!(seen.item(), Some(12));
+    }
+
+    #[test]
+    fn a_forwarded_issue_event_names_its_task_by_number_and_a_pull_request_names_none() {
+        let issue = read(
+            "workflow_dispatch",
+            &json!({ "inputs": { "repository": "a/b", "number": "9", "event": "issues" } }),
+        );
+        assert_eq!(issue.item(), Some(9));
+        let pull = read(
+            "workflow_dispatch",
+            &json!({ "inputs": { "repository": "a/b", "number": "9", "event": "pull_request" } }),
+        );
+        assert_eq!(pull.item(), None);
+    }
+
+    #[test]
+    fn events_the_factory_does_not_act_on_are_other() {
+        assert_eq!(read("push", &json!({})).kind, Kind::Other);
+        assert_eq!(
+            read("issues", &json!({ "action": "edited" })).kind,
+            Kind::Other
+        );
+        assert_eq!(
+            read("issues", &json!({ "action": "labeled" })).kind,
+            Kind::Other
+        );
+    }
+}

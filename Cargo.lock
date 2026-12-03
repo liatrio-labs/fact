@@ -1744,7 +1744,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "millwright-adapters"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -1753,6 +1753,7 @@ dependencies = [
  "insta",
  "keyring",
  "millwright-diag",
+ "millwright-run",
  "proptest",
  "reqwest",
  "serde",
@@ -1765,7 +1766,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-cli"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -1775,6 +1776,7 @@ dependencies = [
  "millwright-adapters",
  "millwright-config",
  "millwright-diag",
+ "millwright-run",
  "millwright-testkit",
  "predicates",
  "proptest",
@@ -1787,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-config"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "insta",
  "jsonschema",
@@ -1806,7 +1808,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-diag"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -1816,21 +1818,25 @@ dependencies = [
 
 [[package]]
 name = "millwright-run"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
+ "insta",
  "millwright-config",
  "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "millwright-testkit"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "aws-lc-rs",
  "base64",
  "dryoc",
  "millwright-adapters",
  "millwright-diag",
+ "millwright-run",
  "serde",
  "serde_json",
  "thiserror",

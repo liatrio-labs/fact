@@ -634,14 +634,9 @@ async fn task_record<P: CoordinationProvider>(
     fixtures: &CoordinationFixtures,
 ) -> Probe {
     let factory = RunCx::factory();
-    let trusted = TaskRecord {
-        stage: Stage::new("coder"),
-        attempt: 1,
-    };
-    let forged = TaskRecord {
-        stage: Stage::new("forged"),
-        attempt: 99,
-    };
+    let trusted = TaskRecord::new("conformance", fixtures.task.as_str(), "coder");
+    let mut forged = TaskRecord::new("conformance", fixtures.task.as_str(), "forged");
+    forged.attempt = 99;
     let outsider = RunCx::other("mallory");
     // An adapter may refuse the outsider's write, or keep it and ignore it.
     match provider

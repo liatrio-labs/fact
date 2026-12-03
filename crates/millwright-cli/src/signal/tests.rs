@@ -1,0 +1,473 @@
+//! `mw run signal` end to end: real factory files, a stateful fake of GitHub, and event
+//! payloads like the ones GitHub Actions writes.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anstream::{AutoStream, ColorChoice};
+use clap::Parser;
+use millwright_adapters::http::HttpTransport;
+use millwright_run::comment::{View, render};
+use millwright_run::phase::Phase;
+use millwright_run::{Status, TaskRecord};
+use millwright_testkit::github::FakeGitHub;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::cli::{Cli, Command, RunCommand};
+use crate::testing::{self, Env, factory_path};
+
+const BOT: &str = "acme-web-factory[bot]";
+
+struct Outcome {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+fn scratch() -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "mw-signal-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
+}
+
+fn repository() -> FakeGitHub {
+    let fake = FakeGitHub::new("acme", "web");
+    fake.set_factory_login(BOT);
+    fake.put_issue(7, "Add a thing");
+    for (login, role) in [("alice", "write"), ("mia", "maintain"), ("rae", "read")] {
+        fake.put_role(login, role);
+    }
+    fake.put_team_member("acme", "web-maintainers", "alice");
+    fake
+}
+
+fn signal(fake: &FakeGitHub, name: &str, payload: &Value, extra: &[&str]) -> Outcome {
+    signal_with(fake, name, payload, &[], extra)
+}
+
+fn signal_with(
+    fake: &FakeGitHub,
+    name: &str,
+    payload: &Value,
+    global: &[&str],
+    extra: &[&str],
+) -> Outcome {
+    let dir = scratch();
+    let event = dir.join("event.json");
+    std::fs::write(&event, payload.to_string()).expect("write the event");
+    let output_file = dir.join("output");
+    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([
+        ("GH_TOKEN".to_owned(), testing::fake_token()),
+        ("GITHUB_EVENT_NAME".to_owned(), name.to_owned()),
+        ("GITHUB_EVENT_PATH".to_owned(), event.display().to_string()),
+        (
+            "GITHUB_OUTPUT".to_owned(),
+            output_file.display().to_string(),
+        ),
+    ])));
+    let directory = factory_path("factory");
+    let mut line = vec!["mw", "--directory", &directory, "--repo", "acme/web"];
+    line.extend_from_slice(global);
+    line.extend_from_slice(&["run", "signal"]);
+    line.extend_from_slice(extra);
+    let cli = Cli::try_parse_from(&line).expect("the command line parses");
+    let Command::Run(RunCommand::Signal(args)) = &cli.command else {
+        panic!("not a signal command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    let code = run_with_deps(args, &cli.global, &deps, &mut output);
+    let (out, err) = output.into_parts();
+    let out = String::from_utf8(out.into_inner()).expect("stdout is text");
+    let err = String::from_utf8(err.into_inner()).expect("stderr is text");
+    Outcome { code, out, err }
+}
+
+fn labeled(label: &str, by: &str) -> Value {
+    json!({ "action": "labeled", "label": { "name": label }, "issue": { "number": 7 }, "sender": { "login": by } })
+}
+
+fn unlabeled(label: &str, by: &str) -> Value {
+    json!({ "action": "unlabeled", "label": { "name": label }, "issue": { "number": 7 }, "sender": { "login": by } })
+}
+
+fn comment(body: &str, by: &str) -> Value {
+    json!({ "action": "created", "issue": { "number": 7 },
+            "comment": { "body": body, "user": { "login": by } }, "sender": { "login": by } })
+}
+
+fn pull_closed(merged: bool) -> Value {
+    json!({ "action": "closed", "sender": { "login": "alice" },
+            "pull_request": { "merged": merged, "head": { "ref": "mw/7-add-a-thing" },
+                              "body": "Closes #7\n<!-- mw:item 7 -->" } })
+}
+
+fn at(stage: &str, status: Status, phase: Option<Phase>) -> TaskRecord {
+    let mut record = TaskRecord::new("acme-web", "acme/web#7", stage);
+    record.status = status;
+    record.phase = phase;
+    record
+}
+
+fn seed(fake: &FakeGitHub, record: &TaskRecord) {
+    let body = render(
+        record,
+        &View {
+            rows: &[],
+            description: "",
+            intent: "",
+        },
+    );
+    fake.put_comment(7, BOT, "MEMBER", &body);
+    fake.label_issue(7, &format!("mw:stage:{}", record.stage));
+    fake.label_issue(7, &format!("mw:{}", record.status));
+}
+
+fn record_of(fake: &FakeGitHub) -> Option<TaskRecord> {
+    let text = fake
+        .issue_comments(7)
+        .into_iter()
+        .rev()
+        .find(|c| c.author == BOT && c.body.contains("mw:state"))?
+        .body;
+    millwright_run::comment::parse(&text).expect("parses")
+}
+
+fn plain_replies(fake: &FakeGitHub) -> Vec<String> {
+    fake.issue_comments(7)
+        .into_iter()
+        .filter(|c| c.author == BOT && !c.body.contains("mw:state"))
+        .map(|c| c.body)
+        .collect()
+}
+
+fn waiting_at_coder() -> FakeGitHub {
+    let fake = repository();
+    seed(
+        &fake,
+        &at("coder", Status::Waiting, Some(Phase::ApprovalBefore)),
+    );
+    fake
+}
+
+#[test]
+fn a_writer_who_applies_the_intake_label_starts_the_factory() {
+    let fake = repository();
+    let done = signal(&fake, "issues", &labeled("factory", "alice"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("a record");
+    assert_eq!(
+        (record.stage.as_str(), record.status),
+        ("planner", Status::Running)
+    );
+    let labels: Vec<_> = fake.issue_labels(7).into_iter().collect();
+    assert_eq!(labels, ["mw:running", "mw:stage:planner"]);
+    assert!(
+        done.out.contains("#7: now running at planner"),
+        "{}",
+        done.out
+    );
+}
+
+#[test]
+fn someone_without_write_access_cannot_start_the_factory() {
+    let fake = repository();
+    let done = signal(&fake, "issues", &labeled("factory", "rae"), &[]);
+    assert_eq!(done.code, 0);
+    assert!(record_of(&fake).is_none());
+    assert!(plain_replies(&fake)[0].contains("@rae needs write access"));
+}
+
+#[test]
+fn the_factory_queues_a_new_task_when_it_is_full() {
+    let fake = repository();
+    for n in 20..25 {
+        fake.put_issue(n, "busy");
+        fake.label_issue(n, "mw:running");
+        fake.label_issue(n, "mw:stage:coder");
+    }
+    let done = signal(&fake, "issues", &labeled("factory", "alice"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Queued));
+    assert!(fake.issue_labels(7).contains("mw:stage:queued"));
+    assert!(plain_replies(&fake)[0].contains("queued"));
+}
+
+#[test]
+fn an_approver_approves_and_the_stage_job_starts_again() {
+    let fake = waiting_at_coder();
+    let done = signal(
+        &fake,
+        "issue_comment",
+        &comment("/mw approve", "alice"),
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("record");
+    assert_eq!(record.status, Status::Running);
+    assert_eq!(
+        record.stages["coder"]
+            .approval_before
+            .as_ref()
+            .map(|a| a.by.as_str()),
+        Some("alice")
+    );
+    let requests = fake.requests();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r == "DELETE /repos/acme/web/issues/7/labels/mw%3Astage%3Acoder"),
+        "{requests:?}"
+    );
+    assert!(fake.issue_labels(7).contains("mw:stage:coder"));
+    assert!(done.out.contains("stage job started again"), "{}", done.out);
+}
+
+#[test]
+fn a_writer_who_is_not_an_approver_is_told_why() {
+    let fake = waiting_at_coder();
+    fake.put_role("wendy", "write");
+    let done = signal(
+        &fake,
+        "issue_comment",
+        &comment("/mw approve", "wendy"),
+        &[],
+    );
+    assert_eq!(done.code, 0);
+    assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Waiting));
+    assert!(plain_replies(&fake)[0].contains("not one of the approvers"));
+}
+
+#[test]
+fn a_command_from_a_stranger_changes_nothing_and_gets_no_answer() {
+    let fake = waiting_at_coder();
+    let done = signal(
+        &fake,
+        "issue_comment",
+        &comment("/mw approve", "mallory"),
+        &[],
+    );
+    assert_eq!(done.code, 0);
+    assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Waiting));
+    assert_eq!(plain_replies(&fake).len(), 0);
+}
+
+#[test]
+fn a_comment_from_the_factory_itself_is_not_a_command() {
+    let fake = waiting_at_coder();
+    let done = signal(&fake, "issue_comment", &comment("/mw approve", BOT), &[]);
+    assert_eq!(done.code, 0);
+    assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Waiting));
+}
+
+#[test]
+fn a_merged_pull_request_approves_the_gate_after_the_reviewer() {
+    let fake = repository();
+    seed(
+        &fake,
+        &at("reviewer", Status::Waiting, Some(Phase::ApprovalAfter)),
+    );
+    let done = signal(&fake, "pull_request", &pull_closed(true), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("record");
+    assert_eq!(record.status, Status::Running);
+    assert!(record.stages["reviewer"].approval_after.is_some());
+}
+
+#[test]
+fn a_pull_request_that_is_closed_without_merging_closes_the_task() {
+    let fake = repository();
+    seed(
+        &fake,
+        &at("reviewer", Status::Waiting, Some(Phase::ApprovalAfter)),
+    );
+    let done = signal(&fake, "pull_request", &pull_closed(false), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Closed));
+    assert!(
+        !fake.issue_labels(7).iter().any(|l| l.starts_with("mw:")),
+        "{:?}",
+        fake.issue_labels(7)
+    );
+}
+
+#[test]
+fn a_writer_who_moves_the_marker_moves_the_task() {
+    let fake = repository();
+    seed(&fake, &at("coder", Status::Running, Some(Phase::Agent)));
+    fake.label_issue(7, "mw:stage:reviewer");
+    fake.put_role("wendy", "write");
+    let done = signal(&fake, "issues", &labeled("mw:stage:reviewer", "wendy"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let record = record_of(&fake).expect("record");
+    assert_eq!(
+        (record.stage.as_str(), record.status),
+        ("reviewer", Status::Running)
+    );
+    assert_eq!(
+        record.events.last().map(|e| e.1.as_str()),
+        Some("manual_move")
+    );
+    assert!(
+        !done.out.contains("started again"),
+        "the person's label started the job: {}",
+        done.out
+    );
+}
+
+#[test]
+fn a_marker_change_below_write_access_is_put_back() {
+    let fake = repository();
+    seed(&fake, &at("coder", Status::Running, Some(Phase::Agent)));
+    fake.label_issue(7, "mw:stage:reviewer");
+    let done = signal(&fake, "issues", &labeled("mw:stage:reviewer", "rae"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(record_of(&fake).map(|r| r.stage), Some("coder".to_owned()));
+    let labels = fake.issue_labels(7);
+    assert!(
+        labels.contains("mw:stage:coder") && !labels.contains("mw:stage:reviewer"),
+        "{labels:?}"
+    );
+    assert!(plain_replies(&fake)[0].contains("@rae needs write access"));
+}
+
+#[test]
+fn removing_the_stage_label_without_permission_is_put_back_too() {
+    let fake = repository();
+    seed(&fake, &at("coder", Status::Running, Some(Phase::Agent)));
+    fake.unlabel_issue(7, "mw:stage:coder");
+    let done = signal(&fake, "issues", &unlabeled("mw:stage:coder", "rae"), &[]);
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert!(fake.issue_labels(7).contains("mw:stage:coder"));
+    assert_eq!(record_of(&fake).map(|r| r.stage), Some("coder".to_owned()));
+}
+
+#[test]
+fn a_task_that_never_started_ignores_a_command() {
+    let fake = repository();
+    let done = signal(&fake, "issue_comment", &comment("/mw retry", "alice"), &[]);
+    assert_eq!(done.code, 0);
+    assert!(record_of(&fake).is_none());
+    assert!(done.out.contains("nothing to do"), "{}", done.out);
+}
+
+#[test]
+fn a_dry_run_writes_nothing() {
+    let fake = waiting_at_coder();
+    let writes = fake.writes();
+    let done = signal(
+        &fake,
+        "issue_comment",
+        &comment("/mw approve", "alice"),
+        &["--dry-run"],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    assert_eq!(fake.writes(), writes);
+    assert!(done.out.contains("now running"), "{}", done.out);
+}
+
+#[test]
+fn json_output_is_one_document() {
+    let fake = waiting_at_coder();
+    let done = signal_with(
+        &fake,
+        "issue_comment",
+        &comment("/mw approve", "alice"),
+        &["--json"],
+        &[],
+    );
+    assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+    let document: Value = serde_json::from_str(done.out.trim()).expect("one JSON document");
+    assert_eq!(document["schema"], "mw.run.signal/v1");
+    assert_eq!(
+        (document["item"].as_u64(), document["status"].as_str()),
+        (Some(7), Some("running"))
+    );
+    assert_eq!(document["retriggered"], true);
+}
+
+#[test]
+fn resolve_prints_the_task_number_and_writes_the_job_output() {
+    let fake = repository();
+    let issue = signal(
+        &fake,
+        "issues",
+        &labeled("factory", "alice"),
+        &["--resolve"],
+    );
+    assert_eq!((issue.code, issue.out.trim()), (0, "7"), "{}", issue.err);
+    let pull = signal(&fake, "pull_request", &pull_closed(true), &["--resolve"]);
+    assert_eq!(pull.out.trim(), "7");
+    let stranger = signal(
+        &fake,
+        "pull_request",
+        &json!({ "action": "closed", "sender": { "login": "x" },
+                 "pull_request": { "merged": true, "head": { "ref": "feature/x" }, "body": "<!-- mw:item 7 -->" } }),
+        &["--resolve"],
+    );
+    assert_eq!((stranger.code, stranger.out.as_str()), (0, ""));
+    assert_eq!(fake.writes(), 0, "resolve reads nothing from GitHub");
+}
+
+#[test]
+fn an_unreadable_event_is_an_error_with_a_code() {
+    let fake = repository();
+    let dir = scratch();
+    let mut deps = testing::deps(true, Some(Arc::new(fake) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &dir.display().to_string(),
+        "run",
+        "signal",
+    ])
+    .expect("parses");
+    let Command::Run(RunCommand::Signal(args)) = &cli.command else {
+        panic!("not a signal command");
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain());
+    assert_eq!(run_with_deps(args, &cli.global, &deps, &mut output), 2);
+    let (_, err) = output.into_parts();
+    assert!(
+        String::from_utf8(err.into_inner())
+            .expect("text")
+            .contains("MW0901")
+    );
+}
+
+#[test]
+fn the_login_of_the_factory_comes_from_the_app_name() {
+    use millwright_config::identity::{IdentityKind, IdentityShape};
+    let identity = |kind, name: &str| IdentityShape {
+        kind,
+        name: name.to_owned(),
+        existing: false,
+        shared: false,
+    };
+    assert_eq!(
+        login_of(&identity(IdentityKind::GithubApp, "Acme Web")),
+        "acme-web[bot]"
+    );
+    assert_eq!(
+        login_of(&identity(IdentityKind::GithubApp, "  --Odd__Name!! ")),
+        "odd-name[bot]"
+    );
+    assert_eq!(
+        login_of(&identity(IdentityKind::ActionsToken, "x")),
+        "github-actions[bot]"
+    );
+}

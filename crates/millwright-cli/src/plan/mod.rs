@@ -737,6 +737,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         flow: String::new(),
         labels: Vec::new(),
         agents: Vec::new(),
+        max_items_in_flight: None,
         runner: Vec::new(),
         reconcile_every_minutes: None,
         identity: shape.identity.clone(),

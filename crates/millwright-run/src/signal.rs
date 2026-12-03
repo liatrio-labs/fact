@@ -1,0 +1,612 @@
+//! Signals: what to do about one event on one task (`docs/specs/0002-agent-files.md`, "Approvals"
+//! and the `command` trigger; `docs/specs/0005-state-and-reconcile.md`).
+//!
+//! [`decide`] is a pure function of the task record, the event, and the facts the caller read:
+//! who the person is, what they may do, and what the stage's gate is. It returns the record to
+//! write and the replies to post. The signal job (`mw run signal`) reads the facts and applies
+//! the decision; nothing here talks to a tracker.
+
+use std::fmt;
+
+use crate::limits::Seconds;
+use crate::phase::Phase;
+use crate::record::{Approval, Pause, TaskRecord};
+use crate::status::{Status, TaskEvent, next_status};
+use crate::time::format_utc;
+
+/// What a person may do in the tracker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Permission {
+    None,
+    Read,
+    Write,
+    Maintain,
+    Admin,
+}
+
+impl Permission {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Permission::None => "none",
+            Permission::Read => "read",
+            Permission::Write => "write",
+            Permission::Maintain => "maintain",
+            Permission::Admin => "admin",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Permission> {
+        [
+            Permission::None,
+            Permission::Read,
+            Permission::Write,
+            Permission::Maintain,
+            Permission::Admin,
+        ]
+        .into_iter()
+        .find(|permission| permission.as_str() == text)
+    }
+}
+
+impl fmt::Display for Permission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A command in a comment: `/mw approve`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Approve,
+    Reject,
+    Retry,
+    Pause,
+    Resume,
+    Cancel,
+    /// Any other word. A stage may be triggered by `{ command: "/mw <word>" }`.
+    Other(String),
+}
+
+impl Command {
+    /// The first `/mw <word>` at the start of a line. Case matters; the word is letters,
+    /// digits, `-` and `_`.
+    #[must_use]
+    pub fn parse(body: &str) -> Option<Command> {
+        body.lines().find_map(|line| {
+            let rest = line.trim_start().strip_prefix("/mw")?;
+            let rest = rest.strip_prefix(char::is_whitespace)?;
+            let word: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            Some(match word.as_str() {
+                "" => return None,
+                "approve" => Command::Approve,
+                "reject" => Command::Reject,
+                "retry" => Command::Retry,
+                "pause" => Command::Pause,
+                "resume" => Command::Resume,
+                "cancel" => Command::Cancel,
+                _ => Command::Other(word),
+            })
+        })
+    }
+}
+
+/// What counts as approval at a gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitFor {
+    Command,
+    Signal { approve: String, reject: String },
+    PrApproval,
+    PrMerged,
+}
+
+/// An approval gate that a task waits at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gate {
+    pub wait_for: WaitFor,
+    pub min_role: Permission,
+}
+
+/// Someone who acted, with what the caller found out about them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub login: String,
+    pub permission: Permission,
+    /// Whether the gate's `approvers` list allows them. True when the gate has no list.
+    pub approver: bool,
+}
+
+/// A reviewer's verdict on a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    Other,
+}
+
+/// An event on a task, in the factory's terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Incoming {
+    /// The intake label was applied by `by`.
+    Intake {
+        by: Person,
+    },
+    /// A comment. `trusted` is the adapter's comment filter.
+    Comment {
+        by: Person,
+        trusted: bool,
+        body: String,
+    },
+    /// A label named by a gate's `signal` settings was applied.
+    Label {
+        by: Person,
+        label: String,
+    },
+    /// The stage marker changed. `factory` is true when the factory identity changed it.
+    Marker {
+        by: Person,
+        factory: bool,
+        stage: Option<String>,
+    },
+    PrMerged,
+    PrClosed,
+    PrReview {
+        by: Person,
+        review: Review,
+    },
+}
+
+/// What the caller knows about the factory and the task's stage.
+#[derive(Debug, Clone, Copy)]
+pub struct Context<'a> {
+    pub factory: &'a str,
+    pub item: &'a str,
+    pub intake_stage: &'a str,
+    /// Every stage, for telling a manual move from noise.
+    pub stages: &'a [&'a str],
+    /// `max-items-in-flight` is reached: a new task waits.
+    pub queue_intake: bool,
+    /// The gate the task waits at, when it waits at one.
+    pub gate: Option<&'a Gate>,
+    /// Whether an agent file is triggered by `rejected`.
+    pub rejected_routes: bool,
+    /// Whether an agent file is triggered by `changes-requested`.
+    pub changes_routes: bool,
+    pub now: Seconds,
+}
+
+/// What to do about an event.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Decision {
+    /// The record to write, when it changed.
+    pub record: Option<TaskRecord>,
+    /// Comments to post on the task.
+    pub replies: Vec<String>,
+    /// The stage's job must run again from the recorded phase.
+    pub retrigger: bool,
+    /// The marker must be put back to what the record says.
+    pub revert_marker: bool,
+    /// A command that a stage trigger may name.
+    pub command: Option<String>,
+    /// Why nothing changed, for the log.
+    pub ignored: Option<String>,
+}
+
+impl Decision {
+    fn ignore(why: impl Into<String>) -> Decision {
+        Decision {
+            ignored: Some(why.into()),
+            ..Decision::default()
+        }
+    }
+
+    fn refuse(why: impl Into<String>) -> Decision {
+        let why = why.into();
+        Decision {
+            replies: vec![why.clone()],
+            ignored: Some(why),
+            ..Decision::default()
+        }
+    }
+
+    fn change(record: TaskRecord, retrigger: bool) -> Decision {
+        Decision {
+            record: Some(record),
+            retrigger,
+            ..Decision::default()
+        }
+    }
+}
+
+/// Decides what to do about `incoming` for a task with `record` (`None` before intake).
+#[must_use]
+pub fn decide(record: Option<&TaskRecord>, incoming: &Incoming, cx: &Context<'_>) -> Decision {
+    match (record, incoming) {
+        (None, Incoming::Intake { by }) => intake(by, cx),
+        (Some(_), Incoming::Intake { .. }) => {
+            Decision::ignore("the task is already in the factory")
+        }
+        (None, _) => Decision::ignore("the task is not in the factory"),
+        (Some(record), _) if record.status.is_terminal() => {
+            Decision::ignore(format!("the task is {}", record.status))
+        }
+        (Some(record), Incoming::Comment { by, trusted, body }) => {
+            comment(record, by, *trusted, body, cx)
+        }
+        (Some(record), Incoming::Label { by, label }) => on_label(record, by, label, cx),
+        (Some(record), Incoming::Marker { by, factory, stage }) => {
+            marker(record, by, *factory, stage.as_deref(), cx)
+        }
+        (Some(record), Incoming::PrMerged) => pull_request(record, cx, true),
+        (Some(record), Incoming::PrClosed) => pull_request(record, cx, false),
+        (Some(record), Incoming::PrReview { by, review }) => on_review(record, by, *review, cx),
+    }
+}
+
+fn intake(by: &Person, cx: &Context<'_>) -> Decision {
+    if by.permission < Permission::Write {
+        return Decision::refuse(format!(
+            "@{} needs write access to start the factory on a task; the label was ignored.",
+            by.login
+        ));
+    }
+    let Ok(status) = next_status(
+        None,
+        TaskEvent::Intake {
+            at_capacity: cx.queue_intake,
+        },
+    ) else {
+        return Decision::ignore("intake is not legal");
+    };
+    let mut record = TaskRecord::new(cx.factory, cx.item, cx.intake_stage);
+    record.status = status;
+    record.log(&format_utc(cx.now), "intake", &by.login);
+    let mut decision = Decision::change(record, status == Status::Running);
+    if status == Status::Queued {
+        decision.replies.push(
+            "The factory is at its limit of tasks in flight. This task is queued and starts when there is room.".to_owned(),
+        );
+    }
+    decision
+}
+
+fn comment(
+    record: &TaskRecord,
+    by: &Person,
+    trusted: bool,
+    body: &str,
+    cx: &Context<'_>,
+) -> Decision {
+    let Some(command) = Command::parse(body) else {
+        return reply_to_needs_info(record, by, trusted, cx);
+    };
+    if !trusted {
+        return Decision::ignore("the comment is not from someone the factory trusts");
+    }
+    match command {
+        Command::Approve => decide_gate(record, by, cx, GateMove::Approve, |wait| {
+            matches!(wait, WaitFor::Command)
+        }),
+        Command::Reject => decide_gate(record, by, cx, GateMove::Reject, |wait| {
+            matches!(wait, WaitFor::Command)
+        }),
+        Command::Retry => retry(record, by, cx),
+        Command::Cancel => move_task(record, by, cx, TaskEvent::Cancel, "cancel"),
+        Command::Pause => pause(record, by, cx),
+        Command::Resume => resume(record, by, cx),
+        Command::Other(word) => Decision {
+            command: Some(word),
+            ..Decision::default()
+        },
+    }
+}
+
+fn reply_to_needs_info(
+    record: &TaskRecord,
+    by: &Person,
+    trusted: bool,
+    cx: &Context<'_>,
+) -> Decision {
+    if !trusted || record.status != Status::Waiting || record.phase != Some(Phase::Agent) {
+        return Decision::ignore("the comment is not a command or a reply the task waits for");
+    }
+    let mut next = record.clone();
+    next.status = Status::Running;
+    next.log(&format_utc(cx.now), "reply", &by.login);
+    Decision::change(next, true)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateMove {
+    Approve,
+    Reject,
+}
+
+fn decide_gate(
+    record: &TaskRecord,
+    by: &Person,
+    cx: &Context<'_>,
+    movement: GateMove,
+    allowed: impl Fn(&WaitFor) -> bool,
+) -> Decision {
+    let Some(phase) = waiting_phase(record) else {
+        return Decision::ignore("the task is not waiting at an approval gate");
+    };
+    let Some(gate) = cx.gate else {
+        return Decision::ignore("the stage has no approval gate");
+    };
+    if !allowed(&gate.wait_for) {
+        return Decision::refuse(format!(
+            "This gate does not take that: it waits for {}.",
+            describe(&gate.wait_for)
+        ));
+    }
+    if by.permission < gate.min_role {
+        return Decision::refuse(format!(
+            "@{} cannot decide this gate: it needs {} access, and they have {}.",
+            by.login, gate.min_role, by.permission
+        ));
+    }
+    if !by.approver {
+        return Decision::refuse(format!(
+            "@{} is not one of the approvers of this gate.",
+            by.login
+        ));
+    }
+    apply_gate(record, phase, movement, &by.login, cx)
+}
+
+fn describe(wait: &WaitFor) -> &'static str {
+    match wait {
+        WaitFor::Command => "a `/mw approve` or `/mw reject` comment",
+        WaitFor::Signal { .. } => "a label",
+        WaitFor::PrApproval => "a review of the pull request",
+        WaitFor::PrMerged => "the pull request to be merged or closed",
+    }
+}
+
+fn waiting_phase(record: &TaskRecord) -> Option<Phase> {
+    match (record.status, record.phase) {
+        (Status::Waiting, Some(phase @ (Phase::ApprovalBefore | Phase::ApprovalAfter))) => {
+            Some(phase)
+        }
+        _ => None,
+    }
+}
+
+fn apply_gate(
+    record: &TaskRecord,
+    phase: Phase,
+    movement: GateMove,
+    by: &str,
+    cx: &Context<'_>,
+) -> Decision {
+    let at = format_utc(cx.now);
+    let mut next = record.clone();
+    match movement {
+        GateMove::Approve => {
+            let approval = Approval {
+                by: by.to_owned(),
+                at: at.clone(),
+            };
+            let stage = next.current_mut();
+            if phase == Phase::ApprovalBefore {
+                stage.approval_before = Some(approval);
+            } else {
+                stage.approval_after = Some(approval);
+            }
+            let Ok(status) = next_status(Some(record.status), TaskEvent::Approved) else {
+                return Decision::ignore("approval is not legal");
+            };
+            next.status = status;
+            next.log(&at, "approved", by);
+            Decision::change(next, true)
+        }
+        GateMove::Reject => {
+            next.current_mut().outcome = Some("rejected".to_owned());
+            let event = TaskEvent::Rejected {
+                triggers_file: cx.rejected_routes,
+            };
+            let Ok(status) = next_status(Some(record.status), event) else {
+                return Decision::ignore("rejection is not legal");
+            };
+            next.status = status;
+            next.log(&at, "rejected", by);
+            Decision::change(next, cx.rejected_routes)
+        }
+    }
+}
+
+fn on_label(record: &TaskRecord, by: &Person, label: &str, cx: &Context<'_>) -> Decision {
+    let Some(Gate {
+        wait_for: WaitFor::Signal { approve, reject },
+        ..
+    }) = cx.gate
+    else {
+        return Decision::ignore("no gate waits for a label");
+    };
+    let movement = if label == approve {
+        GateMove::Approve
+    } else if label == reject {
+        GateMove::Reject
+    } else {
+        return Decision::ignore("the label is not one the gate watches");
+    };
+    decide_gate(record, by, cx, movement, |wait| {
+        matches!(wait, WaitFor::Signal { .. })
+    })
+}
+
+fn pull_request(record: &TaskRecord, cx: &Context<'_>, merged: bool) -> Decision {
+    let Some(phase) = waiting_phase(record) else {
+        return Decision::ignore("the task is not waiting at an approval gate");
+    };
+    if !matches!(cx.gate.map(|gate| &gate.wait_for), Some(WaitFor::PrMerged)) {
+        return Decision::ignore("no gate waits for the pull request to be merged");
+    }
+    let movement = if merged {
+        GateMove::Approve
+    } else {
+        GateMove::Reject
+    };
+    apply_gate(record, phase, movement, "pull request", cx)
+}
+
+fn on_review(record: &TaskRecord, by: &Person, verdict: Review, cx: &Context<'_>) -> Decision {
+    let Some(phase) = waiting_phase(record) else {
+        return Decision::ignore("the task is not waiting at an approval gate");
+    };
+    let Some(gate) = cx.gate.filter(|gate| gate.wait_for == WaitFor::PrApproval) else {
+        return Decision::ignore("no gate waits for a review");
+    };
+    if by.permission < gate.min_role || !by.approver {
+        return Decision::refuse(format!(
+            "@{} is not allowed to decide this gate by review.",
+            by.login
+        ));
+    }
+    match verdict {
+        Review::Approved => apply_gate(record, phase, GateMove::Approve, &by.login, cx),
+        Review::ChangesRequested => changes_requested(record, by, cx),
+        Review::Other => Decision::ignore("a comment-only review does not decide the gate"),
+    }
+}
+
+fn changes_requested(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
+    let at = format_utc(cx.now);
+    let mut next = record.clone();
+    next.current_mut().outcome = Some("changes-requested".to_owned());
+    let event = if cx.changes_routes {
+        TaskEvent::Completed {
+            triggers_file: true,
+        }
+    } else {
+        TaskEvent::Failed
+    };
+    let Ok(status) = next_status(Some(record.status), event) else {
+        return Decision::ignore("changes requested is not legal");
+    };
+    next.status = status;
+    next.log(
+        &at,
+        if cx.changes_routes {
+            "changes-requested"
+        } else {
+            "unhandled-changes"
+        },
+        &by.login,
+    );
+    Decision::change(next, cx.changes_routes)
+}
+
+fn retry(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
+    let Ok(status) = next_status(Some(record.status), TaskEvent::Retry) else {
+        return Decision::ignore("only a failed task can be retried");
+    };
+    let mut next = record.clone();
+    next.status = status;
+    next.phase = None;
+    next.attempt += 1;
+    next.current_mut().outcome = None;
+    next.log(&format_utc(cx.now), "retry", &by.login);
+    Decision::change(next, true)
+}
+
+fn move_task(
+    record: &TaskRecord,
+    by: &Person,
+    cx: &Context<'_>,
+    event: TaskEvent,
+    name: &str,
+) -> Decision {
+    let Ok(status) = next_status(Some(record.status), event) else {
+        return Decision::ignore(format!(
+            "`/mw {name}` is not legal while the task is {}",
+            record.status
+        ));
+    };
+    let mut next = record.clone();
+    next.status = status;
+    next.log(&format_utc(cx.now), name, &by.login);
+    Decision::change(next, false)
+}
+
+fn pause(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
+    let mut decision = move_task(record, by, cx, TaskEvent::Pause, "pause");
+    if let Some(next) = decision.record.as_mut() {
+        next.pause = Some(Pause {
+            reason: format!("paused by @{}", by.login),
+            resume_role: Permission::Write.to_string(),
+        });
+    }
+    decision
+}
+
+fn resume(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
+    let needed = record
+        .pause
+        .as_ref()
+        .and_then(|pause| Permission::parse(&pause.resume_role))
+        .unwrap_or(Permission::Write);
+    if record.status == Status::Paused && by.permission < needed {
+        return Decision::refuse(format!(
+            "@{} cannot resume this task: it needs {needed} access, and they have {}.",
+            by.login, by.permission
+        ));
+    }
+    let Ok(status) = next_status(Some(record.status), TaskEvent::Resume) else {
+        return Decision::ignore("only a paused task can be resumed");
+    };
+    let mut next = record.clone();
+    next.status = status;
+    next.pause = None;
+    next.log(&format_utc(cx.now), "resume", &by.login);
+    Decision::change(next, true)
+}
+
+fn marker(
+    record: &TaskRecord,
+    by: &Person,
+    factory: bool,
+    stage: Option<&str>,
+    cx: &Context<'_>,
+) -> Decision {
+    if factory {
+        return Decision::ignore("the factory changed its own marker");
+    }
+    let moved = stage.filter(|shown| *shown != record.stage && cx.stages.contains(shown));
+    match moved {
+        Some(shown) if by.permission >= Permission::Write => {
+            let mut next = record.clone();
+            shown.clone_into(&mut next.stage);
+            next.phase = None;
+            next.status = Status::Running;
+            next.attempt = 1;
+            next.log(&format_utc(cx.now), "manual_move", &by.login);
+            // The person's label started the stage's job already.
+            Decision::change(next, false)
+        }
+        Some(_) => Decision {
+            revert_marker: true,
+            replies: vec![format!(
+                "@{} needs write access to move a task between stages; the marker was put back.",
+                by.login
+            )],
+            ignored: Some("a marker change without permission".to_owned()),
+            ..Decision::default()
+        },
+        None => Decision {
+            revert_marker: true,
+            ignored: Some("the marker disagrees with the record".to_owned()),
+            ..Decision::default()
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;
