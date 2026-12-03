@@ -99,6 +99,8 @@ if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
 fi
 say "Checksum ok ($actual)"
 
+# Public releases verify without `attestations: read` on the caller job. When `repo` is private,
+# `gh attestation verify` requires `attestations: read` on `repo` via `GH_TOKEN`/`MW_DEFAULT_TOKEN`.
 gh attestation verify "$work/$archive" --repo "$repo" --signer-workflow "$signer_workflow" >/dev/null \
   || fail "the build provenance attestation of $archive did not verify for $repo ($signer_workflow). Nothing was installed."
 say "Attestation ok (built by $signer_workflow)"

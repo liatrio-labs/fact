@@ -175,10 +175,11 @@ jobs:
           TARGET: ${{ matrix.target }}
           ARCHIVE: ${{ matrix.archive }}
         run: |
-          $goodDir = Join-Path $env:RUNNER_TEMP 'dist-attested'
-          $badDir = Join-Path $env:RUNNER_TEMP 'dist-unattested'
-          $goodUri = ([System.Uri]$goodDir).AbsoluteUri
-          $badUri = ([System.Uri]$badDir).AbsoluteUri
+          $ErrorActionPreference = 'Stop'
+          $goodDir = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'dist-attested'))
+          $badDir = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'dist-unattested'))
+          $goodUri = if ($IsWindows) { [System.Uri]::new($goodDir).AbsoluteUri } else { [System.Uri]::new("file://$goodDir").AbsoluteUri }
+          $badUri = if ($IsWindows) { [System.Uri]::new($badDir).AbsoluteUri } else { [System.Uri]::new("file://$badDir").AbsoluteUri }
           $shaFile = Join-Path $goodDir "millwright-cli-v0.0.0-test-$($env:TARGET).$($env:ARCHIVE).sha256"
           $goodSha = ((Get-Content -Raw $shaFile).Trim() -split '\s+')[0].ToLowerInvariant()
           Add-Content -Path $env:GITHUB_OUTPUT -Value "good=$goodUri"

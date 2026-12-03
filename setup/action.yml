@@ -1,6 +1,9 @@
 name: Setup mw
 description: Install a pinned mw binary and verify its SHA-256 checksum and Sigstore build provenance attestation.
 
+# Public releases verify with `contents: read` only. When `repo` (default `liatrio-labs/millwright`) is
+# private, the caller job needs `attestations: read` (or a token with `attestations: read` on `repo`).
+
 inputs:
   version:
     description: Release version of mw to install (for example 0.1.0 or v0.1.0).
