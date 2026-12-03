@@ -14,6 +14,22 @@ expression: pretty
     },
     {
       "fix": [],
+      "id": "lock",
+      "notes": [],
+      "rule": null,
+      "status": "skip",
+      "summary": "no millwright.lock yet; `mw apply` writes it"
+    },
+    {
+      "fix": [],
+      "id": "workflows",
+      "notes": [],
+      "rule": null,
+      "status": "skip",
+      "summary": "no generated workflows in the working tree yet; `mw apply` writes them"
+    },
+    {
+      "fix": [],
       "id": "github.auth",
       "notes": [],
       "rule": null,
@@ -105,6 +121,6 @@ expression: pretty
   "ok": 4,
   "repository": "acme/web",
   "schema": "mw.doctor/v1",
-  "skipped": 0,
+  "skipped": 2,
   "warnings": 5
 }
