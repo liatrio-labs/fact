@@ -212,21 +212,7 @@ pub(crate) fn prepare(
             .note(error.to_string()),
         ]
     })?;
-    let forward = if shape.forwards {
-        Some(
-            actions::generate_forward(&spec, &repo.to_string()).map_err(|error| {
-                vec![
-                    Diagnostic::new(
-                        &codes::MW0606,
-                        "a value cannot be written into a generated workflow",
-                    )
-                    .note(error.to_string()),
-                ]
-            })?,
-        )
-    } else {
-        None
-    };
+    let forward = forward_of(shape, &spec, repo)?;
     let excess = actions::excess(&workflows, &stages, spec.job_token);
     if !excess.is_empty() {
         return Err(excess
@@ -261,6 +247,28 @@ pub(crate) fn prepare(
         dir,
         directory,
     })
+}
+
+/// `mw-forward.yml` for the targets, when the factory forwards their events.
+fn forward_of(
+    shape: &FactoryShape,
+    spec: &FactorySpec,
+    home: &RepoName,
+) -> Result<Option<Workflow>, Vec<Diagnostic>> {
+    if !shape.forwards {
+        return Ok(None);
+    }
+    actions::generate_forward(spec, &home.to_string())
+        .map(Some)
+        .map_err(|error| {
+            vec![
+                Diagnostic::new(
+                    &codes::MW0606,
+                    "a value cannot be written into a generated workflow",
+                )
+                .note(error.to_string()),
+            ]
+        })
 }
 
 /// The `mw-*.yml` files under `.github/workflows`.

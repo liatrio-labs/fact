@@ -44,7 +44,25 @@ pub(crate) struct Seen {
     pub(crate) pull_number: Option<u64>,
     /// The task a forwarded event names.
     dispatched: Option<u64>,
+    /// The pull request in a target repository that a forwarded event names. The job reads it
+    /// from that repository, because the event says nothing that can be trusted.
+    forwarded: Option<Forwarded>,
 }
+
+/// The identifiers that a forwarding job sends: a pull request in a target repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Forwarded {
+    pub(crate) repository: String,
+    pub(crate) number: u64,
+}
+
+/// The events that `mw run forward` sends.
+const FORWARDED_EVENTS: [&str; 4] = [
+    "pull_request",
+    "pull_request_review",
+    "check_suite",
+    "issue_comment",
+];
 
 fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value.pointer(pointer).and_then(Value::as_str)
@@ -108,7 +126,10 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
         },
         _ => Kind::Other,
     };
-    let dispatched = (name == "workflow_dispatch")
+    let forwarded = (name == "workflow_dispatch")
+        .then(|| forwarded(payload))
+        .flatten();
+    let dispatched = (name == "workflow_dispatch" && forwarded.is_none())
         .then(|| dispatch_item(payload))
         .flatten();
     Seen {
@@ -118,10 +139,51 @@ pub(crate) fn read(name: &str, payload: &Value) -> Seen {
         pull,
         pull_number,
         dispatched,
+        forwarded,
     }
 }
 
+/// The pull request that a `workflow_dispatch` forwarded from another repository, when it names
+/// one: the repository is not the one the workflow runs in, and the event is one that a
+/// forwarding job sends.
+fn forwarded(payload: &Value) -> Option<Forwarded> {
+    let repository = text(payload, "/inputs/repository")?;
+    let home = text(payload, "/repository/full_name");
+    if home.is_some_and(|home| home.eq_ignore_ascii_case(repository)) {
+        return None;
+    }
+    if !FORWARDED_EVENTS.contains(&text(payload, "/inputs/event")?) {
+        return None;
+    }
+    let number = payload
+        .pointer("/inputs/number")
+        .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))?;
+    Some(Forwarded {
+        repository: repository.to_owned(),
+        number,
+    })
+}
+
 impl Seen {
+    /// The event as the pull request says it now, read from its repository: a closed pull
+    /// request is closed or merged, and a review that decided is a review. Anything else is
+    /// `Kind::Other`, which only makes the job look at the task again.
+    pub(crate) fn from_pull(branch: &str, body: &str, kind: Kind, sender: &str) -> Self {
+        Self {
+            kind,
+            sender: sender.to_owned(),
+            issue: None,
+            pull: Some((branch.to_owned(), body.to_owned())),
+            dispatched: None,
+            forwarded: None,
+        }
+    }
+
+    /// The pull request in another repository that a forwarding job named, if it did.
+    pub(crate) fn forwarded(&self) -> Option<&Forwarded> {
+        self.forwarded.as_ref()
+    }
+
     /// The task this event is about: the issue itself, or the task a pull request names with
     /// the marker `<!-- mw:item 42 -->` on a branch under `mw/`.
     pub(crate) fn item(&self) -> Option<u64> {

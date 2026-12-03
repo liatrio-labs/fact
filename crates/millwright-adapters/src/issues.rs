@@ -275,6 +275,25 @@ impl GitHubIssues {
         Ok(())
     }
 
+    /// The target repository names that a task's `repo:` labels give, in the factory repository
+    /// layout. A task with exactly one has chosen its target.
+    ///
+    /// # Errors
+    ///
+    /// The provider error when the issue cannot be read.
+    pub async fn target_labels(&self, id: &TaskId) -> Result<Vec<String>, ProviderError> {
+        Ok(label_names(&self.issue(id).await?)
+            .iter()
+            .filter_map(|label| self.names.target_of(label))
+            .collect())
+    }
+
+    /// The target repository name that a `repo:` label names, or `None` for any other label.
+    #[must_use]
+    pub fn target_of_label(&self, label: &str) -> Option<String> {
+        self.names.target_of(label)
+    }
+
     /// Whether a label is one that the stage marker owns.
     #[must_use]
     pub fn owns_label(&self, label: &str) -> bool {

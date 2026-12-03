@@ -1098,9 +1098,8 @@ mod targets {
         assert_eq!(api.pulls().len(), 2, "a pull request that deletes the file");
         let deleted = api.pulls()[1].clone();
         assert!(
-            api.branch_files(&deleted.head)
-                .get(".github/workflows/mw-forward.yml")
-                .is_none()
+            !api.branch_files(&deleted.head)
+                .contains_key(".github/workflows/mw-forward.yml")
         );
     }
 

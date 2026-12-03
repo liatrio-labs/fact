@@ -176,3 +176,78 @@ async fn commit_branch(
         .await?;
     Ok(())
 }
+
+/// What a pull request says now, read from the repository that holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullState {
+    /// The branch it comes from.
+    pub head: String,
+    /// Its description.
+    pub body: String,
+    /// Whether it is closed.
+    pub closed: bool,
+    /// Whether it was merged.
+    pub merged: bool,
+    /// The latest review that approves or asks for changes, as the login of the reviewer and the
+    /// state in lowercase (`approved` or `changes_requested`).
+    pub review: Option<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct RawPull {
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    merged: bool,
+    head: RawHead,
+}
+
+#[derive(Deserialize)]
+struct RawHead {
+    #[serde(rename = "ref")]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RawReview {
+    state: String,
+    user: Option<RawUser>,
+}
+
+#[derive(Deserialize)]
+struct RawUser {
+    login: String,
+}
+
+/// Reads pull request `number` of `owner/name` and its latest deciding review. Nothing in a
+/// forwarded event is trusted: this is where the state comes from.
+///
+/// # Errors
+///
+/// The GitHub error, for example `404` when the pull request or the repository is not there.
+pub async fn read(
+    client: &GitHubClient,
+    owner: &str,
+    name: &str,
+    number: u64,
+) -> Result<PullState, GitHubError> {
+    let base = format!("/repos/{owner}/{name}/pulls/{number}");
+    let pull: RawPull = client.get_json(&base).await?;
+    let reviews: Vec<RawReview> = client
+        .get_json(&format!("{base}/reviews?per_page=100"))
+        .await?;
+    let review = reviews
+        .into_iter()
+        .rev()
+        .find(|review| matches!(review.state.as_str(), "APPROVED" | "CHANGES_REQUESTED"))
+        .and_then(|review| Some((review.user?.login, review.state.to_lowercase())));
+    Ok(PullState {
+        head: pull.head.name,
+        body: pull.body.unwrap_or_default(),
+        closed: pull.state == "closed",
+        merged: pull.merged,
+        review,
+    })
+}

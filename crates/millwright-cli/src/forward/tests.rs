@@ -44,8 +44,8 @@ fn a_pull_request_on_a_factory_branch_is_forwarded_by_number_and_event_name() {
 
 #[test]
 fn a_pull_request_on_any_other_branch_is_not_forwarded() {
-    assert!(forwards(&pull("pull_request", "feature/x", 12)).is_empty());
-    assert!(forwards(&pull("pull_request", "mwx/7", 12)).is_empty());
+    assert_eq!(forwards(&pull("pull_request", "feature/x", 12)).len(), 0);
+    assert_eq!(forwards(&pull("pull_request", "mwx/7", 12)).len(), 0);
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn a_check_suite_forwards_each_pull_request_it_names_up_to_a_limit() {
     assert_eq!(numbers, [1, 2, 3, 4, 5]);
     let other = json!({ "repository": { "full_name": "acme/api" },
         "check_suite": { "head_branch": "main", "pull_requests": [{ "number": 1 }] } });
-    assert!(read("check_suite", &other, None).is_empty());
+    assert_eq!(read("check_suite", &other, None).len(), 0);
 }
 
 #[test]
@@ -79,15 +79,15 @@ fn only_a_comment_on_a_pull_request_is_forwarded() {
         payload
     };
     assert_eq!(read("issue_comment", &comment(true), None).len(), 1);
-    assert!(read("issue_comment", &comment(false), None).is_empty());
+    assert_eq!(read("issue_comment", &comment(false), None).len(), 0);
 }
 
 #[test]
 fn other_events_and_a_payload_without_a_repository_forward_nothing() {
-    assert!(read("push", &json!({}), Some("acme/api")).is_empty());
+    assert_eq!(read("push", &json!({}), Some("acme/api")).len(), 0);
     let (name, mut payload) = pull("pull_request", "mw/7-x", 3);
     payload["repository"] = Value::Null;
-    assert!(read(&name, &payload, None).is_empty());
+    assert_eq!(read(&name, &payload, None).len(), 0);
     assert_eq!(read(&name, &payload, Some("acme/api")).len(), 1);
 }
 
@@ -158,7 +158,7 @@ fn an_event_that_is_not_the_factorys_sends_nothing_and_succeeds() {
     let home = FakeGitHub::new("acme", "web");
     let run = forward(&home, &pull("pull_request", "feature/x", 12), &[]);
     assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
-    assert!(home.dispatches().is_empty());
+    assert_eq!(home.dispatches().len(), 0);
     assert!(run.err.contains("nothing is sent"), "{}", run.err);
 }
 
@@ -172,7 +172,7 @@ fn dry_run_prints_what_would_be_sent_and_sends_nothing() {
         "{}",
         run.out
     );
-    assert!(home.dispatches().is_empty());
+    assert_eq!(home.dispatches().len(), 0);
 }
 
 #[test]

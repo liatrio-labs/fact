@@ -487,5 +487,5 @@ fn a_changed_home_repository_is_an_update_of_the_forwarding_file_and_not_an_adop
     let plan = compare("acme-web", &wanted, &[file(&moved)]);
     assert_eq!(plan.changes.len(), 1);
     assert_eq!(plan.changes[0].action, Action::Update);
-    assert!(plan.not_managed.is_empty());
+    assert_eq!(plan.not_managed, Vec::new());
 }
