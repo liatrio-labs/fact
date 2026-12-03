@@ -140,6 +140,16 @@
         "status": 200,
         "body": "{\"name\":\"MW_APP_ID\",\"value\":\"4242\"}"
       }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/.github/contents/millwright/policy.md"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
     }
   ]
 }

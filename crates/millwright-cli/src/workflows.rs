@@ -9,7 +9,7 @@ use millwright_adapters::actions::{
     self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow,
 };
 use millwright_config::graph::Graph;
-use millwright_config::lock;
+use millwright_config::lock::{self, PolicyLock};
 use millwright_config::plan::{AgentShape, FactoryShape};
 use millwright_diag::{Diagnostic, codes};
 
@@ -31,6 +31,8 @@ pub(crate) struct Local {
     pub(crate) workflows: Vec<Workflow>,
     pub(crate) lock: Option<LockText>,
     pub(crate) comparison: Comparison,
+    dir: PathBuf,
+    directory: String,
 }
 
 impl Local {
@@ -41,7 +43,34 @@ impl Local {
             workflows: Vec::new(),
             lock: None,
             comparison: Comparison::default(),
+            dir: PathBuf::new(),
+            directory: String::new(),
         }
+    }
+
+    /// Computes the wanted `millwright.lock` (including optional `[policy]`) and compares it
+    /// with the lock on disk.
+    ///
+    /// # Errors
+    ///
+    /// Diagnostics when the existing `millwright.lock` exists and cannot be read.
+    pub(crate) fn attach_lock(
+        &mut self,
+        found: &Discovered,
+        graph: &Graph,
+        policy: Option<PolicyLock>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let lock = with_lock(
+            &mut self.comparison,
+            found,
+            graph,
+            &self.workflows,
+            &self.dir,
+            &self.directory,
+            policy,
+        )?;
+        self.lock = Some(lock);
+        Ok(())
     }
 }
 
@@ -108,16 +137,15 @@ fn stage_of(shape: &FactoryShape, agent: &AgentShape, digest: String, source: St
     }
 }
 
-/// Generates the workflows and reads the ones in the working tree.
+/// Generates the workflows and compares them with the working tree, before attaching `millwright.lock`.
 ///
 /// # Errors
 ///
 /// Diagnostics: a value that cannot be written (`MW0606`), a job with broader permissions than
 /// its stage (`MW-S012`), or a workflow directory that cannot be read.
-pub(crate) fn read(
+pub(crate) fn prepare(
     found: &Discovered,
     shape: &FactoryShape,
-    graph: &Graph,
     fallback_name: &str,
 ) -> Result<Local, Vec<Diagnostic>> {
     let digests: Vec<(String, String)> = found
@@ -195,13 +223,14 @@ pub(crate) fn read(
                 .note(error.to_string()),
         ]
     })?;
-    let mut comparison = actions::compare(&name, &workflows, &on_disk);
-    let lock = with_lock(&mut comparison, found, graph, &workflows, &dir, &directory)?;
+    let comparison = actions::compare(&name, &workflows, &on_disk);
     Ok(Local {
         root,
         workflows,
-        lock: Some(lock),
+        lock: None,
         comparison,
+        dir,
+        directory,
     })
 }
 
@@ -266,8 +295,9 @@ fn with_lock(
     workflows: &[Workflow],
     dir: &Path,
     directory: &str,
+    policy: Option<PolicyLock>,
 ) -> Result<LockText, Vec<Diagnostic>> {
-    let wanted = lockfile::wanted(&found.files, graph, workflows);
+    let wanted = lockfile::wanted(&found.files, graph, workflows, policy);
     let text = wanted.render();
     let shown = if directory == "." {
         lock::FILE_NAME.to_owned()

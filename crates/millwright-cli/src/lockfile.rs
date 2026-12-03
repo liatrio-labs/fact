@@ -12,7 +12,7 @@ use millwright_adapters::http::block_on;
 use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
 use millwright_config::SourceFile;
 use millwright_config::graph::Graph;
-use millwright_config::lock::{self, ActionPin, Lock, LockError, Setting};
+use millwright_config::lock::{self, ActionPin, Lock, LockError, PolicyLock, Setting};
 use millwright_diag::{Diagnostic, codes};
 
 /// The adapter id in the address of the lock.
@@ -25,11 +25,17 @@ const ISSUES_API: &str = "rest-2022-11-28";
 
 /// The lock that the files and the generated workflows call for.
 #[must_use]
-pub(crate) fn wanted(files: &[SourceFile], graph: &Graph, workflows: &[Workflow]) -> Lock {
+pub(crate) fn wanted(
+    files: &[SourceFile],
+    graph: &Graph,
+    workflows: &[Workflow],
+    policy: Option<PolicyLock>,
+) -> Lock {
     let mut lock = Lock {
         mw_version: env!("CARGO_PKG_VERSION").to_owned(),
         files: digests(files),
         graph: actions::text_digest(&graph.canonical()),
+        policy,
         ..Lock::default()
     };
     lock.adapters.insert(
@@ -253,8 +259,8 @@ mod tests {
             let which = which % texts.len();
             let mut changed = texts.clone();
             changed[which].push_str(&edit);
-            let before = wanted(&files(&texts), &empty_graph(), &[]);
-            let after = wanted(&files(&changed), &empty_graph(), &[]);
+            let before = wanted(&files(&texts), &empty_graph(), &[], None);
+            let after = wanted(&files(&changed), &empty_graph(), &[], None);
             let differences = after.differences(&before);
             prop_assert_eq!(
                 differences.files,
@@ -264,8 +270,8 @@ mod tests {
 
         #[test]
         fn the_same_files_never_differ(texts in proptest::collection::vec(".{0,60}", 0..6)) {
-            let one = wanted(&files(&texts), &empty_graph(), &[]);
-            let two = wanted(&files(&texts), &empty_graph(), &[]);
+            let one = wanted(&files(&texts), &empty_graph(), &[], None);
+            let two = wanted(&files(&texts), &empty_graph(), &[], None);
             prop_assert!(two.differences(&one).is_empty());
         }
     }

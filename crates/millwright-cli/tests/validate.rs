@@ -14,7 +14,11 @@ fn mw() -> Command {
         .env_remove("MW_NO_INPUT")
         .env_remove("MW_DIR")
         .env_remove("MW_REPO")
-        .env_remove("MW_OFFLINE");
+        .env_remove("MW_OFFLINE")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env("PATH", "");
     command
 }
 

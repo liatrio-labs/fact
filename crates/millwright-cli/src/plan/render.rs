@@ -7,10 +7,12 @@ use millwright_adapters::app;
 use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
 use millwright_adapters::secrets;
 use millwright_config::plan::{AgentShape, AuthorityChange, FactoryShape, WHY_STATUS, Write};
+use millwright_diag::Severity;
 use serde::Serialize;
 
-use super::document::{Baseline, Model, PermissionChange};
+use super::document::{Baseline, Model, PermissionChange, PlanPolicy};
 use crate::lockfile;
+use crate::policy::Status;
 
 /// Reasons that explain themselves, so the plan does not repeat them.
 const PLAIN_WHY: &[&str] = &["intake label", "stage marker", "queued tasks", WHY_STATUS];
@@ -23,10 +25,79 @@ pub(crate) fn human(model: &Model<'_>) -> Vec<String> {
         lines.push(flow_line(model));
         lines.push(String::new());
         authority(model, &mut lines);
+        if let Some(policy) = &model.policy {
+            policy_section(policy, &mut lines);
+        }
     }
     changes(model, &mut lines);
     lines.extend(footer(model));
     lines
+}
+
+fn policy_section(policy: &PlanPolicy, lines: &mut Vec<String>) {
+    lines.push("Policy".to_owned());
+    if policy.ignored {
+        if let Some(source) = &policy.source {
+            lines.push(format!("  source   {source}"));
+        }
+        lines
+            .push("  ignored  --ignore-policy is set; the required check still applies".to_owned());
+        lines.push(String::new());
+        return;
+    }
+    if policy.status == Status::None {
+        if let Some(source) = &policy.source {
+            lines.push(format!(
+                "  removed  {source} (no longer exists; lock will drop [policy])"
+            ));
+        } else {
+            lines.push(
+                "  removed  no org policy covers this factory (lock will drop [policy])".to_owned(),
+            );
+        }
+        lines.push(String::new());
+        return;
+    }
+    if let Some(name) = &policy.name {
+        lines.push(format!("  name     {name}"));
+    }
+    if let Some(source) = &policy.source {
+        let mut line = format!("  source   {source}");
+        if let Some(commit) = &policy.commit {
+            let short = commit.get(..7).unwrap_or(commit);
+            let _ = write!(line, " ({short})");
+        }
+        lines.push(line);
+    }
+    if let Some(digest) = &policy.digest {
+        lines.push(format!("  digest   {digest}"));
+    }
+    if policy.status == Status::NotCovered {
+        lines.push("  status   not covered by this policy".to_owned());
+    }
+    if policy.previously_ignored {
+        lines.push("  changed  previously applied with --ignore-policy".to_owned());
+    } else if policy.changed_since_apply {
+        lines.push("  changed  org policy changed since the last apply".to_owned());
+    }
+    for waiver in &policy.waivers {
+        let scope = waiver
+            .agent
+            .as_deref()
+            .map_or_else(String::new, |agent| format!(" ({agent})"));
+        lines.push(format!(
+            "  waiver   {} on {}{scope}: {} (expires {})",
+            waiver.rule, waiver.repo, waiver.reason, waiver.expires
+        ));
+    }
+    for finding in &policy.findings {
+        let kind = match finding.severity {
+            Severity::Error => "error  ",
+            Severity::Warning => "warning",
+        };
+        lines.push(format!("  {kind}  {}: {}", finding.code, finding.summary));
+    }
+    lines.push(String::new());
 }
 
 fn flow_line(model: &Model<'_>) -> String {
@@ -526,9 +597,13 @@ fn footer(model: &Model<'_>) -> Vec<String> {
             "Needs a decision: label \"{name}\" exists and mw did not create it. Run `mw apply` to adopt it, or {way}."
         ));
     }
+    let policy_blocked = model.policy.as_ref().is_some_and(PlanPolicy::has_errors);
+    if policy_blocked {
+        lines.push("Blocked: org policy violations must be fixed before `mw apply`.".to_owned());
+    }
     if plan.has_changes() {
         lines.push(String::new());
-        lines.push(next(&missing, app_blocked));
+        lines.push(next(&missing, app_blocked, policy_blocked));
     }
     lines
 }
@@ -555,7 +630,10 @@ fn app_lines(plan: &millwright_adapters::plan::Plan, lines: &mut Vec<String>) ->
     blocked
 }
 
-fn next(missing: &[&str], app: bool) -> String {
+fn next(missing: &[&str], app: bool, policy: bool) -> String {
+    if policy {
+        return "Next: fix the org policy errors, then mw apply".to_owned();
+    }
     let mut text = String::from("Next: ");
     if app {
         text.push_str("mw app create && ");
@@ -636,6 +714,22 @@ pub(crate) fn markdown(model: &Model<'_>) -> Vec<String> {
                 lines.push(String::new());
             }
             Baseline::Skipped => {}
+        }
+        if let Some(policy) = &model.policy {
+            lines.push("### Policy".to_owned());
+            lines.push(String::new());
+            lines.push("```text".to_owned());
+            let mut body = Vec::new();
+            policy_section(policy, &mut body);
+            while body.last().is_some_and(String::is_empty) {
+                body.pop();
+            }
+            if body.first().is_some_and(|first| first == "Policy") {
+                body.remove(0);
+            }
+            lines.extend(body);
+            lines.push("```".to_owned());
+            lines.push(String::new());
         }
     }
     lines.push("### Changes".to_owned());
