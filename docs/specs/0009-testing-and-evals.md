@@ -59,6 +59,8 @@ Invariants checked with `proptest` over generated factory directories and inputs
 
 `trycmd` transcripts cover whole commands: arguments in, stdout, stderr, and exit code out, for `validate`, `graph`, `plan` against a fake, `explain`, `schema`, and `completions`.
 
+Interactive commands are recorded. The test runs the command on a pseudo-terminal and types the keys a person would type. It replays the byte stream onto a screen and snapshots the final screen, so a redraw leaves only its last text. `mw init` has one recorded session for each path: the defaults, arrow keys and typing, flags that answer every question, Cursor as the coder, an overwrite that is declined and one that is accepted, and Ctrl-C. The replay panics on a terminal sequence that it does not know, so a new one cannot leave stray text in a session. These tests run on Linux only.
+
 ### Fixture directories
 
 `tests/fixtures/factories/` holds whole factory directories. Each has a `README.md` that says what it tests (mw ignores that file) and an expected-output transcript.

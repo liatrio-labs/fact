@@ -111,6 +111,67 @@ fn wizard(dir: &Path, extra: &str, steps: &[(&str, &[&str])]) -> Ran {
     }
 }
 
+/// Replays a terminal byte stream onto a screen and returns the text a person sees once every
+/// redraw has finished. It handles only the sequences that the wizard emits, and panics on any
+/// other, so a new sequence cannot leave stray text in a recorded session.
+fn screen(raw: &str) -> String {
+    fn reach(rows: &mut Vec<Vec<char>>, row: usize) {
+        while rows.len() <= row {
+            rows.push(Vec::new());
+        }
+    }
+
+    let mut rows: Vec<Vec<char>> = vec![Vec::new()];
+    let (mut row, mut col) = (0_usize, 0_usize);
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => {
+                assert_eq!(chars.next(), Some('['), "unsupported escape in {raw:?}");
+                let mut params = String::new();
+                while let Some(next) =
+                    chars.next_if(|n| n.is_ascii_digit() || *n == '?' || *n == ';')
+                {
+                    params.push(next);
+                }
+                let last = chars.next().expect("a final byte after the escape");
+                let count = params.parse::<usize>().unwrap_or(1);
+                match (params.as_str(), last) {
+                    ("?25", 'h' | 'l') => {}
+                    (_, 'A') => row = row.saturating_sub(count),
+                    (_, 'B') => {
+                        row += count;
+                        reach(&mut rows, row);
+                    }
+                    ("2", 'K') => rows[row].clear(),
+                    _ => panic!("unsupported sequence ESC[{params}{last}"),
+                }
+            }
+            '\r' => col = 0,
+            '\n' => {
+                row += 1;
+                col = 0;
+                reach(&mut rows, row);
+            }
+            _ => {
+                let line = &mut rows[row];
+                if col < line.len() {
+                    line[col] = c;
+                } else {
+                    line.resize(col, ' ');
+                    line.push(c);
+                }
+                col += 1;
+            }
+        }
+    }
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|line| line.iter().collect::<String>().trim_end().to_owned())
+        .collect();
+    lines.join("\n").trim_end().to_owned() + "\n"
+}
+
 fn validates(dir: &Path) {
     Cmd::new(assert_cmd::cargo::cargo_bin!("mw"))
         .args(["validate", "--strict"])
@@ -135,6 +196,7 @@ fn the_defaults_write_the_recommended_pipeline() {
         &[(PIPELINE, &[ENTER]), (CODER, &[ENTER]), (LABEL, &[ENTER])],
     );
     assert_eq!(ran.code, 0, "{}", ran.output);
+    insta::assert_snapshot!("session-defaults", screen(&ran.output));
     for shown in [
         "set up a software factory for acme/web",
         "5 files in .millwright/agents",
@@ -159,6 +221,7 @@ fn arrow_keys_and_typing_choose_a_pipeline_a_coder_and_a_label() {
         ],
     );
     assert_eq!(ran.code, 0, "{}", ran.output);
+    insta::assert_snapshot!("session-arrow-keys-and-typing", screen(&ran.output));
     let agents = dir.join(".millwright/agents");
     assert!(agents.join("coder.md").exists());
     assert!(!agents.join("planner.md").exists());
@@ -174,6 +237,7 @@ fn flags_skip_the_questions_they_answer() {
     let dir = project("flags");
     let ran = wizard(&dir, ALL_FLAGS, &[]);
     assert_eq!(ran.code, 0, "{}", ran.output);
+    insta::assert_snapshot!("session-flags-answer-everything", screen(&ran.output));
     assert!(!ran.output.contains("Which"), "{}", ran.output);
     validates(&dir);
 }
@@ -183,6 +247,7 @@ fn ctrl_c_stops_and_writes_nothing() {
     let dir = project("ctrl-c");
     let ran = wizard(&dir, "", &[(PIPELINE, &[CTRL_C])]);
     assert_eq!(ran.code, 130, "{}", ran.output);
+    insta::assert_snapshot!("session-ctrl-c-at-the-first-question", screen(&ran.output));
     assert!(ran.output.contains("Nothing was written"), "{}", ran.output);
     assert!(!dir.join(".millwright").exists());
 }
@@ -196,10 +261,12 @@ fn an_edited_file_is_only_overwritten_when_the_person_says_yes() {
 
     let declined = wizard(&dir, ALL_FLAGS, &[("Overwrite?", &["n"])]);
     assert_eq!(declined.code, 1, "{}", declined.output);
+    insta::assert_snapshot!("session-overwrite-declined", screen(&declined.output));
     assert_eq!(fs::read_to_string(&coder).expect("coder"), "mine\n");
 
     let accepted = wizard(&dir, ALL_FLAGS, &[("Overwrite?", &["y"])]);
     assert_eq!(accepted.code, 0, "{}", accepted.output);
+    insta::assert_snapshot!("session-overwrite-accepted", screen(&accepted.output));
     assert_ne!(fs::read_to_string(&coder).expect("coder"), "mine\n");
     validates(&dir);
 }
@@ -217,6 +284,7 @@ fn cursor_as_the_coder_keeps_claude_for_the_other_stages() {
         ],
     );
     assert_eq!(ran.code, 0, "{}", ran.output);
+    insta::assert_snapshot!("session-cursor-writes-code", screen(&ran.output));
     let agents = dir.join(".millwright/agents");
     let coder = fs::read_to_string(agents.join("coder.md")).expect("coder file");
     let reviewer = fs::read_to_string(agents.join("reviewer.md")).expect("reviewer file");
@@ -235,4 +303,11 @@ fn ctrl_c_at_the_overwrite_question_stops_with_130() {
     let ran = wizard(&dir, ALL_FLAGS, &[("Overwrite?", &[CTRL_C])]);
     assert_eq!(ran.code, 130, "{}", ran.output);
     assert_eq!(fs::read_to_string(&coder).expect("coder"), "mine\n");
+}
+
+#[test]
+fn the_screen_keeps_only_the_final_text_of_a_redraw() {
+    let redrawn = "first\nsecond\n\u{1b}[2A\u{1b}[2Kone\n\u{1b}[2K\u{1b}[1B";
+    assert_eq!(screen(redrawn), "one\n");
+    assert_eq!(screen("a\r\nb\u{1b}[?25l"), "a\nb\n");
 }
