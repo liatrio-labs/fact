@@ -1718,10 +1718,9 @@ mod tests {
         assert!(!layout(repos, "events:\n  forward: false\n").forwards);
         assert!(!layout("", "").forwards);
         assert!(!layout("", "events:\n  forward: true\n").forwards);
-        assert!(
-            !layout(repos, "events:\n  forward: false\n")
-                .app_permissions
-                .contains_key("actions")
+        assert_eq!(
+            layout(repos, "events:\n  forward: false\n").app_permissions,
+            layout("", "").app_permissions
         );
     }
 
