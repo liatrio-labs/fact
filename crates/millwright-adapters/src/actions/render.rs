@@ -125,16 +125,24 @@ fn header(lines: &mut String, factory: &str, fields: &str, source: &str, digest:
 }
 
 fn app_env(lines: &mut String, indent: &str) {
-    app_env_with(lines, indent, &BTreeSet::new());
+    app_env_with(lines, indent, &BTreeSet::new(), &BTreeSet::new());
 }
 
 /// The environment of a step that talks to GitHub as the factory app, and any secrets it adds.
-fn app_env_with(lines: &mut String, indent: &str, secrets: &BTreeSet<String>) {
+fn app_env_with(
+    lines: &mut String,
+    indent: &str,
+    secrets: &BTreeSet<String>,
+    variables: &BTreeSet<String>,
+) {
     let _ = writeln!(lines, "{indent}env:");
     let _ = writeln!(lines, "{indent}  {APP_ID}: ${{{{ vars.{APP_ID} }}}}");
     let _ = writeln!(lines, "{indent}  {APP_KEY}: ${{{{ secrets.{APP_KEY} }}}}");
     for name in secrets {
         let _ = writeln!(lines, "{indent}  {name}: ${{{{ secrets.{name} }}}}");
+    }
+    for name in variables.difference(secrets) {
+        let _ = writeln!(lines, "{indent}  {name}: ${{{{ vars.{name} }}}}");
     }
 }
 
@@ -360,6 +368,8 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let secrets = secret_names(&stage.secrets)?;
     let prepare_secrets = secret_names(&stage.prepare_secrets)?;
     let finish_secrets = secret_names(&stage.finish_secrets)?;
+    let prepare_variables = secret_names(&stage.prepare_variables)?;
+    let finish_variables = secret_names(&stage.finish_variables)?;
     let credential_names: Vec<String> = stage
         .credentials
         .iter()
@@ -394,7 +404,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         text,
         "      - id: mw\n        run: mw run stage {id} --phase prepare"
     );
-    app_env_with(&mut text, "        ", &prepare_secrets);
+    app_env_with(&mut text, "        ", &prepare_secrets, &prepare_variables);
 
     agent_job(&mut text, spec, stage, &id, &runner, &secrets);
 
@@ -408,7 +418,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
     text.push_str("        continue-on-error: true\n");
     let _ = writeln!(text, "      - run: mw run stage {id} --phase finish");
-    app_env_with(&mut text, "        ", &finish_secrets);
+    app_env_with(&mut text, "        ", &finish_secrets, &finish_variables);
 
     Ok(Workflow {
         name: format!("mw-stage-{id}"),
@@ -465,7 +475,7 @@ fn agent_job(
     } else {
         secrets.clone()
     };
-    app_env_with(text, "        ", &own);
+    app_env_with(text, "        ", &own, &BTreeSet::new());
     if stage.provider == Provider::ClaudeCodeAction {
         claude_step(text, stage, timeout);
     }

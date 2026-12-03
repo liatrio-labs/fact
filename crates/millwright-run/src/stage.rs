@@ -885,7 +885,11 @@ pub fn reconcile_interrupted(
             })
         }
         Some(Phase::Agent) => reconcile_agent_phase(record, config, provider_state, now),
-        Some(Phase::Outputs | Phase::HooksAfter) => {
+        Some(Phase::Outputs) => Ok(ReconcileAction::Fail {
+            record: fail_interrupted(record, OUTPUTS_CUT_OFF, now)?,
+            reason: OUTPUTS_CUT_OFF.to_owned(),
+        }),
+        Some(Phase::HooksAfter) => {
             let with_hooks = begin_hooks_after(record, Vec::new(), now)?;
             let finish = complete_stage(&with_hooks, true, None, config, now)?;
             Ok(ReconcileAction::Complete { finish })
@@ -956,7 +960,18 @@ fn reconcile_agent_phase(
     }
 }
 
-fn fail_interrupted(
+/// Why a stage that was cut off while it applied outputs fails instead of applying them again:
+/// the record cannot say which writes already reached the code host, and repeating a comment,
+/// review, or pull request is worse than asking for a retry.
+pub const OUTPUTS_CUT_OFF: &str =
+    "interrupted: finish was cut off while applying outputs, and some writes may have landed";
+
+/// Fails the running stage of `record` as interrupted, with `reason` as its summary.
+///
+/// # Errors
+///
+/// The record is not in a state that can fail.
+pub fn fail_interrupted(
     record: &TaskRecord,
     reason: &str,
     now: Seconds,

@@ -46,6 +46,7 @@ const SHARED_PERMISSIONS: &[(&str, &str)] = &[
     ("metadata", "read"),
     ("organization_projects", "write"),
     ("pull_requests", "write"),
+    ("statuses", "read"),
 ];
 
 /// Where the pasted code comes from.

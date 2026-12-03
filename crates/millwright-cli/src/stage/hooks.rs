@@ -271,7 +271,6 @@ async fn find_task_pull(cx: &HookCx<'_>) -> Result<Option<Json>, String> {
     let branch_prefix = format!("mw/{}-", cx.item);
     let exact_branch = format!("mw/{}", cx.item);
     let marker = format!("<!-- mw:item {} -->", cx.item);
-    let ref_hash = format!("#{}", cx.item);
     Ok(pulls.into_iter().find(|pr| {
         let head_ref = pr
             .pointer("/head/ref")
@@ -281,8 +280,19 @@ async fn find_task_pull(cx: &HookCx<'_>) -> Result<Option<Json>, String> {
         head_ref.starts_with(&branch_prefix)
             || head_ref == exact_branch
             || body.contains(&marker)
-            || body.contains(&ref_hash)
+            || mentions_item(body, cx.item)
     }))
+}
+
+/// Whether `body` names the item as a whole issue reference, so `#12` does not match `#123`.
+pub(crate) fn mentions_item(body: &str, item: u64) -> bool {
+    let reference = format!("#{item}");
+    body.match_indices(&reference).any(|(at, _)| {
+        !body[at + reference.len()..]
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_ascii_alphanumeric() || next == '_')
+    })
 }
 
 async fn check_linked_task(cx: &HookCx<'_>) -> Result<(), String> {
@@ -298,9 +308,8 @@ async fn check_linked_task(cx: &HookCx<'_>) -> Result<(), String> {
         .and_then(Json::as_str)
         .unwrap_or_default();
     let marker = format!("<!-- mw:item {} -->", cx.item);
-    let ref_hash = format!("#{}", cx.item);
     if body.contains(&marker)
-        || body.contains(&ref_hash)
+        || mentions_item(body, cx.item)
         || head.starts_with(&format!("mw/{}-", cx.item))
     {
         Ok(())
@@ -356,6 +365,27 @@ async fn check_ci_green(cx: &HookCx<'_>) -> Result<(), String> {
                 "check `ci-green` failed: `{name}` concluded `{conclusion}`"
             ));
         }
+    }
+    let statuses: Json = cx
+        .client
+        .get_json(&format!(
+            "/repos/{}/{}/commits/{sha}/status",
+            cx.owner, cx.repo
+        ))
+        .await
+        .map_err(|err| err.to_string())?;
+    let reported = statuses
+        .get("total_count")
+        .and_then(Json::as_u64)
+        .unwrap_or_default();
+    let state = statuses
+        .get("state")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    if reported > 0 && state != "success" {
+        return Err(format!(
+            "check `ci-green` failed: the commit statuses on head are `{state}`"
+        ));
     }
     Ok(())
 }
