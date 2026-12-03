@@ -114,6 +114,7 @@ fn run_task(
 
     let rules = rules_for(&stage.effective);
     let limits = resolve_limits(&stage.effective)?;
+    let runner_worktree = ScratchRepo::init_from(&task.fixture_dir)?;
     let scratch = ScratchRepo::init_from(&task.fixture_dir)?;
 
     let request = StageRequest {
@@ -121,7 +122,7 @@ fn run_task(
         stage: task.spec.stage.clone(),
         task_kind: task.spec.kind,
         rendered_prompt: rendered_prompt.clone(),
-        scratch_dir: scratch.path.clone(),
+        scratch_dir: runner_worktree.path.clone(),
         limits,
         allowed_outputs: rules.clone(),
     };

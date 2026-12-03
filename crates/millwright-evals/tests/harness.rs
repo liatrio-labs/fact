@@ -417,6 +417,102 @@ fn baseline_comparison_flags_score_and_pass_rate_regressions() {
     assert!(!eval_run.passed());
 }
 
+struct WorktreeEditingRunner {
+    inner: FakeRunner,
+}
+
+impl AgentRunner for WorktreeEditingRunner {
+    fn run_stage(&self, request: &StageRequest) -> Result<AgentRunResult, EvalError> {
+        let result = self.inner.run_stage(request)?;
+        if let Some(patch) = &result.patch {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let patch_path = dir.path().join("agent.patch");
+            let normalized = if patch.ends_with('\n') {
+                patch.clone()
+            } else {
+                format!("{patch}\n")
+            };
+            fs::write(&patch_path, normalized).expect("write patch");
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&request.scratch_dir)
+                .arg("apply")
+                .arg(&patch_path)
+                .status()
+                .expect("run git apply");
+            assert!(status.success(), "runner worktree already holds the patch");
+        }
+        Ok(result)
+    }
+}
+
+#[test]
+fn patch_checks_pass_when_runner_already_applied_patch_in_its_worktree() {
+    let corpus = Corpus::load(&corpus_dir()).expect("load corpus");
+    let runner = WorktreeEditingRunner {
+        inner: FakeRunner::from_recorded(&corpus_dir().join("recorded")),
+    };
+
+    let eval_run = run(
+        &corpus,
+        &runner,
+        None,
+        &EvalOptions {
+            suite: Suite::Full,
+            judge_model: None,
+            recorded_at: "2026-12-03T00:00:00Z".to_owned(),
+            baseline: None,
+        },
+    )
+    .expect("eval completes");
+
+    let coder_bug_fix = eval_run
+        .report
+        .tasks
+        .iter()
+        .find(|t| t.task_id == "05-coder-bug-fix")
+        .expect("coder bug-fix task");
+    assert!(
+        coder_bug_fix.checks.patch_and_tests.passed,
+        "{:?}",
+        coder_bug_fix.checks.patch_and_tests
+    );
+}
+
+#[test]
+fn baseline_stage_missing_from_suite_is_a_coverage_regression() {
+    let mut corpus = Corpus::load(&corpus_dir()).expect("load corpus");
+    for task in corpus.tasks.iter_mut().filter(|t| t.spec.stage == "coder") {
+        task.spec.suites.retain(|suite| *suite != Suite::Nightly);
+    }
+    let baseline = Baseline::load(&corpus_dir().join("baseline.json")).expect("baseline");
+    let runner = FakeRunner::from_recorded(&corpus_dir().join("recorded"));
+    let judge = FakeJudge::fixed(0.95);
+
+    let eval_run = run(
+        &corpus,
+        &runner,
+        Some(&judge),
+        &EvalOptions {
+            suite: Suite::Nightly,
+            judge_model: None,
+            recorded_at: "2026-12-03T00:00:00Z".to_owned(),
+            baseline: Some(baseline),
+        },
+    )
+    .expect("eval completes");
+
+    assert!(!eval_run.report.stages.contains_key("coder"));
+    let cmp = eval_run.comparison.as_ref().expect("comparison present");
+    assert!(
+        cmp.regressions
+            .iter()
+            .any(|r| r.metric == "stage.coder.coverage"),
+        "{cmp:#?}"
+    );
+    assert!(!eval_run.passed());
+}
+
 #[test]
 fn mw_evals_binary_runs_nightly_and_writes_report_json() {
     let bin = env!("CARGO_BIN_EXE_mw-evals");
@@ -447,6 +543,11 @@ fn mw_evals_binary_runs_nightly_and_writes_report_json() {
     let parsed: serde_json::Value = serde_json::from_str(&written).expect("parse report JSON");
     assert_eq!(parsed["schema"], REPORT_SCHEMA);
     assert_eq!(parsed["suite"], "nightly");
+    let recorded_at = parsed["recorded_at"].as_str().expect("recorded_at string");
+    assert!(
+        recorded_at.len() == 20 && recorded_at.ends_with('Z'),
+        "{recorded_at}"
+    );
     assert_eq!(parsed["overall_passed"], true);
     assert_eq!(parsed["tasks"].as_array().expect("tasks").len(), 5);
 }

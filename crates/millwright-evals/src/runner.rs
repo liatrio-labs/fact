@@ -21,7 +21,8 @@ pub struct StageRequest {
     pub task_kind: TaskKind,
     /// Prompt rendered by `millwright_config::prompt::render`.
     pub rendered_prompt: String,
-    /// Temporary git repository initialized from the pinned fixture.
+    /// Runner-owned git worktree initialized from the pinned fixture. The runner may edit it.
+    /// The harness applies the returned patch to a separate pristine copy.
     pub scratch_dir: PathBuf,
     /// Effective stage run limits.
     pub limits: RunLimits,

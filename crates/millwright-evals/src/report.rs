@@ -169,7 +169,8 @@ pub struct StageBaseline {
 /// One metric regression detected against an accepted [`Baseline`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Regression {
-    /// Scope (`overall.<check>`, `stage.<id>.deterministic`, or `stage.<id>.judge`).
+    /// Scope (`overall.<check>`, `stage.<id>.deterministic`, `stage.<id>.judge`, or
+    /// `stage.<id>.coverage` when a baseline stage is missing from the report).
     pub metric: String,
     /// Value recorded in the baseline.
     pub baseline: f64,
@@ -329,6 +330,12 @@ impl Baseline {
 
         for (name, base_stage) in &self.stages {
             let Some(curr_stage) = report.stages.get(name) else {
+                regressions.push(Regression {
+                    metric: format!("stage.{name}.coverage"),
+                    baseline: 1.0,
+                    current: 0.0,
+                    drop: 1.0,
+                });
                 continue;
             };
             compare_metric(
