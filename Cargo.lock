@@ -1744,7 +1744,7 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "millwright-adapters"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -1753,6 +1753,7 @@ dependencies = [
  "insta",
  "keyring",
  "millwright-diag",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",
@@ -1764,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-cli"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -1786,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-config"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "insta",
  "jsonschema",
@@ -1800,11 +1801,12 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
 name = "millwright-diag"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -1814,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "millwright-testkit"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -3056,6 +3058,19 @@ dependencies = [
  "libc",
  "pin-project-lite",
  "tokio",
+]
+
+[[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+dependencies = [
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "winnow",
 ]
 
 [[package]]

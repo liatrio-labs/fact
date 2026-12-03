@@ -39,10 +39,13 @@ mw will make these changes to acme/web:
   + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
   + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
 
+  Files (written to your working tree; commit them with the workflows)
+  + create   .millwright/agents/millwright.lock
+
   Not managed (ignored)
     2 labels exist that mw did not create. `--verbose` lists them.
 
-Plan: 15 to create, 0 to change, 0 to delete, 1 to adopt.
+Plan: 16 to create, 0 to change, 0 to delete, 1 to adopt.
 Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
 Blocked: the factory GitHub App is not set up.
 Needs a decision: label "factory" exists and mw did not create it. Run `mw apply` to adopt it, or

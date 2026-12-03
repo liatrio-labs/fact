@@ -16,7 +16,9 @@ use sha2::{Digest, Sha256};
 
 use crate::plan::{Action, Address, Change, FieldChange, Reason};
 
-pub use pins::{CHECKOUT, CLAUDE_CODE_ACTION, DOWNLOAD_ARTIFACT, Pin, SETUP, UPLOAD_ARTIFACT};
+pub use pins::{
+    ALL as PINS, CHECKOUT, CLAUDE_CODE_ACTION, DOWNLOAD_ARTIFACT, Pin, SETUP, UPLOAD_ARTIFACT,
+};
 
 /// The adapter id in an address.
 pub const ADAPTER: &str = "github-actions";
@@ -24,6 +26,8 @@ pub const ADAPTER: &str = "github-actions";
 pub const KIND: &str = "workflow";
 /// Where the workflows go, from the repository root.
 pub const DIRECTORY: &str = ".github/workflows";
+/// The version of the generator. It changes when the same input would give other workflows.
+pub const GENERATOR: i64 = 1;
 
 /// Why a workflow could not be generated.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -253,6 +257,71 @@ pub fn excess(workflows: &[Workflow], stages: &[Stage]) -> Vec<Excess> {
     found
 }
 
+/// The pins that these workflows use, by looking for each action in the text.
+#[must_use]
+pub fn used_pins(workflows: &[Workflow]) -> Vec<Pin> {
+    PINS.iter()
+        .filter(|pin| {
+            let needle = format!("{}@", pin.action);
+            workflows
+                .iter()
+                .any(|workflow| workflow.text.contains(&needle))
+        })
+        .copied()
+        .collect()
+}
+
+/// Why a tag could not be resolved.
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError {
+    /// The action is not of the form `owner/repo[/path]`.
+    #[error("`{0}` is not an action name")]
+    Name(String),
+    /// GitHub refused or failed.
+    #[error(transparent)]
+    GitHub(#[from] crate::github::GitHubError),
+    /// GitHub answered without a commit SHA.
+    #[error("GitHub did not name a commit for `{action}@{reference}`")]
+    NoCommit {
+        /// The action.
+        action: String,
+        /// The tag or branch.
+        reference: String,
+    },
+}
+
+#[derive(serde::Deserialize)]
+struct Commit {
+    sha: String,
+}
+
+/// The commit that a tag or branch of an action names now. The tag may have moved since a
+/// person last looked, which is why a workflow pins the SHA.
+///
+/// # Errors
+///
+/// [`ResolveError`] when the name is not an action, GitHub fails, or no commit comes back.
+pub async fn resolve(
+    client: &crate::github::GitHubClient,
+    action: &str,
+    reference: &str,
+) -> Result<String, ResolveError> {
+    let mut parts = action.splitn(3, '/');
+    let (Some(owner), Some(repo)) = (parts.next(), parts.next()) else {
+        return Err(ResolveError::Name(action.to_owned()));
+    };
+    let commit: Commit = client
+        .get_json(&format!("/repos/{owner}/{repo}/commits/{reference}"))
+        .await?;
+    if commit.sha.len() != 40 || !commit.sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(ResolveError::NoCommit {
+            action: action.to_owned(),
+            reference: reference.to_owned(),
+        });
+    }
+    Ok(commit.sha)
+}
+
 /// The ownership header of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
@@ -377,3 +446,34 @@ pub fn compare(factory: &str, wanted: &[Workflow], found: &[FoundFile]) -> Compa
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod digest_tests {
+    use proptest::prelude::*;
+
+    use super::text_digest;
+
+    proptest! {
+        #[test]
+        fn a_different_text_has_a_different_digest(left in ".{0,200}", right in ".{0,200}") {
+            prop_assume!(left != right);
+            prop_assert_ne!(text_digest(&left), text_digest(&right));
+        }
+
+        #[test]
+        fn one_changed_character_changes_the_digest(text in ".{1,200}", at in 0usize..200) {
+            let mut chars: Vec<char> = text.chars().collect();
+            let index = at % chars.len();
+            chars[index] = if chars[index] == 'x' { 'y' } else { 'x' };
+            let changed: String = chars.into_iter().collect();
+            prop_assert_ne!(text_digest(&text), text_digest(&changed));
+        }
+
+        #[test]
+        fn the_digest_is_sha256_and_64_hex(text in ".{0,100}") {
+            let digest = text_digest(&text);
+            prop_assert!(digest.starts_with("sha256:"));
+            prop_assert_eq!(digest.len(), 7 + 64);
+        }
+    }
+}

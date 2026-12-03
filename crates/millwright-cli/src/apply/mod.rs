@@ -17,7 +17,7 @@ use millwright_adapters::actions;
 use millwright_adapters::github::{GitHubClient, RepoRole};
 use millwright_adapters::http::block_on;
 use millwright_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
-use millwright_adapters::plan::{Action, Desired, labels};
+use millwright_adapters::plan::{Action, Address, Desired, labels};
 use millwright_adapters::pull::{self, FileChange};
 use millwright_config::plan::FactoryShape;
 use millwright_diag::{Diagnostic, codes};
@@ -26,6 +26,7 @@ use self::document::ApplyDocument;
 pub(crate) use self::prompt::{LivePrompter, Prompter};
 use crate::auth::AuthDeps;
 use crate::cli::{ApplyArgs, GlobalArgs};
+use crate::lockfile;
 use crate::output::Output;
 use crate::plan::document::{PlanDocument, rfc3339};
 use crate::plan::{self, Computed, Remote, remote_failure};
@@ -71,7 +72,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
         let local = if args.skip_local {
             Local::none()
         } else {
-            match workflows::read(found, shape, repo.name()) {
+            match workflows::read(found, shape, graph, repo.name()) {
                 Ok(local) => local,
                 Err(diagnostics) => {
                     for diagnostic in &diagnostics {
@@ -142,6 +143,11 @@ impl Session<'_> {
             },
             _ => None,
         };
+        if let Some(client) = &client
+            && !self.args.skip_local
+        {
+            Self::warn_of_moved_tags(&client.client, &self.local.workflows, output);
+        }
 
         let computed = match &remote {
             Some(remote) => Computed::new(self.shape, remote, self.local, &self.args.target, false),
@@ -422,10 +428,10 @@ impl Session<'_> {
     ) -> u8 {
         let started = self.deps.clock.now();
         let apply_id = clock::apply_id(now, &self.repo.to_string());
-        let (files, labels): (Vec<Step>, Vec<Step>) = steps.iter().cloned().partition(|step| {
-            step.change.address.adapter() == actions::ADAPTER
-                && step.change.address.kind() == actions::KIND
-        });
+        let (files, labels): (Vec<Step>, Vec<Step>) = steps
+            .iter()
+            .cloned()
+            .partition(|step| is_file(&step.change.address));
         let width = steps
             .iter()
             .map(|step| step.change.address.short().len())
@@ -565,12 +571,7 @@ impl Session<'_> {
             }
             let text = match step.change.action {
                 Action::Delete => None,
-                _ => self
-                    .local
-                    .workflows
-                    .iter()
-                    .find(|workflow| workflow.name == step.change.address.name())
-                    .map(|workflow| workflow.text.as_str()),
+                _ => self.text_of(&step.change.address),
             };
             jobs.push((step, text));
         }
@@ -584,21 +585,18 @@ impl Session<'_> {
             let files: Vec<FileChange> = jobs
                 .iter()
                 .map(|(step, text)| FileChange {
-                    path: format!("{}/{}.yml", actions::DIRECTORY, step.change.address.name()),
+                    path: Self::path_of(&step.change.address),
                     text: text.map(str::to_owned),
                 })
                 .collect();
             self.open_pull_request(client, &files, output)?
         } else {
             for (step, text) in &jobs {
-                let name = step.change.address.name();
-                if let Err(error) = workflows::write(&self.local.root, name, *text) {
+                let path = Self::path_of(&step.change.address);
+                if let Err(error) = workflows::write(&self.local.root, &path, *text) {
                     output.diagnostic(
-                        &Diagnostic::new(
-                            &codes::MW0003,
-                            format!("cannot write {}/{name}.yml", actions::DIRECTORY),
-                        )
-                        .note(error.to_string()),
+                        &Diagnostic::new(&codes::MW0003, format!("cannot write {path}"))
+                            .note(error.to_string()),
                     );
                     return Err(INCOMPLETE);
                 }
@@ -607,7 +605,7 @@ impl Session<'_> {
         };
         for (step, _) in jobs {
             let note = if place.is_empty() {
-                format!("{}/{}.yml", actions::DIRECTORY, step.change.address.name())
+                Self::path_of(&step.change.address)
             } else {
                 place.clone()
             };
@@ -622,6 +620,42 @@ impl Session<'_> {
         Ok(reports)
     }
 
+    fn warn_of_moved_tags<O: Write, E: Write>(
+        client: &GitHubClient,
+        workflows: &[actions::Workflow],
+        output: &mut Output<O, E>,
+    ) {
+        for finding in lockfile::moved_tags(client, &actions::used_pins(workflows)) {
+            output.diagnostic(&finding);
+        }
+    }
+
+    /// The path from the repository root of a file that apply writes.
+    fn path_of(address: &Address) -> String {
+        if address.adapter() == lockfile::ADAPTER {
+            address.name().to_owned()
+        } else {
+            workflows::workflow_path(address.name())
+        }
+    }
+
+    /// The text of a file that apply writes, from what the files imply.
+    fn text_of(&self, address: &Address) -> Option<&str> {
+        if address.adapter() == lockfile::ADAPTER {
+            return self
+                .local
+                .lock
+                .as_ref()
+                .filter(|lock| lock.shown == address.name())
+                .map(|lock| lock.text.as_str());
+        }
+        self.local
+            .workflows
+            .iter()
+            .find(|workflow| workflow.name == address.name())
+            .map(|workflow| workflow.text.as_str())
+    }
+
     fn open_pull_request<O: Write, E: Write>(
         &self,
         client: &GitHubClient,
@@ -631,7 +665,7 @@ impl Session<'_> {
         let branch = deploy_branch(files);
         let title = "chore: update millwright workflows";
         let mut body = String::from(
-            "These workflow files are generated by `mw apply --pr` from the factory files. Do not edit them; change the factory files and run `mw apply` again.\n\n",
+            "These files are generated by `mw apply --pr` from the factory files. Do not edit them; change the factory files and run `mw apply` again.\n\n",
         );
         for file in files {
             let verb = if file.text.is_some() {
@@ -704,6 +738,12 @@ impl Session<'_> {
             "  Apply stopped after {done} of {total} steps. Run `mw apply` again to continue; finished steps are not repeated."
         ));
     }
+}
+
+/// A file in the working tree that apply writes: a workflow or the lock.
+fn is_file(address: &Address) -> bool {
+    (address.adapter() == actions::ADAPTER && address.kind() == actions::KIND)
+        || (address.adapter() == lockfile::ADAPTER && address.kind() == lockfile::KIND)
 }
 
 /// The branch for a set of files. The same files give the same name, so running `--pr` again
@@ -812,18 +852,30 @@ fn finish<O: Write, E: Write>(
         output.hint("  Fix what blocks them, then run `mw apply` again.");
         return BLOCKED;
     }
-    let wrote_files = reports.iter().any(|report| {
-        report.address.adapter() == actions::ADAPTER
-            && matches!(&report.outcome, Outcome::Done(note) if note.starts_with(actions::DIRECTORY))
-    });
-    if wrote_files {
-        output.hint(
-            "  Next: commit and merge the workflow files; they take effect on the default branch:",
-        );
-        output.hint("    git add .github/workflows && git commit -m \"chore: deploy factory\"");
-        output.hint("  (or run `mw apply --pr` to open the pull request for you)");
-    } else {
+    let mut written: Vec<String> = Vec::new();
+    for report in reports {
+        if is_file(&report.address)
+            && let Outcome::Done(note) = &report.outcome
+            && !note.starts_with("pull request")
+            && let Some(directory) = std::path::Path::new(note).parent()
+        {
+            let directory = directory.to_string_lossy().into_owned();
+            if !written.contains(&directory) {
+                written.push(directory);
+            }
+        }
+    }
+    if written.is_empty() {
         output.hint("  Next: `mw plan` should now show no changes.");
+    } else {
+        output.hint(
+            "  Next: commit and merge the files; the workflows take effect on the default branch:",
+        );
+        output.hint(&format!(
+            "    git add {} && git commit -m \"chore: deploy factory\"",
+            written.join(" ")
+        ));
+        output.hint("  (or run `mw apply --pr` to open the pull request for you)");
     }
     0
 }

@@ -37,6 +37,9 @@ mw will make these changes to acme/web:
   + create   workflow mw-stage-reviewer   (.github/workflows/mw-stage-reviewer.yml)
   + create   workflow mw-reconcile        (.github/workflows/mw-reconcile.yml)
 
+  Files (written to your working tree; commit them with the workflows)
+  + create   .millwright/agents/millwright.lock
+
   Drift (changed outside mw; apply restores the declared state)
   ~ restore  label mw:stage:coder
                description  "edited by hand" → "Task is at agent coder (managed by millwright)"
@@ -45,7 +48,7 @@ mw will make these changes to acme/web:
   Not managed (ignored)
     2 labels exist that mw did not create. `--verbose` lists them.
 
-Plan: 8 to create, 2 to change, 1 to delete.
+Plan: 9 to create, 2 to change, 1 to delete.
 Blocked: the factory GitHub App is not set up.
 
 Next: mw app create && mw apply

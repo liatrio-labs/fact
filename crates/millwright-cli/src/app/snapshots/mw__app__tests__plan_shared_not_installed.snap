@@ -26,7 +26,10 @@ mw will make these changes to acme/web:
   + create   workflow mw-stage-solo   (.github/workflows/mw-stage-solo.yml)
   + create   workflow mw-reconcile    (.github/workflows/mw-reconcile.yml)
 
-Plan: 11 to create, 0 to change, 0 to delete.
+  Files (written to your working tree; commit them with the workflows)
+  + create   .millwright/agents/millwright.lock
+
+Plan: 12 to create, 0 to change, 0 to delete.
 Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
 Needs a person: the GitHub App platform-factory. See the row marked `!`.
 

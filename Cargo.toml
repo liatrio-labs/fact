@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/millwright-adapters", "crates/millwright-cli", "crates/millwright-config", "crates/millwright-diag", "crates/millwright-testkit"]
 
 [workspace.package]
-version = "0.0.17"
+version = "0.0.18"
 edition = "2024"
 rust-version = "1.89"
 repository = "https://github.com/liatrio-labs/millwright"

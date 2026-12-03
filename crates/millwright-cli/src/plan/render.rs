@@ -10,6 +10,7 @@ use millwright_config::plan::{AgentShape, AuthorityChange, FactoryShape, WHY_STA
 use serde::Serialize;
 
 use super::document::{Baseline, Model, PermissionChange};
+use crate::lockfile;
 
 /// Reasons that explain themselves, so the plan does not repeat them.
 const PLAIN_WHY: &[&str] = &["intake label", "stage marker", "queued tasks", WHY_STATUS];
@@ -186,6 +187,9 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
     let (files, other): (Vec<&Change>, Vec<&Change>) = other
         .into_iter()
         .partition(|change| is_workflow(&change.address));
+    let (locks, other): (Vec<&Change>, Vec<&Change>) = other
+        .into_iter()
+        .partition(|change| is_lock(&change.address));
     let (secrets, other): (Vec<&Change>, Vec<&Change>) = other
         .into_iter()
         .partition(|change| is_secret(&change.address) || is_app(&change.address));
@@ -207,6 +211,13 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
         rows(&files, false, lines);
         lines.push(String::new());
     }
+    if !locks.is_empty() {
+        lines.push(
+            "  Files (written to your working tree; commit them with the workflows)".to_owned(),
+        );
+        rows(&locks, false, lines);
+        lines.push(String::new());
+    }
     if !drift.is_empty() {
         if !model.refresh_only {
             lines
@@ -222,6 +233,10 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
 
 fn is_workflow(address: &Address) -> bool {
     address.adapter() == actions::ADAPTER && address.kind() == actions::KIND
+}
+
+fn is_lock(address: &Address) -> bool {
+    address.adapter() == lockfile::ADAPTER && address.kind() == lockfile::KIND
 }
 
 fn is_secret(address: &Address) -> bool {
@@ -345,7 +360,11 @@ fn row_list(changes: &[&Change], drift: bool) -> Vec<Row> {
 }
 
 fn row_of(change: &Change, drift: bool) -> Row {
-    let name = format!("{} {}", change.address.kind(), change.address.name());
+    let name = if is_lock(&change.address) {
+        change.address.name().to_owned()
+    } else {
+        format!("{} {}", change.address.kind(), change.address.name())
+    };
     if is_secret(&change.address) && change.action == Action::Blocked {
         return Row {
             symbol: '!',

@@ -177,6 +177,18 @@ registry! {
     MW0613 = "MW0613", Error, "this factory does not create its own app",
         "`mw app create` makes the GitHub App that `identities.github` asks for. It does not apply when the factory uses an app that exists (`existing: true`), an app that another team owns (`shared: true`), or the job's own token (`kind: actions-token`). Use `mw app show` to see what the factory needs from the app. A platform team creates a shared app once with `mw app create --shared --org <org>`.";
 
+    MW0614 = "MW0614", Error, "no millwright.lock",
+        "The factory directory has no `millwright.lock`. The lock pins the version of `mw`, the actions that the generated jobs use, and a digest of every agent file, so that a change to the files cannot reach a run without going through `mw apply`. Run `mw apply` and commit the file.";
+
+    MW0615 = "MW0615", Error, "millwright.lock does not match the files",
+        "A digest in `millwright.lock` differs from the file, a file was added or removed, or the flow graph changed. Every change to the factory directory goes through `mw apply`, including an edit to a prompt, where apply only rewrites the lock. Run `mw apply` and commit the lock with the change. `mw validate --locked` makes this check without network.";
+
+    MW0616 = "MW0616", Error, "millwright.lock cannot be read",
+        "The lock is not valid TOML, lacks a table that `mw` needs, or has a `lock_version` that this `mw` does not know. `mw` writes the file and nobody edits it. Run `mw apply` to write it again, or, if the version is newer, upgrade `mw`.";
+
+    MW0617 = "MW0617", Warning, "an action tag names another commit than the pin",
+        "The generated jobs pin each action to a full commit SHA and keep the tag in a comment. `mw` asked GitHub for the commit that the tag names now, and it is not the pinned one. The tag moved: either the action published a fix under the same tag, or someone rewrote it. The jobs keep the pinned commit, so nothing changes for them. Read what changed in the action before moving the pin, and do not move it for a tag that was rewritten.";
+
     MW0701 = "MW0701", Error, "no GitHub credentials found",
         "millwright checked `GH_TOKEN`, `GITHUB_TOKEN`, the OS keychain (`mw auth login github`), and `gh auth token`, and found no GitHub token. Run `mw auth login github`, or set `GH_TOKEN` in your environment.";
 

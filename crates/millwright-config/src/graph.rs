@@ -7,6 +7,7 @@
 //! the files never changes the graph or the findings.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Write as _;
 use std::ops::Range;
 
 use millwright_diag::{Diagnostic, codes};
@@ -129,6 +130,37 @@ pub struct Graph {
 }
 
 impl Graph {
+    /// The graph as plain text, for a digest: the stages and the edges without the places where
+    /// they are written, so that a change of spacing or of a prompt does not change it and a
+    /// change of trigger does.
+    #[must_use]
+    pub fn canonical(&self) -> String {
+        let mut text = String::new();
+        for vertex in &self.vertices {
+            let _ = writeln!(
+                text,
+                "stage {} intake={} starts=[{}] outcomes=[{}]",
+                vertex.id,
+                vertex.intake,
+                vertex.starts.join("|"),
+                vertex.outcomes.join("|")
+            );
+        }
+        for edge in &self.edges {
+            let _ = writeln!(
+                text,
+                "edge {}.{} -> {} loops={} {:?}",
+                edge.from,
+                edge.outcome,
+                edge.to,
+                edge.max_loops
+                    .map_or_else(|| "-".to_owned(), |max| max.to_string()),
+                edge.state
+            );
+        }
+        text
+    }
+
     /// The stage with `id`.
     #[must_use]
     pub fn vertex(&self, id: &str) -> Option<&Vertex> {

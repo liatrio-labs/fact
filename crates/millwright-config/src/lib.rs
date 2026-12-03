@@ -16,6 +16,7 @@ pub mod inherit;
 pub mod keys;
 pub mod layers;
 pub mod lint;
+pub mod lock;
 pub mod node;
 pub mod outputs;
 pub mod parse;

@@ -187,3 +187,46 @@ proptest! {
         prop_assert_eq!(count(&resolved, "MW0401"), expected, "{:?}", rendered(&resolved));
     }
 }
+
+fn canonical(agents: &[(&str, String)]) -> String {
+    let mut files = vec![factory()];
+    files.extend(agents.iter().map(|(name, text)| file(name, text.clone())));
+    resolve(&files)
+        .graph
+        .map_or_else(|| "no graph".to_owned(), |graph| graph.canonical())
+}
+
+#[test]
+fn the_canonical_graph_ignores_prompts_and_spacing_and_follows_triggers() {
+    let base = canonical(&[
+        ("planner", agent("intake", "")),
+        ("coder", agent("planner.done", "")),
+    ]);
+    let edited = canonical(&[
+        (
+            "planner",
+            agent("intake", "").replace("Go.", "Go,   carefully.\n\nTwice."),
+        ),
+        ("coder", agent("planner.done", "")),
+    ]);
+    assert!(base.starts_with("stage "), "{base}");
+    assert_eq!(base, edited);
+    let retriggered = canonical(&[
+        ("planner", agent("intake", "")),
+        ("coder", agent("planner.failed", "")),
+    ]);
+    assert_ne!(base, retriggered);
+}
+
+proptest! {
+    #[test]
+    fn any_prompt_gives_the_same_canonical_graph(prompt in "[a-zA-Z][a-zA-Z0-9 .,\\n]{0,80}") {
+        let with = |body: &str| {
+            canonical(&[
+                ("planner", agent("intake", "").replace("Go.", body)),
+                ("coder", agent("planner.done", "")),
+            ])
+        };
+        prop_assert_eq!(with("Go."), with(&prompt));
+    }
+}
