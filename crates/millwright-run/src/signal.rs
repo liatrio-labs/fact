@@ -163,6 +163,8 @@ pub enum Incoming {
         by: Person,
         repository: String,
     },
+    /// The Cursor automation of the stage left a result comment on the task.
+    AutomationResult,
     PrMerged,
     PrClosed,
     PrReview {
@@ -271,6 +273,7 @@ pub fn decide(record: Option<&TaskRecord>, incoming: &Incoming, cx: &Context<'_>
         (Some(record), Incoming::Marker { by, factory, stage }) => {
             marker(record, by, *factory, stage.as_deref(), cx)
         }
+        (Some(record), Incoming::AutomationResult) => automation_result(record),
         (Some(record), Incoming::PrMerged) => pull_request(record, cx, true),
         (Some(record), Incoming::PrClosed) => pull_request(record, cx, false),
         (Some(record), Incoming::Guard { touch }) => guard(record, touch, cx),
@@ -676,6 +679,17 @@ fn resume(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
     next.pause = None;
     next.log(&format_utc(cx.now), "resume", &by.login);
     Decision::change(next, true)
+}
+
+fn automation_result(record: &TaskRecord) -> Decision {
+    if crate::automation::awaits_result(record) {
+        Decision {
+            retrigger: true,
+            ..Decision::default()
+        }
+    } else {
+        Decision::ignore("the task does not wait for an automation result")
+    }
 }
 
 fn marker(

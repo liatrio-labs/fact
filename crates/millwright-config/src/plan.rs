@@ -209,6 +209,9 @@ pub struct AgentShape {
     pub on_rejected: bool,
     /// Whether another agent file is triggered by `<id>.changes-requested`.
     pub on_changes_requested: bool,
+    /// Whether the stage runs in Cursor automation mode: `provider: cursor` with
+    /// `adapter.mode: automation`.
+    pub automation: bool,
 }
 
 impl AgentShape {
@@ -709,6 +712,8 @@ pub fn agent_shape(agent: &EffectiveAgent) -> AgentShape {
         gate_after: gate_shape(agent, "after"),
         on_rejected: false,
         on_changes_requested: false,
+        automation: text_at(agent, &["provider"]) == Some("cursor")
+            && text_at(agent, &["adapter", "mode"]) == Some("automation"),
     }
 }
 
@@ -902,15 +907,19 @@ fn collect_plain_refs(plain: &Plain, kind: &str, names: &mut BTreeSet<String>) {
     }
 }
 
-/// What the approval gate and the hooks of one phase need to write.
+/// What the prepare job needs to write: the gate and the hooks before the agent, and the branch of
+/// a Cursor agent in API mode.
 fn prepare_permissions(agent: &EffectiveAgent) -> BTreeSet<&'static str> {
     let mut needs = phase_permissions(agent, "before");
-    if text_at(agent, &["provider"]) == Some("cursor") {
+    if text_at(agent, &["provider"]) == Some("cursor")
+        && text_at(agent, &["adapter", "mode"]) != Some("automation")
+    {
         needs.insert("contents:write");
     }
     needs
 }
 
+/// What the approval gate and the hooks of one phase need to write.
 fn phase_permissions(agent: &EffectiveAgent, phase: &str) -> BTreeSet<&'static str> {
     let mut needs = BTreeSet::new();
     if setting_at(agent, &["approval", phase])

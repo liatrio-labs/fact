@@ -9,6 +9,6 @@ Cursor automation: mw acme-web reviewer
   Prompt:
     Review the pull request against the spec.
 
-    When you finish, post one comment on the task or its pull request that ends with a fenced json block holding your result: {"outcome": ..., "summary": ..., "writes": [...], "prompt_digest": "sha256:95e61bbce25b25aebcc19ef6d81c00829ee3930dfb359befb3edc16de88fb70f"}.
+    When you finish, post one comment on the task (the issue) that ends with a fenced json block holding your result: {"outcome": ..., "summary": ..., "writes": [...], "prompt_digest": "sha256:95e61bbce25b25aebcc19ef6d81c00829ee3930dfb359befb3edc16de88fb70f"}.
 
     mw:prompt sha256:95e61bbce25b25aebcc19ef6d81c00829ee3930dfb359befb3edc16de88fb70f

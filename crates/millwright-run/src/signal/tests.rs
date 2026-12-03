@@ -747,3 +747,15 @@ fn a_change_that_leaves_the_factory_alone_is_ignored() {
     };
     assert!(decide(Some(&record), &empty, &cx(None)).record.is_none());
 }
+
+#[test]
+fn an_automation_result_retriggers_only_a_task_that_waits_for_it() {
+    let mut record = waiting(Phase::Agent);
+    record.status = Status::Running;
+    let decision = decide(Some(&record), &Incoming::AutomationResult, &cx(None));
+    assert!(!decision.retrigger, "no run marker was set yet");
+    record.current_mut().run = Some(crate::automation::marker_note(record.attempt));
+    let decision = decide(Some(&record), &Incoming::AutomationResult, &cx(None));
+    assert!(decision.retrigger);
+    assert!(decision.record.is_none());
+}

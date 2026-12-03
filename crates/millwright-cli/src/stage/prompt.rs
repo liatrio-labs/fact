@@ -261,3 +261,28 @@ fn shell_quote(value: &str) -> String {
     out.push('\'');
     out
 }
+
+/// Renders the body of an automation stage with the static values only, which is the prompt that
+/// `mw apply` prints for Cursor and whose digest the agent echoes.
+pub(crate) fn render_static(
+    template_text: &str,
+    factory: &str,
+    stage: &str,
+    description: &str,
+    intent: &str,
+) -> Result<String, String> {
+    let mut env = Environment::new();
+    env.set_undefined_behavior(UndefinedBehavior::Strict);
+    env.set_fuel(Some(FUEL));
+    env.add_filter("untrusted", |value: minijinja::Value| value);
+    let compiled = env
+        .template_from_str(template_text)
+        .map_err(|error| error.to_string())?;
+    let context = serde_json::json!({
+        "factory": { "name": factory },
+        "stage": { "id": stage, "description": description, "intent": intent },
+    });
+    compiled
+        .render(json_to_value(context))
+        .map_err(|error| error.to_string())
+}

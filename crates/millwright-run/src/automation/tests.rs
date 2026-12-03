@@ -177,3 +177,21 @@ fn a_stale_prompt_fails_the_stage_with_its_reason() {
         "{stage:?}"
     );
 }
+
+#[test]
+fn a_task_awaits_the_result_only_after_the_marker_was_set_for_this_attempt() {
+    let mut record = TaskRecord::new("f", "o/r#1", "coder");
+    record.status = Status::Running;
+    record.phase = Some(Phase::Agent);
+    assert!(!awaits_result(&record));
+    record.current_mut().run = Some(marker_note(record.attempt));
+    assert!(awaits_result(&record));
+    record.attempt += 1;
+    assert!(
+        !awaits_result(&record),
+        "a marker of an earlier attempt does not count"
+    );
+    record.attempt -= 1;
+    record.status = Status::Paused;
+    assert!(!awaits_result(&record));
+}

@@ -20,6 +20,17 @@ use millwright_run::outputs::{self, ResultDocument};
 /// The prefix of the line that carries the digest of the prompt.
 pub const DIGEST_PREFIX: &str = "mw:prompt sha256:";
 
+/// The GitHub logins of Cursor's integration, whose comments count as the automation's result.
+pub const AUTHOR_LOGINS: [&str; 2] = ["cursor[bot]", "cursor"];
+
+/// Whether `login` is Cursor's integration.
+#[must_use]
+pub fn is_author(login: &str) -> bool {
+    AUTHOR_LOGINS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(login))
+}
+
 /// The key of the digest in the result document.
 pub const DIGEST_KEY: &str = "prompt_digest";
 
@@ -56,7 +67,7 @@ pub struct Settings {
 pub fn settings(factory: &str, agent: &str, repository: &str, body: &str) -> Settings {
     let digest = prompt_digest(body);
     let prompt = format!(
-        "{}\n\nWhen you finish, post one comment on the task or its pull request that ends with \
+        "{}\n\nWhen you finish, post one comment on the task (the issue) that ends with \
          a fenced json block holding your result: {{\"outcome\": ..., \"summary\": ..., \
          \"writes\": [...], \"{DIGEST_KEY}\": \"{digest}\"}}.\n\n{DIGEST_PREFIX}{}",
         body.trim(),

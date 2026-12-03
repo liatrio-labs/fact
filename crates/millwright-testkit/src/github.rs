@@ -537,6 +537,11 @@ impl FakeGitHub {
             .put_comment(number, author, association, body)
     }
 
+    /// Someone other than the factory adds `label` to an issue, as the issue's events show.
+    pub fn put_label_event(&self, number: u64, actor: &str, label: &str) {
+        self.lock().issues.put_label_event(number, actor, label);
+    }
+
     /// The comments on an issue, oldest first.
     #[must_use]
     pub fn issue_comments(&self, number: u64) -> Vec<FakeComment> {

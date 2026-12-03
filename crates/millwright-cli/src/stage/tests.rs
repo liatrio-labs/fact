@@ -1843,3 +1843,199 @@ fn a_cursor_stage_without_its_key_stops_before_any_call() {
     assert_eq!(cursor.requests().len(), 0);
     assert!(transport.refs.lock().expect("lock").is_empty());
 }
+
+const AUTOMATION_AUTHOR: &str = "cursor[bot]";
+
+fn automation_reviewer() -> &'static str {
+    r"---
+description: Review the task.
+trigger: intake
+provider: cursor
+adapter: { mode: automation, experimental: true }
+outputs:
+  comment: { max: 1 }
+  open-pr: { max: 1, draft: false }
+approval:
+  after:
+    wait-for: pr-merged
+---
+Review as {{ stage.id }} for {{ factory.name }}.
+"
+}
+
+fn automation_digest() -> String {
+    millwright_adapters::cursor::automation::prompt_digest("Review as coder for acme-web.")
+}
+
+fn automation_result_comment(digest: &str) -> String {
+    format!(
+        "Done.\n```json\n{{\"outcome\":\"done\",\"summary\":\"Looks fine\",\"prompt_digest\":\"{digest}\"}}\n```"
+    )
+}
+
+struct Automation {
+    root: PathBuf,
+    fake: FakeGitHub,
+    transport: Arc<StageTransport>,
+    env: Vec<(&'static str, String)>,
+}
+
+impl Automation {
+    fn new(rec: &TaskRecord) -> Automation {
+        let root = temp_factory(&[
+            ("_factory.md", basic_factory_md()),
+            ("coder.md", automation_reviewer()),
+        ]);
+        let fake = tasks::repository();
+        let pem = fake.register_app(
+            4242,
+            "acme-web-factory",
+            &[("contents", "write"), ("issues", "write")],
+        );
+        tasks::seed(&fake, rec);
+        let transport = Arc::new(StageTransport::new(fake.clone()));
+        let env = vec![
+            ("MW_APP_ID", "4242".to_owned()),
+            ("MW_APP_PRIVATE_KEY", pem),
+        ];
+        Automation {
+            root,
+            fake,
+            transport,
+            env,
+        }
+    }
+
+    fn phase(&self, phase: &str) -> (Json, RunOutput) {
+        let deps = deps_with_env(
+            Arc::clone(&self.transport) as Arc<dyn HttpTransport>,
+            &self.env,
+            1_796_172_000,
+        );
+        let res = run_stage(
+            &self.root,
+            &[
+                "--json", "run", "stage", "coder", "--item", "7", "--phase", phase,
+            ],
+            &deps,
+        );
+        assert_eq!(res.code, 0, "{}", res.err);
+        (serde_json::from_str(&res.out).unwrap_or(Json::Null), res)
+    }
+}
+
+fn awaiting_result() -> TaskRecord {
+    let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    rec.current_mut().run = Some(millwright_run::automation::marker_note(rec.attempt));
+    rec
+}
+
+#[test]
+fn an_automation_stage_sets_its_run_marker_once_and_starts_no_agent_job() {
+    let auto = Automation::new(&tasks::at("coder", Status::Running, None));
+    let (doc, _) = auto.phase("prepare");
+    assert_eq!(doc["next"], "");
+    assert_eq!(doc["status"], "running");
+    assert!(auto.fake.issue_labels(7).contains("mw:run:coder"));
+    let record = tasks::record_of(&auto.fake).expect("record");
+    assert_eq!(
+        record.stages["coder"].run.as_deref(),
+        Some("run-marker:1"),
+        "the record notes the marker"
+    );
+
+    auto.fake.unlabel_issue(7, "mw:run:coder");
+    let (again, _) = auto.phase("prepare");
+    assert_eq!(again["next"], "");
+    assert!(
+        !auto.fake.issue_labels(7).contains("mw:run:coder"),
+        "a retry of the job does not fire the automation twice"
+    );
+}
+
+#[test]
+fn an_automation_stage_waits_until_the_result_comment_arrives() {
+    let auto = Automation::new(&awaiting_result());
+    let (doc, _) = auto.phase("prepare");
+    assert_eq!(doc["next"], "");
+    auto.fake.put_comment(
+        7,
+        "mallory",
+        "NONE",
+        &automation_result_comment(&automation_digest()),
+    );
+    let (still, _) = auto.phase("prepare");
+    assert_eq!(
+        still["next"], "",
+        "a comment from anyone else is not the result"
+    );
+    auto.fake.put_comment(
+        7,
+        AUTOMATION_AUTHOR,
+        "NONE",
+        &automation_result_comment(&automation_digest()),
+    );
+    let (ready, _) = auto.phase("prepare");
+    assert_eq!(ready["next"], "finish");
+}
+
+#[test]
+fn the_finish_job_records_the_result_the_automation_commented() {
+    let auto = Automation::new(&awaiting_result());
+    auto.fake.label_issue(7, "mw:run:coder");
+    auto.fake.put_comment(
+        7,
+        AUTOMATION_AUTHOR,
+        "NONE",
+        &automation_result_comment(&automation_digest()),
+    );
+    let (doc, _) = auto.phase("finish");
+    assert_eq!(doc["status"], "waiting", "{doc}");
+    let record = tasks::record_of(&auto.fake).expect("record");
+    assert_eq!(record.stages["coder"].outcome.as_deref(), Some("done"));
+    assert_eq!(
+        record.stages["coder"].summary.as_deref(),
+        Some("Looks fine")
+    );
+    assert!(!auto.fake.issue_labels(7).contains("mw:run:coder"));
+}
+
+#[test]
+fn a_stale_prompt_fails_the_stage_with_automation_stale() {
+    let auto = Automation::new(&awaiting_result());
+    auto.fake.put_comment(
+        7,
+        AUTOMATION_AUTHOR,
+        "NONE",
+        &automation_result_comment("sha256:0000"),
+    );
+    let (doc, _) = auto.phase("finish");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    let record = tasks::record_of(&auto.fake).expect("record");
+    assert_eq!(record.status, Status::Failed);
+    let summary = record.stages["coder"].summary.clone().unwrap_or_default();
+    assert!(summary.starts_with("automation-stale"), "{summary}");
+}
+
+#[test]
+fn writes_beyond_outputs_pause_the_task() {
+    let auto = Automation::new(&awaiting_result());
+    auto.fake.put_comment(
+        7,
+        AUTOMATION_AUTHOR,
+        "NONE",
+        &automation_result_comment(&automation_digest()),
+    );
+    auto.fake
+        .put_comment(7, AUTOMATION_AUTHOR, "NONE", "First note.");
+    auto.fake
+        .put_comment(7, AUTOMATION_AUTHOR, "NONE", "Second note.");
+    auto.fake.put_label_event(7, AUTOMATION_AUTHOR, "security");
+    let (doc, _) = auto.phase("finish");
+    assert_eq!(doc["status"], "paused", "{doc}");
+    let record = tasks::record_of(&auto.fake).expect("record");
+    assert_eq!(record.status, Status::Paused);
+    let reason = record.pause.map(|pause| pause.reason).unwrap_or_default();
+    assert!(reason.contains("add-labels"), "{reason}");
+    assert!(reason.contains("comment"), "{reason}");
+}

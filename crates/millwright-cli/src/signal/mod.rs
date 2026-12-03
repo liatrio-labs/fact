@@ -11,6 +11,7 @@ mod event;
 use std::io::Write;
 use std::path::Path;
 
+use millwright_adapters::cursor::automation;
 use millwright_adapters::diff;
 use millwright_adapters::{
     Actor, Comment, CoordinationProvider, ProviderError, RunCx, TaskId, Trust,
@@ -395,6 +396,11 @@ async fn incoming(
                 factory: false,
                 stage: shown,
             })
+        }
+        Kind::Comment { author, body }
+            if automation::is_author(author) && automation::parse_result_comment(body).is_ok() =>
+        {
+            Some(Incoming::AutomationResult)
         }
         Kind::Comment { author, body } => {
             let trust = facts

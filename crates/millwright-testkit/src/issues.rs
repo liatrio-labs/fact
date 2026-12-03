@@ -29,6 +29,7 @@ struct Issue {
     labels: BTreeSet<String>,
     assignees: BTreeSet<String>,
     comments: Vec<FakeComment>,
+    events: Vec<(String, String)>,
     open: bool,
     pull: bool,
 }
@@ -212,6 +213,12 @@ impl IssueStore {
         id
     }
 
+    pub(crate) fn put_label_event(&mut self, number: u64, actor: &str, label: &str) {
+        if let Some(issue) = self.issues.get_mut(&number) {
+            issue.events.push((actor.to_owned(), label.to_owned()));
+        }
+    }
+
     pub(crate) fn comments(&self, number: u64) -> Vec<FakeComment> {
         self.issues
             .get(&number)
@@ -245,6 +252,7 @@ impl IssueStore {
             (Method::Get, "") => reply(200, &self.issue_json(number)),
             (Method::Patch, "") => self.edit(number, body),
             (Method::Get, "comments") => self.comments_page(number, query),
+            (Method::Get, "events") => self.events_page(number, query),
             (Method::Post, "comments") => self.add_comment(number, body),
             (Method::Post, "labels") => self.add_labels(number, body),
             (Method::Post, "assignees") => self.add_assignees(number, body),
@@ -283,6 +291,17 @@ impl IssueStore {
             value["pull_request"] = json!({ "url": "x" });
         }
         value
+    }
+
+    fn events_page(&self, number: u64, query: &str) -> HttpResponse {
+        let items: Vec<Value> = self.issues[&number]
+            .events
+            .iter()
+            .map(|(actor, label)| {
+                json!({ "event": "labeled", "actor": { "login": actor }, "label": { "name": label } })
+            })
+            .collect();
+        reply(200, &Value::Array(page(&items, query)))
     }
 
     fn comments_page(&self, number: u64, query: &str) -> HttpResponse {

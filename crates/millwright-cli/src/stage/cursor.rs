@@ -32,7 +32,7 @@ pub(super) struct Ended {
 }
 
 pub(super) fn is_cursor(ctx: &PhaseRunArgs<'_>) -> bool {
-    ctx.agent_shape.provider == "cursor"
+    ctx.agent_shape.provider == "cursor" && !ctx.agent_shape.automation
 }
 
 fn key_name(ctx: &PhaseRunArgs<'_>) -> String {
