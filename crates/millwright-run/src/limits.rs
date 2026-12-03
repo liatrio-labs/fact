@@ -19,6 +19,8 @@ use crate::time::parse_utc;
 pub type Seconds = u64;
 
 const DAY_SECONDS: u64 = 86_400;
+const NANODOLLARS_PER_DOLLAR: u128 = 1_000_000_000;
+const NANODOLLARS_PER_CENT: u128 = 10_000_000;
 
 /// Per-run limits of one agent. `None` is the value `none`: no limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,24 +149,31 @@ impl Breach {
     }
 }
 
-/// Converts a finite non-negative USD float to an [`Amount`] in cents. Returns `None` for
-/// negative, non-finite, or overflowing values.
-#[must_use]
-pub fn amount_from_usd(usd: f64) -> Option<Amount> {
+fn nanodollars_from_usd(usd: f64) -> Option<u128> {
     if !usd.is_finite() || usd < 0.0 {
         return None;
     }
     if usd == 0.0 {
-        return Some(Amount::from_cents(0));
+        return Some(0);
     }
-    let formatted = format!("{usd:.2}");
-    let (dollars, cents) = formatted.split_once('.')?;
-    let dollars: u64 = dollars.parse().ok()?;
-    let cents: u64 = cents.parse().ok()?;
-    dollars
-        .checked_mul(100)?
-        .checked_add(cents)
-        .map(Amount::from_cents)
+    let formatted = format!("{usd:.9}");
+    let (dollars, frac) = formatted.split_once('.')?;
+    let dollars: u128 = dollars.parse().ok()?;
+    let frac: u128 = frac.parse().ok()?;
+    let total = dollars
+        .checked_mul(NANODOLLARS_PER_DOLLAR)?
+        .checked_add(frac)?;
+    Some(total.max(1))
+}
+
+/// Converts a finite non-negative USD float to an [`Amount`] in cents, rounding any positive
+/// sub-cent fraction upward so spend over a budget never rounds down into compliance. Returns
+/// `None` for negative, non-finite, or overflowing values.
+#[must_use]
+pub fn amount_from_usd(usd: f64) -> Option<Amount> {
+    let nanos = nanodollars_from_usd(usd)?;
+    let cents = u64::try_from(nanos.div_ceil(NANODOLLARS_PER_CENT)).ok()?;
+    Some(Amount::from_cents(cents))
 }
 
 /// Checks emulated or post-run usage against `limits`, computing elapsed wall-clock time from
@@ -387,7 +396,7 @@ impl FactoryUsage {
         let window_start = now.saturating_sub(DAY_SECONDS);
         let mut items_in_flight = 0_u64;
         let mut runs_today = 0_u64;
-        let mut spend_cents = 0_u64;
+        let mut spend_nanos = 0_u128;
         let mut any_spend_reported = false;
 
         for record in records {
@@ -406,18 +415,24 @@ impl FactoryUsage {
                 runs_today.saturating_add(record_runs_since(record, last_updated, window_start));
             if last_updated.is_some_and(|ts| ts >= window_start)
                 && record.cost_usd_today > 0.0
-                && let Some(amount) = amount_from_usd(record.cost_usd_today)
+                && let Some(nanos) = nanodollars_from_usd(record.cost_usd_today)
             {
-                spend_cents = spend_cents.saturating_add(amount.cents());
+                spend_nanos = spend_nanos.saturating_add(nanos);
                 any_spend_reported = true;
             }
         }
+
+        let spend_today = any_spend_reported.then(|| {
+            Amount::from_cents(
+                u64::try_from(spend_nanos.div_ceil(NANODOLLARS_PER_CENT)).unwrap_or(u64::MAX),
+            )
+        });
 
         FactoryUsage {
             items_in_flight,
             runs_for_item: current.map_or(0, |record| u64::from(record.agent_runs)),
             runs_today,
-            spend_today: any_spend_reported.then(|| Amount::from_cents(spend_cents)),
+            spend_today,
         }
     }
 }

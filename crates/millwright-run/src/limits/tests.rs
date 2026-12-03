@@ -266,7 +266,21 @@ fn amount_from_usd_handles_decimals_and_invalid_values() {
     assert_eq!(amount_from_usd(0.0), Some(Amount::from_cents(0)));
     assert_eq!(amount_from_usd(-0.0), Some(Amount::from_cents(0)));
     assert_eq!(amount_from_usd(0.29), Some(Amount::from_cents(29)));
+    assert_eq!(amount_from_usd(0.1 + 0.2), Some(Amount::from_cents(30)));
+    assert_eq!(amount_from_usd(8.001), Some(Amount::from_cents(801)));
+    assert_eq!(
+        amount_from_usd(8.000_000_001),
+        Some(Amount::from_cents(801))
+    );
+    assert_eq!(
+        amount_from_usd(0.000_000_000_1),
+        Some(Amount::from_cents(1))
+    );
     assert_eq!(amount_from_usd(8.42), Some(Amount::from_cents(842)));
+    assert_eq!(
+        amount_from_usd(100_000.01),
+        Some(Amount::from_cents(10_000_001))
+    );
     assert_eq!(amount_from_usd(100.0), Some(Amount::from_cents(10_000)));
     assert_eq!(amount_from_usd(-0.01), None);
     assert_eq!(amount_from_usd(f64::NAN), None);
@@ -317,10 +331,42 @@ fn emulated_run_limits_enforce_turns_and_budget_boundaries() {
     assert_eq!(turns.reason(), "max-turns");
     assert_eq!(turns.summary(), "limit max-turns (12)");
 
-    let budget = enforce_run_limits(&limits, Some(1_000), 10_000, Some(12), Some(8.01))
-        .expect_err("over budget");
+    let budget = enforce_run_limits(&limits, Some(1_000), 10_000, Some(12), Some(8.001))
+        .expect_err("sub-cent overrun over budget must stop the run");
     assert_eq!(budget.reason(), "budget");
     assert_eq!(budget.summary(), "limit budget (8usd)");
+}
+
+#[test]
+fn factory_usage_preserves_subcent_spend_across_records() {
+    use crate::time::format_utc;
+
+    let mut tasks: Vec<TaskRecord> = (1..=3)
+        .map(|n| {
+            let mut r = TaskRecord::new("acme", &format!("acme/web#{n}"), "planner");
+            r.status = Status::Done;
+            r.cost_usd_today = 0.004;
+            r.log(&format_utc(10_000 + n), "dispatched", "");
+            r
+        })
+        .collect();
+    let records: Vec<&TaskRecord> = tasks.iter().collect();
+    let usage = FactoryUsage::from_records(None, &records, 10_500);
+    // 3 * $0.004 = $0.012 -> ceiling is 2 cents ($0.02), not 0 cents and not 3 cents.
+    assert_eq!(usage.spend_today, Some(Amount::from_cents(2)));
+
+    let penny_budget = FactoryLimits {
+        budget_per_day: Some(Amount::from_cents(1)),
+        ..FactoryLimits::default()
+    };
+    assert_eq!(admit_run(&penny_budget, &usage), Err(Stop::BudgetPerDay));
+
+    // Exact $0.004 + $0.006 = $0.010 -> 1 cent.
+    tasks.pop();
+    tasks[1].cost_usd_today = 0.006;
+    let exact_records: Vec<&TaskRecord> = tasks.iter().collect();
+    let exact = FactoryUsage::from_records(None, &exact_records, 10_500);
+    assert_eq!(exact.spend_today, Some(Amount::from_cents(1)));
 }
 
 #[test]
