@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.94,
+  "reasoning": "Accurately requests changes with a checkable test coverage item and modifies no files."
+}

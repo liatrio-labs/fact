@@ -1818,6 +1818,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "millwright-evals"
+version = "0.0.23"
+dependencies = [
+ "clap",
+ "millwright-config",
+ "millwright-diag",
+ "millwright-run",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "millwright-run"
 version = "0.0.27"
 dependencies = [

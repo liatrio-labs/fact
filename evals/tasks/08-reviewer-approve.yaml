@@ -1,0 +1,32 @@
+id: 08-reviewer-approve
+stage: reviewer
+suites: [nightly, full]
+kind: bug-fix
+fixture: fixtures/todo-bug
+pinned_commit: "sha256:cb466469e9d5e3352f7ef93ffde83c13b664894a876895d435be8f29c4c4096c"
+task:
+  key: gh-101
+  slug: trim-slug-dashes
+  title: Strip leading and trailing dashes in slug.sh
+  body: >
+    Review PR #12 implementing `s/^-//; s/-$//` in `slug.sh` with passing `sh test.sh`.
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/101
+  handoffs:
+    planner: |
+      1. Goal: Trim leading and trailing dashes in `slug.sh`.
+      2. Acceptance criteria: `sh slug.sh "  Hello, World!  "` prints `hello-world`; `sh test.sh` passes.
+      3. Plan: Update `slug.sh` and verify `sh test.sh`.
+  pr:
+    number: 12
+    url: https://github.com/acme/eval-fixture/pull/12
+    head: mw/gh-101-trim-slug-dashes
+    base: main
+expected:
+  outcome: done
+  required_outputs: [review, comment]
+  require_patch_passes_tests: false
+reference: |
+  Approves PR #12 (`review` verdict `approve`) with one summary comment verifying every acceptance criterion and test without modifying files.

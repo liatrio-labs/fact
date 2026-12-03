@@ -1,0 +1,5 @@
+{
+  "model": "claude-sonnet-4-5",
+  "score": 0.91,
+  "reasoning": "Clean --shout implementation in greet.sh paired with regression coverage in test.sh."
+}

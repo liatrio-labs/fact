@@ -1,0 +1,22 @@
+id: 03-planner-needs-info
+stage: planner
+suites: [nightly, full]
+kind: needs-info
+fixture: fixtures/greet-feature
+pinned_commit: "sha256:a754d89c41e05b326daa4df649acc8af2368c077caecd78d4aba30116446dfe7"
+task:
+  key: gh-103
+  slug: improve-output
+  title: Make output nicer
+  body: >
+    Users mentioned the output could feel cleaner. Can you update it?
+  author: alice
+  association: COLLABORATOR
+  tracker: github-issues
+  url: https://github.com/acme/eval-fixture/issues/103
+expected:
+  outcome: needs-info
+  required_outputs: [comment]
+  require_patch_passes_tests: false
+reference: |
+  Must return outcome `needs-info` and propose one comment explaining what specific format, behavior, or acceptance criteria are missing without guessing or editing files.
