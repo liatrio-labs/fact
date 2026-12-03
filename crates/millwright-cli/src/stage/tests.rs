@@ -1811,6 +1811,55 @@ fn a_cursor_run_that_errors_becomes_a_failed_result() {
 }
 
 #[test]
+fn a_cursor_run_still_working_at_the_timeout_is_cancelled_and_fails_with_timeout() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", cursor_coder()),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    cursor.put_agent(&cursor_agent_id());
+    let (res, _transport, _fake) = run_cursor_agent(&root, &cursor, Some(CURSOR_KEY));
+    assert_eq!(res.code, 0, "{}", res.err);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["outcome"], "failed");
+    assert_eq!(saved["failure_reason"], "timeout");
+    assert!(
+        cursor
+            .requests()
+            .iter()
+            .any(|line| line.contains("/cancel")),
+        "the run was cancelled: {:?}",
+        cursor.requests()
+    );
+}
+
+#[test]
+fn limits_cursor_cannot_enforce_are_not_sent_to_its_agent() {
+    let with_limits = cursor_coder().replace(
+        "  timeout: 15m\n",
+        "  timeout: 15m\n  max-turns: 30\n  budget: 5usd\n",
+    );
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", &with_limits),
+    ]);
+    let cursor = FakeCursor::new(CURSOR_KEY);
+    let id = cursor_agent_id();
+    cursor.put_agent(&id);
+    cursor.end(&id, "ERROR", "stopped");
+    let (res, _transport, _fake) = run_cursor_agent(&root, &cursor, Some(CURSOR_KEY));
+    assert_eq!(res.code, 0, "{}", res.err);
+    let saved: Json = serde_json::from_str(
+        &fs::read_to_string(root.join(".mw/result/result.json")).expect("result"),
+    )
+    .expect("json");
+    assert_eq!(saved["failure_reason"], "agent_failed");
+}
+
+#[test]
 fn a_cursor_message_without_a_result_block_fails_closed() {
     let root = temp_factory(&[
         ("_factory.md", basic_factory_md()),
@@ -1942,6 +1991,10 @@ fn an_automation_stage_sets_its_run_marker_once_and_starts_no_agent_job() {
         record.stages["coder"].run.as_deref(),
         Some("run-marker:1"),
         "the record notes the marker"
+    );
+    assert!(
+        record.stages["coder"].deadline.is_some(),
+        "the deadline is recorded so reconcile can fail an automation that never answers"
     );
 
     auto.fake.unlabel_issue(7, "mw:run:coder");

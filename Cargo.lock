@@ -1794,6 +1794,7 @@ version = "0.0.29"
 dependencies = [
  "insta",
  "jsonschema",
+ "millwright-adapters",
  "millwright-diag",
  "millwright-testkit",
  "minijinja",
