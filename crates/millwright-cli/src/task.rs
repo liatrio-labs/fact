@@ -176,6 +176,15 @@ pub(crate) fn failed<O: Write, E: Write>(error: &ProviderError, output: &mut Out
     }
 }
 
+/// The error for a task that has no record from the factory.
+pub(crate) fn not_in_factory(item: &str) -> Diagnostic {
+    Diagnostic::new(&codes::MW0902, format!("task #{item} is not in the factory"))
+        .note("the issue has no task record from the factory")
+        .help(
+            "check the number; a person with write access starts the factory by adding the intake label",
+        )
+}
+
 /// What applying a decision did.
 #[derive(Debug, Default)]
 pub(crate) struct Applied {

@@ -125,3 +125,83 @@ pub(crate) fn deps(token: bool, transport: Option<Arc<dyn HttpTransport>>) -> Au
         web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
     }
 }
+
+/// A repository with tasks in it, as the commands that act on tasks find it.
+pub(crate) mod tasks {
+    use millwright_run::comment::{View, render};
+    use millwright_run::phase::Phase;
+    use millwright_run::{Status, TaskRecord};
+    use millwright_testkit::github::FakeGitHub;
+
+    /// The login that the factory's writes carry in these tests.
+    pub(crate) const BOT: &str = "acme-web-factory[bot]";
+
+    /// `acme/web` with issue 7 and four people: `alice` writes, `mia` maintains, `rae` reads.
+    pub(crate) fn repository() -> FakeGitHub {
+        let fake = FakeGitHub::new("acme", "web");
+        fake.set_factory_login(BOT);
+        fake.put_issue(7, "Add a thing");
+        for (login, role) in [("alice", "write"), ("mia", "maintain"), ("rae", "read")] {
+            fake.put_role(login, role);
+        }
+        fake.put_team_member("acme", "web-maintainers", "alice");
+        fake
+    }
+
+    /// A record of task 7 at `stage`.
+    pub(crate) fn at(stage: &str, status: Status, phase: Option<Phase>) -> TaskRecord {
+        let mut record = TaskRecord::new("acme-web", "acme/web#7", stage);
+        record.status = status;
+        record.phase = phase;
+        record
+    }
+
+    /// Gives task 7 the record and the labels that show it.
+    pub(crate) fn seed(fake: &FakeGitHub, record: &TaskRecord) {
+        seed_task(fake, 7, record);
+    }
+
+    /// Gives task `number` the record and the labels that show it.
+    pub(crate) fn seed_task(fake: &FakeGitHub, number: u64, record: &TaskRecord) {
+        let body = render(
+            record,
+            &View {
+                rows: &[],
+                description: "",
+                intent: "",
+            },
+        );
+        fake.put_comment(number, BOT, "MEMBER", &body);
+        if record.status == Status::Queued {
+            fake.label_issue(number, "mw:stage:queued");
+            return;
+        }
+        fake.label_issue(number, &format!("mw:stage:{}", record.stage));
+        fake.label_issue(number, &format!("mw:{}", record.status));
+    }
+
+    /// The comments the factory wrote on task 7 that are not the record.
+    pub(crate) fn plain_replies(fake: &FakeGitHub) -> Vec<String> {
+        fake.issue_comments(7)
+            .into_iter()
+            .filter(|c| c.author == BOT && !c.body.contains("mw:state"))
+            .map(|c| c.body)
+            .collect()
+    }
+
+    /// The record that the factory last wrote on task 7.
+    pub(crate) fn record_of(fake: &FakeGitHub) -> Option<TaskRecord> {
+        record_on(fake, 7)
+    }
+
+    /// The record that the factory last wrote on task `number`.
+    pub(crate) fn record_on(fake: &FakeGitHub, number: u64) -> Option<TaskRecord> {
+        let text = fake
+            .issue_comments(number)
+            .into_iter()
+            .rev()
+            .find(|c| c.author == BOT && c.body.contains("mw:state"))?
+            .body;
+        millwright_run::comment::parse(&text).expect("parses")
+    }
+}

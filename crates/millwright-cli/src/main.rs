@@ -8,6 +8,7 @@ mod auth;
 mod cli;
 mod color;
 mod commands;
+mod control;
 mod doctor;
 mod explain;
 mod graph;
@@ -19,6 +20,7 @@ mod policy;
 mod schema;
 mod secrets;
 mod signal;
+mod status;
 mod task;
 #[cfg(test)]
 mod testing;

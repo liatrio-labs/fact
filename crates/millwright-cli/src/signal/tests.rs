@@ -9,18 +9,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anstream::{AutoStream, ColorChoice};
 use clap::Parser;
 use millwright_adapters::http::HttpTransport;
-use millwright_run::comment::{View, render};
+use millwright_run::Status;
 use millwright_run::phase::Phase;
-use millwright_run::{Status, TaskRecord};
 use millwright_testkit::github::FakeGitHub;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::task::login_of;
 use crate::cli::{Cli, Command, RunCommand};
+use crate::task::login_of;
+use crate::testing::tasks::{BOT, at, plain_replies, record_of, repository, seed};
 use crate::testing::{self, Env, factory_path};
-
-const BOT: &str = "acme-web-factory[bot]";
 
 struct Outcome {
     code: u8,
@@ -37,17 +35,6 @@ fn scratch() -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     dir
-}
-
-fn repository() -> FakeGitHub {
-    let fake = FakeGitHub::new("acme", "web");
-    fake.set_factory_login(BOT);
-    fake.put_issue(7, "Add a thing");
-    for (login, role) in [("alice", "write"), ("mia", "maintain"), ("rae", "read")] {
-        fake.put_role(login, role);
-    }
-    fake.put_team_member("acme", "web-maintainers", "alice");
-    fake
 }
 
 fn signal(fake: &FakeGitHub, name: &str, payload: &Value, extra: &[&str]) -> Outcome {
@@ -110,45 +97,6 @@ fn pull_closed(merged: bool) -> Value {
     json!({ "action": "closed", "sender": { "login": "alice" },
             "pull_request": { "merged": merged, "head": { "ref": "mw/7-add-a-thing" },
                               "body": "Closes #7\n<!-- mw:item 7 -->" } })
-}
-
-fn at(stage: &str, status: Status, phase: Option<Phase>) -> TaskRecord {
-    let mut record = TaskRecord::new("acme-web", "acme/web#7", stage);
-    record.status = status;
-    record.phase = phase;
-    record
-}
-
-fn seed(fake: &FakeGitHub, record: &TaskRecord) {
-    let body = render(
-        record,
-        &View {
-            rows: &[],
-            description: "",
-            intent: "",
-        },
-    );
-    fake.put_comment(7, BOT, "MEMBER", &body);
-    fake.label_issue(7, &format!("mw:stage:{}", record.stage));
-    fake.label_issue(7, &format!("mw:{}", record.status));
-}
-
-fn record_of(fake: &FakeGitHub) -> Option<TaskRecord> {
-    let text = fake
-        .issue_comments(7)
-        .into_iter()
-        .rev()
-        .find(|c| c.author == BOT && c.body.contains("mw:state"))?
-        .body;
-    millwright_run::comment::parse(&text).expect("parses")
-}
-
-fn plain_replies(fake: &FakeGitHub) -> Vec<String> {
-    fake.issue_comments(7)
-        .into_iter()
-        .filter(|c| c.author == BOT && !c.body.contains("mw:state"))
-        .map(|c| c.body)
-        .collect()
 }
 
 fn waiting_at_coder() -> FakeGitHub {
@@ -471,4 +419,66 @@ fn the_login_of_the_factory_comes_from_the_app_name() {
         login_of(&identity(IdentityKind::ActionsToken, "x")),
         "github-actions[bot]"
     );
+}
+
+fn failed_at_coder() -> FakeGitHub {
+    let fake = repository();
+    let mut record = at("coder", Status::Failed, Some(Phase::Agent));
+    record.current_mut().outcome = Some("failed".to_owned());
+    seed(&fake, &record);
+    fake
+}
+
+fn command_line(fake: &FakeGitHub, word: &str) -> u8 {
+    use crate::cli::Command;
+    use crate::control::{self, Verb};
+    let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
+    deps.env = Arc::new(Env(BTreeMap::from([(
+        "GH_TOKEN".to_owned(),
+        testing::fake_token(),
+    )])));
+    let directory = factory_path("factory");
+    let cli = Cli::try_parse_from([
+        "mw",
+        "--directory",
+        &directory,
+        "--repo",
+        "acme/web",
+        word,
+        "7",
+    ])
+    .expect("the command line parses");
+    let (verb, item) = match &cli.command {
+        Command::Retry(item) => (Verb::Retry, item),
+        Command::Cancel(item) => (Verb::Cancel, item),
+        _ => panic!("not a retry or cancel command"),
+    };
+    let plain = || AutoStream::new(Vec::new(), ColorChoice::Never);
+    let mut output = Output::new(plain(), plain()).with_widths(Some(100), Some(100));
+    control::run_with_deps(verb, item, &cli.global, &deps, &mut output)
+}
+
+#[test]
+fn a_command_line_and_a_comment_give_the_same_result() {
+    for (word, comment_text) in [("retry", "/mw retry"), ("cancel", "/mw cancel")] {
+        let by_command = failed_at_coder();
+        let by_comment = failed_at_coder();
+        assert_eq!(command_line(&by_command, word), 0);
+        let done = signal(
+            &by_comment,
+            "issue_comment",
+            &comment(comment_text, "alice"),
+            &[],
+        );
+        assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
+        let key = |fake: &FakeGitHub| {
+            record_of(fake).map(|r| (r.status, r.attempt, r.phase, r.stage, r.events.len()))
+        };
+        assert_eq!(key(&by_command), key(&by_comment), "{word}");
+        assert_eq!(
+            by_command.issue_labels(7),
+            by_comment.issue_labels(7),
+            "{word}"
+        );
+    }
 }
