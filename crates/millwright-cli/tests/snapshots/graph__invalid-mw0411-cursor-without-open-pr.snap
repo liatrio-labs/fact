@@ -71,7 +71,7 @@ error[MW0411]: `cursor` agent `coder` has no `open-pr` output
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.30",
+  "mw_version": "0.0.31",
   "directory": ".millwright/agents",
   "stages": [
     {
