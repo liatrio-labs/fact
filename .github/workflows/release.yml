@@ -280,12 +280,13 @@ jobs:
             echo "HOMEBREW_TAP_TOKEN is not set, so the Homebrew formula is not pushed to liatrio-labs/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. The formula's
-  # download URLs are the release's, so the tap is only useful for people who can read the repository (Q-TAP-VISIBILITY).
+  # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. Only a stable
+  # release (no `-` in the version) reaches the tap, as inkup's formula does. The secret is HOMEBREW_TAP_TOKEN, the
+  # name inkup uses, so one secret serves both tap pushes.
   homebrew:
     name: push the Homebrew formula
     needs: [verify-tag, tap-token, install-test]
-    if: needs.tap-token.outputs.set == 'true'
+    if: needs.tap-token.outputs.set == 'true' && !contains(needs.verify-tag.outputs.version, '-')
     runs-on: ubuntu-latest
     permissions:
       contents: read
