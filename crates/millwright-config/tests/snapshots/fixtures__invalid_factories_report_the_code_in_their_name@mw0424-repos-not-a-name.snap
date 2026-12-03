@@ -1,0 +1,12 @@
+---
+source: crates/millwright-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `web` is not a repository name
+ --> .millwright/agents/_factory.md:5:11
+  |
+5 |   repos: [web]
+  |           ^^^
+  |
+  = help: write each target as `owner/name`, with letters, digits, `_`, `.`, and `-`
+  = help: for the long form, run `mw explain MW0424`

@@ -369,6 +369,28 @@
     "repository": {
       "default": null,
       "description": "The code host adapter and its settings.",
+      "not": {
+        "required": [
+          "repo",
+          "repos"
+        ]
+      },
+      "properties": {
+        "repo": {
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
       "type": [
         "object",
         "null"

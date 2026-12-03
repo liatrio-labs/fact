@@ -42,6 +42,8 @@ pub enum Purpose {
     Status(String),
     /// A label that an agent file names.
     Referenced,
+    /// The task targets this repository (factory repository layout).
+    Target(String),
 }
 
 /// A label that the files want.
@@ -95,7 +97,7 @@ pub fn desired(wanted: &[Wanted]) -> Vec<Desired> {
                 }
                 Purpose::Queued => Some(QUEUED_COLOR),
                 Purpose::Status(status) => Some(status_color(status)),
-                Purpose::Intake | Purpose::Referenced => None,
+                Purpose::Intake | Purpose::Referenced | Purpose::Target(_) => None,
             };
             if let Some(color) = color {
                 fields.insert("color".to_owned(), color.to_owned());
@@ -152,6 +154,7 @@ fn describe(purpose: &Purpose) -> String {
             other => format!("Task status {other}"),
         },
         Purpose::Referenced => "Used by the factory".to_owned(),
+        Purpose::Target(repository) => format!("Task targets {repository}"),
     };
     let room = MAX_DESCRIPTION - MARKER.chars().count() - 1;
     let text = if text.chars().count() > room {

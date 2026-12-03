@@ -823,6 +823,8 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         identity: shape.identity.clone(),
         app_permissions: std::collections::BTreeMap::new(),
         secrets: Vec::new(),
+        repos: Vec::new(),
+        forwards: false,
     }
 }
 
@@ -900,6 +902,7 @@ pub(crate) fn wanted(label: &LabelWant) -> Wanted {
             LabelRole::Queued => Purpose::Queued,
             LabelRole::Status(status) => Purpose::Status((*status).to_owned()),
             LabelRole::Referenced => Purpose::Referenced,
+            LabelRole::Target(repository) => Purpose::Target(repository.clone()),
         },
         why: label.why.clone(),
     }
