@@ -9,10 +9,10 @@ use millwright_adapters::capability::Capability;
 use millwright_adapters::http::block_on as drive;
 use millwright_adapters::issues::{GitHubIssues, ProjectTarget};
 use millwright_adapters::{
-    Actor, Comment, CoordinationProvider, Handoff, HookAction, Permission, ProviderError, RawEvent,
+    Actor, Comment, Handoff, HookAction, Permission, ProjectToolProvider, ProviderError, RawEvent,
     RunCx, SecretString, Stage, StageMarker, StageStatus, TaskId, TaskRecord, Trust,
 };
-use millwright_testkit::conformance::{self, CoordinationFixtures};
+use millwright_testkit::conformance::{self, ProjectToolFixtures};
 use millwright_testkit::github::FakeGitHub;
 
 const FACTORY: &str = "millwright[bot]";
@@ -59,8 +59,8 @@ fn marker(stage: &str, status: StageStatus) -> StageMarker {
     }
 }
 
-fn fixtures() -> CoordinationFixtures {
-    CoordinationFixtures {
+fn fixtures() -> ProjectToolFixtures {
+    ProjectToolFixtures {
         task: task(),
         writer: Actor::new("alice"),
         stranger: Actor::new("mallory"),
@@ -97,9 +97,9 @@ fn forged_state(record: &TaskRecord) -> String {
 }
 
 #[test]
-fn the_adapter_passes_the_coordination_conformance_suite() {
+fn the_adapter_passes_the_project_tool_conformance_suite() {
     let (_fake, issues) = setup();
-    conformance::coordination(&issues, &fixtures())
+    conformance::project_tool(&issues, &fixtures())
         .into_result()
         .expect("conformance");
 }
@@ -443,12 +443,12 @@ fn token_only(run_id: Option<&str>) -> (FakeGitHub, GitHubIssues) {
 }
 
 #[test]
-fn the_adapter_in_token_only_mode_passes_the_coordination_conformance_suite() {
+fn the_adapter_in_token_only_mode_passes_the_project_tool_conformance_suite() {
     let (fake, issues) = token_only(Some(STAGE_RUN));
     fake.put_role("mallory", "none");
     let mut fixtures = fixtures();
     fixtures.stranger = Actor::new("mallory");
-    conformance::coordination(&issues, &fixtures)
+    conformance::project_tool(&issues, &fixtures)
         .into_result()
         .expect("conformance");
 }

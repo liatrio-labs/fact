@@ -71,7 +71,7 @@ impl Problem {
                 "add `--agent claude-managed` so Claude plans and reviews and Cursor codes, or use `--template minimal`"
             }
             Self::ProjectFieldNeedsAProject => {
-                "use `--stage-marker label`, or set `coordination.project` in `_factory.md` yourself after init"
+                "use `--stage-marker label`, or set `project-tool.project` in `_factory.md` yourself after init"
             }
             Self::BadLabel(_) => {
                 "pass `--intake-label` with 1 to 50 characters and no control characters"

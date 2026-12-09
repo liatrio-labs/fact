@@ -147,7 +147,7 @@ fn the_outputs_step_applies_through_a_token_that_holds_only_the_output_permissio
     let cx = RunCx::factory();
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",

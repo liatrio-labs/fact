@@ -13,7 +13,7 @@ Options:
           - code-review: Code, review, human merge
           - minimal:     One agent, then human merge
 
-      --tracker <TRACKER>
+      --project-tool <TOOL>
           Where tasks are tracked
 
           Possible values:
@@ -1853,7 +1853,7 @@ Usage: mw run [OPTIONS] <COMMAND>
 
 Commands:
   stage    Run one phase of one stage for one task
-  signal   Route an event from the tracker or code host
+  signal   Route an event from the project tool or code host
   forward  Tell the factory repository about a pull request event in a target repository
   help     Print this message or the help of the given subcommand(s)
 
@@ -2002,7 +2002,7 @@ Examples:
 
 ```console
 $ mw run signal --help
-Route an event from the tracker or code host
+Route an event from the project tool or code host
 
 Usage: mw run signal [OPTIONS]
 

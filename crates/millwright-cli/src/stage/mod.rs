@@ -32,9 +32,9 @@ use millwright_adapters::outputs::{Grant, Landing, apply as apply_outputs_step};
 use millwright_adapters::pull::{self, FileChange};
 use millwright_adapters::secret::SecretString;
 use millwright_adapters::{
-    Capability, CapabilityLevel, CapabilitySet, Check, CoordinationProvider, Event, NewPullRequest,
-    PrRef, Provider, ProviderError, ProviderKind, PullRequest, RawEvent, RepositoryProvider,
-    Review, RunCx, Stage, StageMarker, StageStatus, TaskId, Verdict,
+    Capability, CapabilityLevel, CapabilitySet, Check, Event, NewPullRequest, PrRef,
+    ProjectToolProvider, Provider, ProviderError, ProviderKind, PullRequest, RawEvent,
+    RepositoryProvider, Review, RunCx, Stage, StageMarker, StageStatus, TaskId, Verdict,
 };
 use millwright_config::grammar::{Amount, parse_duration};
 use millwright_config::graph::{Graph, State as EdgeState};
@@ -2291,7 +2291,7 @@ async fn apply_checked_outputs(
     let task_id = TaskId::new(ctx.item.to_string());
     let identity = RunCx::factory();
     let landing = Landing {
-        coordination: env.adapter,
+        project_tool: env.adapter,
         repository: Some(&repo_adapter),
         task: &task_id,
         base: &item_meta.default_branch,
@@ -2612,7 +2612,7 @@ impl ItemMeta {
             title: self.title,
             url: self.url,
             author: self.author,
-            tracker: "github-issues".to_owned(),
+            project_tool: "github-issues".to_owned(),
             body: self.body,
             comments: self.comments,
         }

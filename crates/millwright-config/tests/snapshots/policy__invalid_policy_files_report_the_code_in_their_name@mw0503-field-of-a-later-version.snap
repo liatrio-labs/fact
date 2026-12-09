@@ -2,10 +2,10 @@
 source: crates/millwright-config/tests/policy.rs
 expression: render(&findings)
 ---
-error[MW0503]: `factory.coordination.intake.require-permission` is not a policy field
+error[MW0503]: `factory.project-tool.intake.require-permission` is not a policy field
  --> acme/.github/millwright/policy.md:6:12
   |
-6 |     field: factory.coordination.intake.require-permission
+6 |     field: factory.project-tool.intake.require-permission
   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = help: the fields are `agent.provider`, `agent.model`, `agent.limits.budget`, `factory.limits.budget-per-day`, `graph.approval-after-open-pr`

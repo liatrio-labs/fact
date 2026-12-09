@@ -8,7 +8,7 @@ use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::Method;
 use millwright_adapters::issues::{DEFAULT_STATUS_FIELD, GitHubIssues, ProjectTarget};
 use millwright_adapters::secret::scrub_secrets;
-use millwright_adapters::{CoordinationProvider, HookAction as AdapterHook, RunCx, TaskId};
+use millwright_adapters::{HookAction as AdapterHook, ProjectToolProvider, RunCx, TaskId};
 use millwright_config::factory::FACTORY_FILE;
 use millwright_config::frontmatter;
 use millwright_config::inherit::{EffectiveAgent, Plain, Setting, Value};
@@ -541,7 +541,7 @@ fn encode_segment(segment: &str) -> String {
     encoded
 }
 
-/// Reads `coordination.project` from `_factory.md` if declared.
+/// Reads `project-tool.project` from `_factory.md` if declared.
 #[must_use]
 pub(crate) fn project_target(found: &Discovered) -> Option<ProjectTarget> {
     let file = found.files.iter().find(|file| {
@@ -552,14 +552,14 @@ pub(crate) fn project_target(found: &Discovered) -> Option<ProjectTarget> {
     })?;
     let split = frontmatter::split(&file.text).ok()?;
     let entries = parse_entries(split.frontmatter).ok()?;
-    let coordination = entries
+    let project_tool = entries
         .iter()
-        .find(|entry| entry.key.value == "coordination")
+        .find(|entry| entry.key.value == "project-tool")
         .and_then(|entry| match &entry.value.value {
             Node::Map(inner) => Some(inner.as_slice()),
             _ => None,
         })?;
-    let project = coordination
+    let project = project_tool
         .iter()
         .find(|entry| entry.key.value == "project")
         .and_then(|entry| match &entry.value.value {

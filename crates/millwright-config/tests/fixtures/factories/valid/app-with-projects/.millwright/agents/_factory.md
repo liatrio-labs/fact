@@ -1,7 +1,7 @@
 ---
 version: 1
 name: acme-web
-coordination:
+project-tool:
   stage-marker: project-field
 ---
 Shared.

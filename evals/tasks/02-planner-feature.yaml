@@ -13,7 +13,7 @@ task:
     prints `HELLO, ALICE!`, while keeping `sh greet.sh Alice` unchanged.
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/102
 expected:
   outcome: done

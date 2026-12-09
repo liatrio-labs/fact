@@ -12,7 +12,7 @@ task:
     Review PR #12 implementing `s/^-//; s/-$//` in `slug.sh` with passing `sh test.sh`.
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/101
   handoffs:
     planner: |

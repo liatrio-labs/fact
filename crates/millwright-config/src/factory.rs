@@ -61,7 +61,7 @@ pub fn check(factory: &FactoryFile) -> Vec<Diagnostic> {
         match entry.key.value.as_str() {
             "version" => check_version(source, entry, &mut findings),
             "name" => check_name(source, entry, &mut findings),
-            "coordination" | "repository" | "events" | "identities" | "security" => {
+            "project-tool" | "repository" | "events" | "identities" | "security" => {
                 check_map(source, entry, "a map of settings", &mut findings);
             }
             "defaults" => check_defaults(source, entry, &mut findings),

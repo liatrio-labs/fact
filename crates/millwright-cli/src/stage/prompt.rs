@@ -31,7 +31,7 @@ pub(crate) struct ItemVar {
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) author: String,
-    pub(crate) tracker: String,
+    pub(crate) project_tool: String,
     pub(crate) body: String,
     pub(crate) comments: Vec<String>,
 }

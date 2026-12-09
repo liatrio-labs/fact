@@ -59,12 +59,12 @@ pub trait Reconcile: Provider {
     async fn apply(&self, change: &Change) -> Result<Applied, ProviderError>;
 }
 
-/// Coordination: where tasks, stage markers, records, and handoffs live.
+/// Project tool: where tasks, stage markers, records, and handoffs live.
 #[expect(
     async_fn_in_trait,
     reason = "adapters are built in and called from one runtime; no caller needs a Send bound"
 )]
-pub trait CoordinationProvider: Provider {
+pub trait ProjectToolProvider: Provider {
     /// Read a task.
     async fn task(&self, cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError>;
 

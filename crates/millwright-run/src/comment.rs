@@ -1,4 +1,4 @@
-//! The state comment: the human-readable table and the hidden record in one tracker comment
+//! The state comment: the human-readable table and the hidden record in one project tool comment
 //! (`docs/specs/0005-state-and-reconcile.md`, "State comment").
 //!
 //! Only text that mw wrote or that the team wrote in the agent files appears in the visible

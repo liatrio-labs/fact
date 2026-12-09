@@ -1,7 +1,7 @@
 ---
 version: 1
 name: demo
-coordination:
+project-tool:
   comments:
     include-from: anyone
 security:

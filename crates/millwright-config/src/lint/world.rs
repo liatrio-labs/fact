@@ -92,7 +92,7 @@ impl<'a> World<'a> {
         };
         world.adapters = Adapters {
             github: world.provider_is(&["repository", "provider"], "github"),
-            github_issues: world.provider_is(&["coordination", "provider"], "github-issues"),
+            github_issues: world.provider_is(&["project-tool", "provider"], "github-issues"),
             github_actions: world.provider_is(&["events", "provider"], "github-actions"),
         };
         world
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn no_entries_have_no_path() {
-        assert!(entry_at(&[], &["coordination"]).is_none());
+        assert!(entry_at(&[], &["project-tool"]).is_none());
     }
 
     #[test]

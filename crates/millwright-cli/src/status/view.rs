@@ -1,5 +1,5 @@
 //! What `mw status` prints, as pure functions of the tasks that were read, the factory's shape,
-//! and the time. Nothing here reads a tracker or a clock, so the snapshots never change by
+//! and the time. Nothing here reads a project tool or a clock, so the snapshots never change by
 //! themselves.
 
 use millwright_config::plan::{AgentShape, FactoryShape};

@@ -4,7 +4,7 @@
 //! [`decide`] is a pure function of the task record, the event, and the facts the caller read:
 //! who the person is, what they may do, and what the stage's gate is. It returns the record to
 //! write and the replies to post. The signal job (`mw run signal`) reads the facts and applies
-//! the decision; nothing here talks to a tracker.
+//! the decision; nothing here talks to a project tool.
 
 use std::fmt;
 
@@ -15,7 +15,7 @@ use crate::record::{Approval, Pause, TaskRecord};
 use crate::status::{Status, TaskEvent, next_status};
 use crate::time::format_utc;
 
-/// What a person may do in the tracker.
+/// What a person may do in the project tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Permission {
     None,
@@ -181,7 +181,7 @@ pub enum Target<'a> {
     /// The task's repository, chosen or implied by a single target, as `owner/name`.
     One(&'a str),
     /// The factory has several targets and the task names none. The strings are what the person
-    /// can do to name one, in the tracker's words, for example the label `mw:repo:api`.
+    /// can do to name one, in the project tool's words, for example the label `mw:repo:api`.
     Missing(&'a [String]),
 }
 

@@ -1,5 +1,5 @@
 //! `status.set`: the status of a task as a single-select field of a Projects v2 project
-//! (`docs/specs/0004-providers.md`, "GitHub Issues coordination adapter").
+//! (`docs/specs/0004-providers.md`, "GitHub Issues project tool adapter").
 
 use serde_json::{Value, json};
 
@@ -10,7 +10,7 @@ use crate::model::{ProviderError, TaskId};
 /// The default name of the single-select field that holds the status.
 pub const DEFAULT_STATUS_FIELD: &str = "Status";
 
-/// The project and the field that `status.set` writes: `coordination.project`.
+/// The project and the field that `status.set` writes: `project-tool.project`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectTarget {
     /// The organization or user that owns the project.
@@ -113,7 +113,7 @@ impl GitHubIssues {
 
     fn project_target(&self) -> Result<&ProjectTarget, ProviderError> {
         self.project.as_ref().ok_or_else(|| ProviderError::Refused {
-            reason: "`set-status` needs `coordination.project` in `_factory.md`".to_owned(),
+            reason: "`set-status` needs `project-tool.project` in `_factory.md`".to_owned(),
         })
     }
 

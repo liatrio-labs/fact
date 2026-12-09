@@ -8,5 +8,5 @@ error[MW0424]: the intake label `mw:repo:web` is also the label that marks `acme
 8 |   repos: [acme/web, acme/api]
   |           ^^^^^^^^
   |
-  = help: choose another `coordination.intake.label`; one label cannot both start a task and choose its repository
+  = help: choose another `project-tool.intake.label`; one label cannot both start a task and choose its repository
   = help: for the long form, run `mw explain MW0424`

@@ -1,7 +1,7 @@
 //! `mw status`: what the factory has in flight (`docs/specs/0003-cli-ux.md`, "`mw status`").
 //!
 //! The command reads the stage markers, the task records, and the titles of the tasks through
-//! the coordination adapter, and writes nothing. `mw status <item>` shows one task stage by
+//! the project tool adapter, and writes nothing. `mw status <item>` shows one task stage by
 //! stage. `--watch` reads again every 10 seconds.
 
 mod view;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use millwright_adapters::issues::RecordState;
 use millwright_adapters::{
-    CoordinationProvider, ProviderError, RunCx, StageStatus, TaskId, TaskRecord,
+    ProjectToolProvider, ProviderError, RunCx, StageStatus, TaskId, TaskRecord,
 };
 use millwright_config::plan::FactoryShape;
 use millwright_run::Status;

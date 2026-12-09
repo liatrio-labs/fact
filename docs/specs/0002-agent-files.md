@@ -13,7 +13,7 @@ Default location: `.millwright/agents/`. Example:
 
 ```text
 .millwright/agents/
-├── _factory.md        # optional: tracker connection, identities, profiles, defaults, factory limits
+├── _factory.md        # optional: project tool connection, identities, profiles, defaults, factory limits
 ├── planner.md         # agent: writes a spec on the task
 ├── coder.md           # agent: opens a pull request
 ├── reviewer.md        # agent: reviews the pull request; a human merges after it
@@ -57,7 +57,7 @@ name: acme-apps
 repository:
   provider: github
   repos: [acme/web, acme/api]       # targets; acme/factory itself holds no product code
-coordination:
+project-tool:
   provider: github-issues           # tasks are issues in acme/factory (the home repository)
   intake: { label: factory, require-permission: triage }
 events:
@@ -68,7 +68,7 @@ events:
 
 How it works:
 
-- **One task, one target.** Each task targets exactly one repository. The coordination adapter records the target at intake. On GitHub Issues, the task carries a `mw:repo:<name>` label, which mw creates for each target; with a single target it is implied. A task without a target at intake gets a comment asking for one and status `waiting`. A task that spans several repositories is not supported in v1. Built in slice 33: with more than one target, mw creates the labels `mw:repo:<name>` (owned, role `target`), intake reads the one that the issue has, and the task record holds the choice in its `target` field (`owner/name`; absent in the default layout). An issue with none, or with several, gets the reply and status `waiting`; a person with write access who adds a `mw:repo:<name>` label later starts the task. A `mw:repo:` label on a task that already has a target changes nothing.
+- **One task, one target.** Each task targets exactly one repository. The project tool adapter records the target at intake. On GitHub Issues, the task carries a `mw:repo:<name>` label, which mw creates for each target; with a single target it is implied. A task without a target at intake gets a comment asking for one and status `waiting`. A task that spans several repositories is not supported in v1. Built in slice 33: with more than one target, mw creates the labels `mw:repo:<name>` (owned, role `target`), intake reads the one that the issue has, and the task record holds the choice in its `target` field (`owner/name`; absent in the default layout). An issue with none, or with several, gets the reply and status `waiting`; a person with write access who adds a `mw:repo:<name>` label later starts the task. A `mw:repo:` label on a task that already has a target changes nothing.
 - **Jobs run at home.** Every stage job runs in the home repository and reads the agent files there, at the commit the job runs. Agents work on a checkout or clone of the task's target. No target repository holds agent files, prompts, or agent secrets.
 - **Credentials are scoped per repository.** Each job obtains credentials for the one repository it is acting on: the home repository for task records and handoffs, the target for branches and pull requests. A job that writes to both gets two credentials.
 - **Events from targets.** Pull request events happen in the target repository. With `events.forward: true` (default), mw generates one forwarding job per target that sends the event's identifiers (repository, pull request number, event name) to the home repository's signal job. The signal job re-reads everything from the API and never trusts the forwarded payload, so a forged forward can only cause a re-read. With `forward: false`, reconcile polls the targets on its schedule instead: no generated files and no secrets in the targets, but completion waits up to `reconcile-every`.
@@ -106,7 +106,7 @@ approval:
 hooks:
   after:
     - if: done
-      set-status: In Review        # move the task in the tracker (GitHub adapter: a Projects field)
+      set-status: In Review        # move the task in the project tool (GitHub adapter: a Projects field)
 ---
 You are the coding stage of the {{ factory.name }} software factory for {{ repo.full_name }}.
 
@@ -171,7 +171,7 @@ That is the whole list. Any other key is an error with a did-you-mean suggestion
 
 | Trigger | Meaning |
 | --- | --- |
-| `intake` | A task entered the factory through the coordination adapter's intake rule. Exactly one agent file must have it. |
+| `intake` | A task entered the factory through the project tool adapter's intake rule. Exactly one agent file must have it. |
 | `<id>.<outcome>` | Another stage finished with that outcome, for example `planner.done` or `reviewer.changes-requested`. |
 | `{ on: <id>.<outcome>, max-loops: <n> }` | The same, with a bound on how many times this edge fires for one task. Required on any edge that closes a cycle. |
 | `{ command: "/mw <word>" }` | A trusted commenter posted the command on a task already in the pipeline. `/mw approve`, `/mw reject`, `/mw retry`, `/mw pause`, `/mw resume`, and `/mw cancel` are built in and reserved. Any other `/mw <word>` that a stage names starts that stage when the task waits at an `approval.after` gate with `wait-for: command` (the gate's approvers apply, and the comment counts as the approval of the stage the task leaves); at any other point the command is only reported. |
@@ -204,7 +204,7 @@ What happens to an outcome that no stage is triggered by:
 
 ### Outputs (safe outputs)
 
-The agent never writes to the tracker or the code host itself. It returns proposed writes with its result. A separate mw step, holding a token narrowed to exactly the declared output kinds and none of the agent's secrets, checks each proposal and applies the allowed ones. This is the [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) model of GitHub Agentic Workflows.
+The agent never writes to the project tool or the code host itself. It returns proposed writes with its result. A separate mw step, holding a token narrowed to exactly the declared output kinds and none of the agent's secrets, checks each proposal and applies the allowed ones. This is the [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) model of GitHub Agentic Workflows.
 
 ```yaml
 outputs:
@@ -278,14 +278,14 @@ approval:
 | --- | --- | --- | --- |
 | `wait-for` | enum | `command` | What counts as approval. |
 | `approvers` | list | — | People or teams to notify. If set, only they may approve. |
-| `min-role` | enum | `write` | Minimum permission of the person who approves, checked by the coordination or repository adapter. |
+| `min-role` | enum | `write` | Minimum permission of the person who approves, checked by the project tool or repository adapter. |
 | `message` | template | built in | Text of the request, rendered with the prompt context. |
-| `signal` | map | — | For `wait-for: signal`: the tracker action that means approve or reject. Adapter settings (GitHub Issues: `{ approve-label: approved, reject-label: rejected }`; a Linear adapter would use workflow states). |
+| `signal` | map | — | For `wait-for: signal`: the project tool action that means approve or reject. Adapter settings (GitHub Issues: `{ approve-label: approved, reject-label: rejected }`; a Linear adapter would use workflow states). |
 
 | `wait-for` | Approve | Reject or other | Needs |
 | --- | --- | --- | --- |
-| `command` | A trusted `/mw approve` reply on the task | `/mw reject` | Any coordination adapter. |
-| `signal` | The tracker action in `approve` | The tracker action in `reject` | A coordination adapter with `approval.signal`. |
+| `command` | A trusted `/mw approve` reply on the task | `/mw reject` | Any project tool adapter. |
+| `signal` | The project tool action in `approve` | The project tool action in `reject` | A project tool adapter with `approval.signal`. |
 | `pr-approval` | An approving review by a permitted person | A changes-requested review: outcome `changes-requested` | A repository adapter with `pr.review`; only on pull-request stages or after them. |
 | `pr-merged` | The pull request is merged | Closed without merge: `rejected` | A repository adapter; only after a stage with an `open-pr` output, or later. |
 
@@ -314,12 +314,12 @@ hooks:
 | --- | --- | --- |
 | `check: <name>` | A built-in check. Fails the hook on a negative result. v1: `acceptance-criteria` (the task description has a checklist or an "Acceptance criteria" heading), `linked-task` (the pull request references the task), `ci-green` (all required checks on the pull request head passed). | `ci-green` needs `checks.read` on the repository adapter. |
 | `run: <command>` | A command in a checkout of the target repository, in the stage job. Exit `0` passes. Gets `MW_ITEM_ID`, `MW_ITEM_KIND`, `MW_STAGE`, `MW_REPO`, and only the secrets in its `env`. The last 50 lines of output, masked, go into the failure comment. | An event adapter with `hooks.run`. |
-| `add-label`, `remove-label` | Change a label on the task. | Coordination adapter `labels`. |
-| `set-status: <name>` | Move the task to a tracker status or workflow state. | Coordination adapter `status.set` (GitHub Issues: a Projects single-select field; Linear and Jira: workflow states). |
-| `assign: [people]` | Assign the task. | Coordination adapter `assign`. |
-| `comment: <template>` | Post a comment on the task. | Any coordination adapter. |
+| `add-label`, `remove-label` | Change a label on the task. | Project tool adapter `labels`. |
+| `set-status: <name>` | Move the task to a project tool status or workflow state. | Project tool adapter `status.set` (GitHub Issues: a Projects single-select field; Linear and Jira: workflow states). |
+| `assign: [people]` | Assign the task. | Project tool adapter `assign`. |
+| `comment: <template>` | Post a comment on the task. | Any project tool adapter. |
 
-Each action may have `if:` with one outcome or a list (`if: [done, needs-info]`), evaluated against the agent phase's outcome. `if` is only valid in `hooks.after`. A failing `before` hook stops the stage before the agent runs, which costs nothing. Labels and statuses that hooks reference are tracker resources: `mw plan` shows them, and `apply` creates the ones that are missing (owned) or asks to adopt the ones that exist.
+Each action may have `if:` with one outcome or a list (`if: [done, needs-info]`), evaluated against the agent phase's outcome. `if` is only valid in `hooks.after`. A failing `before` hook stops the stage before the agent runs, which costs nothing. Labels and statuses that hooks reference are project tool resources: `mw plan` shows them, and `apply` creates the ones that are missing (owned) or asks to adopt the ones that exist.
 
 ### Authority keys
 
@@ -335,7 +335,7 @@ Each action may have `if:` with one outcome or a list (`if: [done, needs-info]`)
 version: 1
 name: acme-web
 
-coordination:
+project-tool:
   provider: github-issues
   intake:
     label: factory
@@ -387,7 +387,7 @@ The acme-web factory: Claude plans, codes, and reviews; a maintainer approves th
 | --- | --- | --- | --- |
 | `version` | integer | `1` | Format major version. See [Versioning](#versioning). |
 | `name` | string | target repository name | `^[a-z][a-z0-9-]{0,31}$`. Used in names mw creates (identity names, job names, concurrency groups). |
-| `coordination` | provider block | see below | Where tasks live and how their stage is shown. |
+| `project-tool` | provider block | see below | Where tasks live and how their stage is shown. |
 | `repository` | provider block | see below | Where code, branches, and pull requests live. |
 | `events` | provider block | see below | What runs `mw` when something happens. |
 | `identities` | map | adapter defaults | Bot identities, keyed by system. |
@@ -398,7 +398,7 @@ The acme-web factory: Claude plans, codes, and reviews; a maintainer approves th
 
 Platform guardrails are not a key in `_factory.md`. An org policy applies to the factory from outside it ([0008](0008-guardrails.md)).
 
-Without `_factory.md`, mw uses the defaults for the current repository's remote. For a GitHub remote: `coordination: github-issues` with the default intake label, `repository: github` from the remote, `events: github-actions`, a new GitHub App named `<name>-factory`, and the built-in limits. A factory on any other tracker needs `_factory.md`.
+Without `_factory.md`, mw uses the defaults for the current repository's remote. For a GitHub remote: `project-tool: github-issues` with the default intake label, `repository: github` from the remote, `events: github-actions`, a new GitHub App named `<name>-factory`, and the built-in limits. A factory on any other project tool needs `_factory.md`.
 
 ### Inheritance
 
@@ -413,7 +413,7 @@ Maps merge key by key. Lists and scalars replace. An explicit `null` removes an 
 
 ### Provider blocks
 
-`coordination`, `repository`, and `events` are provider blocks. So is each agent's effective `provider` plus its `adapter` settings.
+`project-tool`, `repository`, and `events` are provider blocks. So is each agent's effective `provider` plus its `adapter` settings.
 
 | Key | Description |
 | --- | --- |
@@ -423,12 +423,12 @@ Maps merge key by key. Lists and scalars replace. An explicit `null` removes an 
 
 | Kind | First-release values | Reserved (rejected with "planned") |
 | --- | --- | --- |
-| `coordination` | `github-issues` | `linear`, `jira`, `vercel` |
+| `project-tool` | `github-issues` | `linear`, `jira`, `vercel` |
 | `repository` | `github` | `gitlab` |
 | `events` | `github-actions` | `gitlab-ci`, `schedule` |
 | agent `provider` | `claude-managed`, `cursor`, `claude-code-action` | `claude-cloud` (experimental, after v0.1), `devin`, `copilot`, `codex` |
 
-Every coordination adapter provides the same core concepts, so agent files do not change when the tracker changes:
+Every project tool adapter provides the same core concepts, so agent files do not change when the project tool changes:
 
 | Concept | Meaning | GitHub Issues adapter |
 | --- | --- | --- |
@@ -487,14 +487,14 @@ Rules:
 
 ## The prompt body
 
-The body of an agent file is a [MiniJinja](https://github.com/mitsuhiko/minijinja) template rendered in strict mode: an undefined variable is an error at `validate` time, not at run time. The body must not be empty (`MW0407`). Prompts use only the neutral context below, so a prompt keeps working when the tracker or code host changes. mw adds a short preamble after the body that lists the agent's output kinds and limits, and the result format its adapter expects.
+The body of an agent file is a [MiniJinja](https://github.com/mitsuhiko/minijinja) template rendered in strict mode: an undefined variable is an error at `validate` time, not at run time. The body must not be empty (`MW0407`). Prompts use only the neutral context below, so a prompt keeps working when the project tool or code host changes. mw adds a short preamble after the body that lists the agent's output kinds and limits, and the result format its adapter expects.
 
 | Variable | Content |
 | --- | --- |
 | `factory.name`, `repo.full_name`, `repo.default_branch`, `repo.url` | Factory and code repository facts. |
 | `stage.id`, `stage.description`, `stage.intent`, `stage.attempt`, `stage.branch`, `stage.outcome` | Current stage. `stage.outcome` is only defined in `hooks.after` and `approval.after` templates. |
-| `item.key`, `item.slug`, `item.title`, `item.url`, `item.author`, `item.tracker` | Task facts from the tracker. Trusted metadata. |
-| `item.body`, `item.comments` | Untrusted text. Comments are filtered by the coordination adapter's comment filter. |
+| `item.key`, `item.slug`, `item.title`, `item.url`, `item.author`, `item.project_tool` | Task facts from the project tool. Trusted metadata. |
+| `item.body`, `item.comments` | Untrusted text. Comments are filtered by the project tool adapter's comment filter. |
 | `handoffs.<id>` | The latest handoff from that agent. Written by an agent, so untrusted. Only agents upstream in the graph are defined. |
 | `pr.number`, `pr.url`, `pr.head`, `pr.base` | For stages on or after a pull request. |
 | `review.comments` | For loops back from review. Untrusted. |
@@ -575,7 +575,7 @@ Settings inside provider blocks belong to the adapter named by `provider`. Each 
 
 ### GitHub adapters (first release)
 
-#### Coordination: `provider: github-issues`
+#### Project tool: `provider: github-issues`
 
 Tasks are GitHub issues in the factory's home repository: the one that holds the factory directory. In the default layout that is also the target repository.
 

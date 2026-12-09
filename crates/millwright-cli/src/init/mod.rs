@@ -73,8 +73,8 @@ pub(crate) fn run<O: Write, E: Write>(
             |repo| format!("millwright · set up a software factory for {repo}"),
         );
         let detected = repo.as_ref().map_or_else(
-            || "No GitHub remote found; mw will read the repository from `git remote` when you plan. Tracker: GitHub Issues · Jobs: GitHub Actions".to_owned(),
-            |repo| format!("Repository: {repo} (from git remote \"origin\") · Tracker: GitHub Issues · Jobs: GitHub Actions"),
+            || "No GitHub remote found; mw will read the repository from `git remote` when you plan. Project tool: GitHub Issues · Jobs: GitHub Actions".to_owned(),
+            |repo| format!("Repository: {repo} (from git remote \"origin\") · Project tool: GitHub Issues · Jobs: GitHub Actions"),
         );
         let known = wizard::Known {
             template: args.template,

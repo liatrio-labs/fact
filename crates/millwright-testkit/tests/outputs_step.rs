@@ -80,7 +80,7 @@ fn accepted_writes_land_and_each_is_recorded() {
     let task = TaskId::new("7");
     let pull = PrRef::new("pr-1");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -131,7 +131,7 @@ fn a_write_the_token_cannot_make_is_not_attempted() {
     let grant = Grant::new(["issues:write"]);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -162,7 +162,7 @@ fn a_failed_write_is_recorded_as_rejected_and_the_rest_go_on() {
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -200,7 +200,7 @@ fn staged_writes_are_recorded_and_nothing_lands() {
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -223,7 +223,7 @@ fn only_the_factory_identity_may_write() {
     let grant = Grant::new(FULL_GRANT);
     let task = TaskId::new("7");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",
@@ -245,7 +245,7 @@ fn the_verdict_of_a_review_reaches_the_code_host() {
     let task = TaskId::new("7");
     let pull = PrRef::new("pr-1");
     let landing = Landing {
-        coordination: &issues,
+        project_tool: &issues,
         repository: Some(&repo),
         task: &task,
         base: "main",

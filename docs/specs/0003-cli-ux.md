@@ -48,12 +48,12 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 | `mw apply` | read/write | adapters' systems + local files | Make actual match desired. |
 | `mw status [item]` | read | no | What is in flight. |
 | `mw doctor` | read | no | Check environment, auth, permissions, providers. |
-| `mw run stage <id>` | read/write | tracker, code host, agent | Run one phase of one stage for one task. Used by generated jobs. |
-| `mw run signal` | read/write | tracker, code host | Route an event from the tracker or code host. Used by generated jobs. |
+| `mw run stage <id>` | read/write | project tool, code host, agent | Run one phase of one stage for one task. Used by generated jobs. |
+| `mw run signal` | read/write | project tool, code host | Route an event from the project tool or code host. Used by generated jobs. |
 | `mw run forward` | read/write | code host | Send the identifiers of a pull request event in a target repository to the home repository's signal job. Used by `mw-forward.yml`. |
-| `mw reconcile` | read/write | tracker, code host, agent | Timeouts, cooldowns, stuck tasks. Provider polling and polled intake are not built yet. Used by the scheduled job. |
-| `mw retry <item>` | read/write | tracker | Restart the failed stage of a task. |
-| `mw cancel <item>` | read/write | tracker, agent | Stop a task and cancel provider runs where supported. |
+| `mw reconcile` | read/write | project tool, code host, agent | Timeouts, cooldowns, stuck tasks. Provider polling and polled intake are not built yet. Used by the scheduled job. |
+| `mw retry <item>` | read/write | project tool | Restart the failed stage of a task. |
+| `mw cancel <item>` | read/write | project tool, agent | Stop a task and cancel provider runs where supported. |
 | `mw secrets list\|set\|check` | read/write | event adapter's secret store | Manage referenced secrets. Values never touch disk. |
 | `mw app create\|show\|rotate-key` | read/write | GitHub | GitHub adapter only: GitHub App lifecycle (also done by `apply`). `create --headless` prints a URL to open on any machine and takes the code back; `create --shared --org <org>` creates a shared org-wide app. |
 | `mw auth login\|status\|logout <system>` | read | OS keychain | Local credentials. For GitHub, the OAuth device flow with millwright's client id; `gh` is not required. |
@@ -72,15 +72,15 @@ Samples in this spec use the first-release adapters (GitHub Issues, GitHub, GitH
 
 Interactive wizard built on cliclack prompts. It detects what it can and asks only what it cannot know. The common run is three questions and three Enter keys.
 
-Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--tracker <github-issues>`, `--events <github-actions>`, `--agent <claude-managed|claude|cursor>` (repeatable; the providers in use: `claude-managed` is the default; `cursor`, when named, writes the code; `claude` is claude-code-action, and with both Claude providers named `claude-managed` plans and reviews while `claude` writes the code), `--intake-label <name>` (default `factory`), `--stage-marker <label>` (`project-field` is refused until it has a project to name), `--force` (overwrite files that exist with other content), `--no-input` (needs `--template`), and the global `--dir`, `--repo`, and `--json`.
+Flags: `--template <name>` (`standard`, `code-review`, `minimal`), `--project-tool <github-issues>`, `--events <github-actions>`, `--agent <claude-managed|claude|cursor>` (repeatable; the providers in use: `claude-managed` is the default; `cursor`, when named, writes the code; `claude` is claude-code-action, and with both Claude providers named `claude-managed` plans and reviews while `claude` writes the code), `--intake-label <name>` (default `factory`), `--stage-marker <label>` (`project-field` is refused until it has a project to name), `--force` (overwrite files that exist with other content), `--no-input` (needs `--template`), and the global `--dir`, `--repo`, and `--json`.
 
-A flag answers its question, and the wizard does not ask it. A question with one possible answer is not asked either: today that is the tracker and the event source, which the wizard prints as a fact in the first line. A question has a default, and Enter takes it.
+A flag answers its question, and the wizard does not ask it. A question with one possible answer is not asked either: today that is the project tool and the event source, which the wizard prints as a fact in the first line. A question has a default, and Enter takes it.
 
 ```text
 $ mw init
 ┌  millwright · set up a software factory for acme/web
 │
-●  Repository: acme/web (from git remote "origin") · Tracker: GitHub Issues · Jobs: GitHub Actions
+●  Repository: acme/web (from git remote "origin") · Project tool: GitHub Issues · Jobs: GitHub Actions
 │
 ◇  Which pipeline do you want to start from?
 │  Plan → Code → Review → Human merge
@@ -93,7 +93,7 @@ $ mw init
 │
 ◇  5 files in .millwright/agents ─────────────────────────────────────╮
 │                                                                      │
-│  + _factory.md    tracker, profiles, safe default limits             │
+│  + _factory.md    project tool, profiles, safe default limits             │
 │  + planner.md     outputs: comment                                   │
 │  + coder.md       outputs: open-pr, comment · approval before        │
 │  + reviewer.md    outputs: review, comment · approval after (merge)  │
@@ -231,7 +231,7 @@ mw will make these changes to acme/web:
 
 Plan: 19 to create, 0 to change, 0 to delete, 1 to adopt.
 Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
-Needs a decision: label "factory" exists. Run `mw apply` to adopt it, or set coordination.intake.label.
+Needs a decision: label "factory" exists. Run `mw apply` to adopt it, or set project-tool.intake.label.
 
 Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply
 ```
@@ -448,7 +448,7 @@ Plans the deletion of every resource in the inventory and every generated file, 
 
 Every error has:
 
-1. A stable code. `MW0xxx` for agent files and usage (`MW000x` is reserved for usage and command errors: `MW0001` unknown code, `MW0002` command not yet implemented, `MW0003` internal error), `MW1xxx` for coordination, repository, and event adapters, `MW2xxx` for agent adapters, `MW-Sxxx` for security lint.
+1. A stable code. `MW0xxx` for agent files and usage (`MW000x` is reserved for usage and command errors: `MW0001` unknown code, `MW0002` command not yet implemented, `MW0003` internal error), `MW1xxx` for project tool, repository, and event adapters, `MW2xxx` for agent adapters, `MW-Sxxx` for security lint.
 2. A one-line summary in plain words: what went wrong, not what the code was doing.
 3. Where: a source snippet with a span in the right file for agent-file errors; the resource address and API call for remote errors.
 4. Why, when it is not obvious (`note:`).

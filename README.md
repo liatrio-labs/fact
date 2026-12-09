@@ -5,11 +5,11 @@ Define your software factory as code.
 
 > **Status: pre-alpha.** This repository holds the design. The `mw` binary has its full command tree (`mw --help`), `mw explain <code>`, and `mw validate` for the agent files, `_factory.md`, and the flow graph (layers 1 to 5). Every other command is a stub that exits `1` until its slice lands. See [docs/roadmap.md](docs/roadmap.md) and the [PR/FAQ](docs/prfaq.md).
 
-Every team that puts coding agents into its delivery loop ends up hand-wiring the same parts: a tracker state or label that starts work, jobs that call agents, a bot identity so one step can trigger the next, a prompt per step, a review gate, and some way to see what is in flight. The wiring ends up spread across tracker settings, CI configuration, vendor dashboards, and secrets, and nobody can review it as one change.
+Every team that puts coding agents into its delivery loop ends up hand-wiring the same parts: a project tool state or label that starts work, jobs that call agents, a bot identity so one step can trigger the next, a prompt per step, a review gate, and some way to see what is in flight. The wiring ends up spread across project tool settings, CI configuration, vendor dashboards, and secrets, and nobody can review it as one change.
 
 millwright defines the whole factory as a directory of Markdown files, one per agent, kept under version control wherever suits your team. Each file's frontmatter says what the agent is for, what triggers it, which provider and model run it, the writes it may make, its limits, and the human approvals around it. The body is the prompt. mw infers the flow from the triggers and shows it as a graph.
 
-You keep the systems you already use: your task tracker, your event source or CI, and your agents. `mw plan` shows what will change. `mw apply` wires those systems together: a bot identity for the factory, stage markers in your tracker, secret references, and, where your event source needs them, thin generated jobs. When the jobs run, they call the same `mw` binary, which reads state from your tracker and code host, dispatches agents, applies the writes each agent is allowed to make, and moves each task to its next stage. There is no millwright server. State lives in your systems.
+You keep the systems you already use: your project tool, your event source or CI, and your agents. `mw plan` shows what will change. `mw apply` wires those systems together: a bot identity for the factory, stage markers in your project tool, secret references, and, where your event source needs them, thin generated jobs. When the jobs run, they call the same `mw` binary, which reads state from your project tool and code host, dispatches agents, applies the writes each agent is allowed to make, and moves each task to its next stage. There is no millwright server. State lives in your systems.
 
 ## Adapters
 
@@ -17,7 +17,7 @@ millwright talks to each system through an adapter. The core model and the agent
 
 | Kind | First release | Planned |
 | --- | --- | --- |
-| Tracker (`coordination`) | GitHub Issues and Projects | Linear, Jira, Vercel boards |
+| Project tool (`project-tool`) | GitHub Issues and Projects | Linear, Jira, Vercel boards |
 | Code host (`repository`) | GitHub | GitLab |
 | Event source (`events`) | GitHub Actions | Other CI systems; scheduled polling |
 | Agents (`provider`) | Claude Managed Agents (the default); Cursor cloud agents; Claude via claude-code-action | Claude cloud scheduled tasks (experimental), Devin, Copilot coding agent, Codex |
@@ -28,7 +28,7 @@ millwright talks to each system through an adapter. The core model and the agent
 
 ```text
 .millwright/agents/
-├── _factory.md        # optional: tracker, code host, event source, identity, profiles, default limits
+├── _factory.md        # optional: project tool, code host, event source, identity, profiles, default limits
 ├── planner.md         # trigger: intake        → writes a spec comment
 ├── coder.md           # trigger: planner.done  → opens a draft pull request
 ├── reviewer.md        # trigger: coder.done    → reviews; a maintainer merges
@@ -60,7 +60,7 @@ approval:
 hooks:
   after:
     - if: done
-      set-status: In Review        # move the task in the tracker
+      set-status: In Review        # move the task in the project tool
 ---
 You are the coding stage of the {{ factory.name }} software factory for {{ repo.full_name }}.
 
@@ -168,7 +168,7 @@ acme/web · factory acme-web · mw 0.1.0
 ## Principles
 
 - **No control plane.** A CLI and the systems you already use. No server, no daemon, no hosted database.
-- **Your systems are the state.** Your tracker shows each task's stage; comments and pull requests carry handoffs. Anyone can see what is in flight without installing anything.
+- **Your systems are the state.** Your project tool shows each task's stage; comments and pull requests carry handoffs. Anyone can see what is in flight without installing anything.
 - **One file per agent.** Settings in frontmatter, prompt in the body, flow inferred from triggers and checked by `mw validate`: no cycles without a bound, no orphans, no unknown triggers, no races.
 - **Agents propose, mw writes.** Agents run without write access. A separate step with a narrow token applies only the writes each file's `outputs` allows.
 - **Every run is bounded.** Timeouts, turns, budgets, and cooldowns per agent, plus loop bounds and factory-wide caps, because one agent's outcome starts the next.
@@ -207,12 +207,12 @@ Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub
 
 | Command | What it does |
 | --- | --- |
-| `mw init` | Interactive wizard. Asks about your tracker, event source, and agents. Writes `.millwright/agents/` with starter agent files. Touches nothing remote. |
+| `mw init` | Interactive wizard. Asks about your project tool, event source, and agents. Writes `.millwright/agents/` with starter agent files. Touches nothing remote. |
 | `mw validate` | Offline checks: frontmatter schema, inheritance, flow graph, references, adapter capabilities, security lint. The one network read is the org policy, which is cached. |
 | `mw graph` | Print the flow inferred from triggers (text, Mermaid, DOT, or JSON). |
 | `mw plan` | Read-only diff of desired versus actual, with authority changes first. `--staged` previews the writes agents may make. |
 | `mw apply` | Make it so. Asks first. Safe to rerun. |
-| `mw status` | Tasks in flight, read from your tracker and code host. |
+| `mw status` | Tasks in flight, read from your project tool and code host. |
 | `mw doctor` | Check credentials, permissions, secrets, adapters, limits, and branch rules. |
 | `mw auth login\|status\|logout <system>` | Local credentials. For GitHub, a device-flow login with millwright's OAuth client id; `gh` is not required. |
 | `mw secrets list\|set\|check` | Manage the secrets that agent files reference. Values never touch disk. |

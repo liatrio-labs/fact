@@ -110,7 +110,7 @@ impl Context {
                     ("title", Shape::Leaf),
                     ("url", Shape::Leaf),
                     ("author", Shape::Leaf),
-                    ("tracker", Shape::Leaf),
+                    ("project_tool", Shape::Leaf),
                     ("body", Shape::Leaf),
                     ("comments", Shape::Leaf),
                 ]),

@@ -43,7 +43,7 @@ pub use http::{
 pub use issues::GitHubIssues;
 pub use model::*;
 pub use provider::{
-    AgentProvider, CoordinationProvider, EventProvider, Provider, Reconcile, RepositoryProvider,
+    AgentProvider, EventProvider, ProjectToolProvider, Provider, Reconcile, RepositoryProvider,
 };
 pub use repository::GitHubRepository;
 pub use secret::{SecretString, scrub_secrets};

@@ -11,7 +11,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProviderKind {
     /// Where tasks live and how their stage is shown.
-    Coordination,
+    ProjectTool,
     /// Where code, branches, and pull requests live.
     Repository,
     /// What runs `mw` when something happens.
@@ -23,7 +23,7 @@ pub enum ProviderKind {
 impl ProviderKind {
     /// Every provider kind, once each.
     pub const ALL: [Self; 4] = [
-        Self::Coordination,
+        Self::ProjectTool,
         Self::Repository,
         Self::Events,
         Self::Agents,
@@ -33,7 +33,7 @@ impl ProviderKind {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Coordination => "coordination",
+            Self::ProjectTool => "project-tool",
             Self::Repository => "repository",
             Self::Events => "events",
             Self::Agents => "agents",
@@ -105,7 +105,7 @@ pub enum Capability {
     Handoff,
     /// Tell trusted comments from untrusted ones.
     CommentFilter,
-    /// Map an approval gate's `signal` to a tracker action.
+    /// Map an approval gate's `signal` to a project tool action.
     ApprovalSignal,
     /// Hook action: change labels.
     Labels,
@@ -244,7 +244,7 @@ impl Capability {
             | Self::ApprovalSignal
             | Self::Labels
             | Self::StatusSet
-            | Self::Assign => Scope::Only(ProviderKind::Coordination),
+            | Self::Assign => Scope::Only(ProviderKind::ProjectTool),
             Self::BranchCreate
             | Self::PrOpen
             | Self::PrRead

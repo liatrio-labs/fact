@@ -3,7 +3,7 @@
 //! A task has a [`Status`]; within a stage it has a [`Phase`]. Both machines are defined by the
 //! diagrams in `docs/specs/0005-state-and-reconcile.md` (Task state machine, Stage phases), and
 //! `tests/spec.rs` checks that the code and the diagrams agree. Nothing here reads or writes a
-//! tracker: the stage runner (slice 24) reads the current state, asks these functions what is
+//! project tool: the stage runner (slice 24) reads the current state, asks these functions what is
 //! legal, and writes the result.
 
 pub mod automation;

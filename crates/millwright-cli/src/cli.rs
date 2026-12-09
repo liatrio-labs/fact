@@ -445,8 +445,8 @@ pub(crate) struct InitArgs {
     pub(crate) template: Option<Template>,
 
     /// Where tasks are tracked.
-    #[arg(long, value_enum, value_name = "TRACKER")]
-    pub(crate) tracker: Option<Tracker>,
+    #[arg(long, value_enum, value_name = "TOOL")]
+    pub(crate) project_tool: Option<ProjectTool>,
 
     /// What runs the factory's jobs.
     #[arg(long, value_enum, value_name = "EVENTS")]
@@ -480,9 +480,9 @@ pub(crate) enum Template {
     Minimal,
 }
 
-/// Values of `mw init --tracker`.
+/// Values of `mw init --project-tool`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum Tracker {
+pub(crate) enum ProjectTool {
     /// GitHub Issues.
     GithubIssues,
 }
@@ -935,7 +935,7 @@ pub(crate) enum RunCommand {
     /// Run one phase of one stage for one task.
     #[command(after_help = RUN_STAGE_EXAMPLES)]
     Stage(RunStageArgs),
-    /// Route an event from the tracker or code host.
+    /// Route an event from the project tool or code host.
     #[command(after_help = RUN_SIGNAL_EXAMPLES)]
     Signal(RunSignalArgs),
     /// Tell the factory repository about a pull request event in a target repository.

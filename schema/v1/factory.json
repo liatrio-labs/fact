@@ -323,14 +323,6 @@
     "^x-": true
   },
   "properties": {
-    "coordination": {
-      "default": null,
-      "description": "The tracker adapter and its settings.",
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "defaults": {
       "$ref": "#/$defs/Defaults",
       "description": "Agent settings that every agent file inherits."
@@ -367,6 +359,14 @@
       },
       "description": "Named sets of agent settings that an agent file selects with `profile`.",
       "type": "object"
+    },
+    "project-tool": {
+      "default": null,
+      "description": "The project tool adapter and its settings.",
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "repository": {
       "default": null,

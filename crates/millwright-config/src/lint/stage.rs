@@ -194,16 +194,16 @@ pub(super) fn unbounded_limits(world: &World<'_>) -> Vec<Raised> {
     raised
 }
 
-/// `MW-S018`. Needs a coordination adapter that uses labels.
+/// `MW-S018`. Needs a project tool adapter that uses labels.
 pub(super) fn protected_labels(world: &World<'_>) -> Vec<Raised> {
     if !world.adapters.github_issues {
         return Vec::new();
     }
     let intake = world
-        .factory_text(&["coordination", "intake", "label"])
+        .factory_text(&["project-tool", "intake", "label"])
         .map_or_else(|| "factory".to_owned(), |found| found.value);
     let prefix = world
-        .factory_text(&["coordination", "labels", "prefix"])
+        .factory_text(&["project-tool", "labels", "prefix"])
         .map_or_else(|| "mw:".to_owned(), |found| found.value);
     let signals = signal_labels(world);
     let mut raised = Vec::new();

@@ -16,16 +16,15 @@ use std::time::Duration;
 
 use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, CapabilitySet, Change,
-    Check, CheckState, Comment, CoordinationProvider, Dispatch, Event, EventProvider,
-    GeneratedFile, Handoff, HandoffRef, HookAction, JobEnv, JobPlan, JobRole, NewPullRequest,
-    Observed, Ownership, Permission, PrRef, PrState, Provider, ProviderError, ProviderKind,
-    PullRequest, RawEvent, Reconcile, RenderInput, RepositoryProvider, Resource, Review, RunCx,
-    RunRef, RunStatus, Stage, StageMarker, Task, TaskContext, TaskId, TaskRecord, TaskSummary,
-    Trust, WriteAccess,
+    Check, CheckState, Comment, Dispatch, Event, EventProvider, GeneratedFile, Handoff, HandoffRef,
+    HookAction, JobEnv, JobPlan, JobRole, NewPullRequest, Observed, Ownership, Permission, PrRef,
+    PrState, ProjectToolProvider, Provider, ProviderError, ProviderKind, PullRequest, RawEvent,
+    Reconcile, RenderInput, RepositoryProvider, Resource, Review, RunCx, RunRef, RunStatus, Stage,
+    StageMarker, Task, TaskContext, TaskId, TaskRecord, TaskSummary, Trust, WriteAccess,
 };
 use millwright_run::limits::enforce_adapter_limits;
 
-use crate::conformance::{AgentFixtures, CoordinationFixtures, EventsFixtures, RepositoryFixtures};
+use crate::conformance::{AgentFixtures, EventsFixtures, ProjectToolFixtures, RepositoryFixtures};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -191,21 +190,21 @@ struct TaskData {
     signals: BTreeSet<String>,
 }
 
-/// A fake for the `coordination` kind: a tracker with one task, `T-1`.
+/// A fake for the `project-tool` kind: a project tool with one task, `T-1`.
 #[derive(Debug)]
-pub struct FakeCoordination {
+pub struct FakeProjectTool {
     caps: CapabilitySet,
     resources: ResourceStore,
     tasks: Mutex<BTreeMap<TaskId, TaskData>>,
 }
 
 provider_impl!(
-    FakeCoordination,
-    ProviderKind::Coordination,
-    "fake-coordination"
+    FakeProjectTool,
+    ProviderKind::ProjectTool,
+    "fake-project tool"
 );
 
-impl FakeCoordination {
+impl FakeProjectTool {
     /// A fake that declares the capabilities in `caps`.
     #[must_use]
     pub fn with_capabilities(caps: CapabilitySet) -> Self {
@@ -231,10 +230,10 @@ impl FakeCoordination {
         }
     }
 
-    /// The facts the coordination suite needs about this fake.
+    /// The facts the project tool suite needs about this fake.
     #[must_use]
-    pub fn fixtures() -> CoordinationFixtures {
-        CoordinationFixtures {
+    pub fn fixtures() -> ProjectToolFixtures {
+        ProjectToolFixtures {
             task: TaskId::new("T-1"),
             writer: Actor::new("alice"),
             stranger: Actor::new("mallory"),
@@ -256,7 +255,7 @@ impl FakeCoordination {
     }
 }
 
-impl CoordinationProvider for FakeCoordination {
+impl ProjectToolProvider for FakeProjectTool {
     async fn task(&self, _cx: &RunCx, id: &TaskId) -> Result<Task, ProviderError> {
         self.with_task(id, |data| data.task.clone())
     }
@@ -866,7 +865,7 @@ mod tests {
     #[test]
     fn there_is_one_fake_for_each_kind() {
         let kinds = [
-            FakeCoordination::new().kind(),
+            FakeProjectTool::new().kind(),
             FakeRepository::new().kind(),
             FakeEvents::new().kind(),
             FakeAgents::new().kind(),

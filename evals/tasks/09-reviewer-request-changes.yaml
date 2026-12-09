@@ -12,7 +12,7 @@ task:
     Review PR #13 which updated `greet.sh` for `--shout`, but did not add a `--shout` test to `test.sh`.
   author: alice
   association: COLLABORATOR
-  tracker: github-issues
+  project_tool: github-issues
   url: https://github.com/acme/eval-fixture/issues/102
   handoffs:
     planner: |

@@ -6,7 +6,7 @@ v0.1 is built in small slices. Each slice is one or a few pull requests, leaves 
 
 ## v0.1 goal
 
-A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, merge the generated jobs, start a task in its tracker, and watch it go planner → coder → reviewer → human merge, with each agent running on the provider its file names (Claude or Cursor), each agent writing only what its `outputs` allow, every run bounded by its `limits`, and `mw status` showing each step. No millwright server anywhere. The first release ships GitHub adapters for the tracker, code host, and event source; the core and the agent file format are adapter-neutral.
+A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, merge the generated jobs, start a task in its project tool, and watch it go planner → coder → reviewer → human merge, with each agent running on the provider its file names (Claude or Cursor), each agent writing only what its `outputs` allow, every run bounded by its `limits`, and `mw status` showing each step. No millwright server anywhere. The first release ships GitHub adapters for the project tool, code host, and event source; the core and the agent file format are adapter-neutral.
 
 ## Slices
 
@@ -57,7 +57,7 @@ A small team can run `mw init`, `mw plan`, and `mw apply` on a real repository, 
 | # | Slice | Tests and checks |
 | --- | --- | --- |
 | 22 | Org policy: `schema/v1/policy.json`; policy file parser and `MW0500` to `MW0506`; rules for allowed providers and models, required human merge (`graph.approval-after-open-pr`), and budget caps; `mw-version` range; `mode` and `enforce-from`; waivers with reason and expiry; floor semantics; validation layer 8; `--policy` and `--ignore-policy`; `[policy]` in the lock; policy section in `mw plan`; run-time re-check. | Snapshot per `MW0500` to `MW0506` case. Fake-clock tests for waiver expiry and `enforce-from`. Property test: tightening a factory setting never creates a violation, loosening never removes one. A reasonless waiver fails every reader. Schema golden file. |
-| 23 | Task record and signals: state comment with description and intent, author check, label projection, intake with permission check, comment commands, approval gates (`command`, `signal`, `pr-approval`, `pr-merged`). | Event-fixture tests: each event payload in, expected writes out. Coordination conformance for GitHub Issues (replay). |
+| 23 | Task record and signals: state comment with description and intent, author check, label projection, intake with permission check, comment commands, approval gates (`command`, `signal`, `pr-approval`, `pr-merged`). | Event-fixture tests: each event payload in, expected writes out. Project tool conformance for GitHub Issues (replay). |
 | 24 | Stage runner: phases and transition protocol, hooks (`check`, `run`, labels, `set-status`, `assign`, `comment`), per-job token minting, job summary. | Unit and proptest for the stage phase state machine. Fault injection at each protocol step; reconcile completes or fails each one correctly. |
 | 25 | Outputs step: result document, proposal checks, apply with a narrowed token, `staged` recording, rejected writes, factory-path pause, authority-key pause. | Unit test per check. Snapshot of the status comment with applied, staged, and rejected writes. Event fixture: a PR that changes `outputs` in an agent file pauses the task and names the key. |
 | 26 | Limits at run time: timeout, max-turns, budget (native or emulated), cooldown queueing, factory limits. | Fake-clock tests for timeout and cooldown. Agent conformance: each declared limit enforced or reported. Snapshot of `mw status` for a budget stop. |
@@ -97,7 +97,7 @@ These are roadmap items, **not v0.1**. Each needs its own design note before it 
 
 Later, not ordered:
 
-- Adapters: Linear coordination (Q-LINEAR-EVENTS) and Jira coordination (Q-JIRA), Vercel boards, GitLab and GitLab CI, Devin, Copilot coding agent (Q-COPILOT-IDENTITY), Codex; `claude-cloud` (experimental first, after v0.1). Each deferred question is answered in its adapter's design note.
+- Adapters: Linear project tool (Q-LINEAR-EVENTS) and Jira project tool (Q-JIRA), Vercel boards, GitLab and GitLab CI, Devin, Copilot coding agent (Q-COPILOT-IDENTITY), Codex; `claude-cloud` (experimental first, after v0.1). Each deferred question is answered in its adapter's design note.
 - A plugin interface for third-party adapters, after the built-in adapters settle the traits.
 - `mw eval` for teams ([0009](specs/0009-testing-and-evals.md#mw-eval-evals-for-teams)).
 - `mw import`, `mw migrate`, `mw upgrade`.
@@ -144,7 +144,7 @@ Questions that were open and are now decided. The linked spec has the design.
 | Q-APPLY-LOCK | No lock in v0.1. Inventory writes are fast-forward only, so concurrent applies never overwrite each other's entries. | [0005](specs/0005-state-and-reconcile.md#apply-and-idempotency) |
 | Q-PROMPTS | cliclack. | [0003](specs/0003-cli-ux.md#interactivity-and-terminal-crates) |
 | Q-SETUP-ACTION | The setup action lives in the millwright repository (`liatrio-labs/millwright/setup`); `cargo binstall` is supported. | [0004](specs/0004-providers.md#github-actions-event-adapter) |
-| Q-PROJECTS-USER | Organization-owned Projects only for v0.1. | [0002](specs/0002-agent-files.md#coordination-provider-github-issues) |
+| Q-PROJECTS-USER | Organization-owned Projects only for v0.1. | [0002](specs/0002-agent-files.md#project-tool-provider-github-issues) |
 | Q-EDITOR | Publish the JSON Schemas and document editor setup. No editor extension in v0.1. | [0002](specs/0002-agent-files.md#editor-setup) |
 | Q-HEADLESS-APP | Print a URL to open on any machine, then paste the code back into mw. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
 | Q-LINEAR-EVENTS | Deferred past v0.1; stays on the roadmap with the Linear adapter. | [0004](specs/0004-providers.md#later-adapters) |

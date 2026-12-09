@@ -191,11 +191,11 @@ fn several_repositories(factory: &FactoryFile) -> Option<Diagnostic> {
 }
 
 fn project_field(factory: &FactoryFile) -> Option<Diagnostic> {
-    let coordination = factory
+    let project_tool = factory
         .entries
         .iter()
-        .find(|entry| entry.key.value == "coordination")?;
-    let Node::Map(inner) = &coordination.value.value else {
+        .find(|entry| entry.key.value == "project-tool")?;
+    let Node::Map(inner) = &project_tool.value.value else {
         return None;
     };
     let marker = inner.iter().find(|entry| {

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use millwright_adapters::{
     Actor, AgentProvider, AgentStage, Applied, Capability, CapabilityLevel, Change, Comment,
-    CoordinationProvider, Dispatch, Event, EventProvider, Handoff, HandoffRef, HookAction, JobEnv,
-    JobRole, Limits, NewPullRequest, Ownership, Permission, PrRef, PrState, Provider,
+    Dispatch, Event, EventProvider, Handoff, HandoffRef, HookAction, JobEnv, JobRole, Limits,
+    NewPullRequest, Ownership, Permission, PrRef, PrState, ProjectToolProvider, Provider,
     ProviderError, ProviderKind, RawEvent, Reconcile, RenderInput, RepositoryProvider, Review,
     RunCx, RunRef, RunStatus, Stage, StageJobs, StageMarker, StageStatus, Task, TaskContext,
     TaskId, TaskRecord, Trust, Verdict, WriteAccess, block_on, diff,
@@ -266,9 +266,9 @@ fn run_suite<'a>(provider: &'a dyn Provider, suite: impl AsyncFnOnce(&mut Record
     recorder.finish()
 }
 
-/// The facts the coordination suite needs about the adapter under test.
+/// The facts the project tool suite needs about the adapter under test.
 #[derive(Debug, Clone)]
-pub struct CoordinationFixtures {
+pub struct ProjectToolFixtures {
     /// A task that exists and has no stage marker, record, handoff, or signal yet.
     pub task: TaskId,
     /// Someone with write access.
@@ -482,7 +482,7 @@ struct Visible {
     signalled: Option<bool>,
 }
 
-async fn visible<P: CoordinationProvider>(provider: &P, task: &TaskId) -> Visible {
+async fn visible<P: ProjectToolProvider>(provider: &P, task: &TaskId) -> Visible {
     let cx = RunCx::factory();
     Visible {
         task: provider.task(&cx, task).await.ok(),
@@ -492,7 +492,7 @@ async fn visible<P: CoordinationProvider>(provider: &P, task: &TaskId) -> Visibl
 }
 
 /// When `result` is the refusal of `capability`, a reason if the task changed anyway.
-async fn trace_of_refusal<P: CoordinationProvider, T>(
+async fn trace_of_refusal<P: ProjectToolProvider, T>(
     provider: &P,
     task: &TaskId,
     capability: Capability,
@@ -506,10 +506,10 @@ async fn trace_of_refusal<P: CoordinationProvider, T>(
     }
 }
 
-/// Run the coordination suite.
-pub fn coordination<P: CoordinationProvider>(
+/// Run the project tool suite.
+pub fn project_tool<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Report {
     run_suite(provider, async |recorder| {
         recorder.record(
@@ -565,7 +565,7 @@ pub fn coordination<P: CoordinationProvider>(
     })
 }
 
-fn intake<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationFixtures) -> Probe {
+fn intake<P: ProjectToolProvider>(provider: &P, fixtures: &ProjectToolFixtures) -> Probe {
     let event = provider.interpret(&fixtures.intake)?;
     let expected = Event::Intake {
         task: fixtures.task.clone(),
@@ -580,9 +580,9 @@ fn intake<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationFixtures
     })
 }
 
-async fn intake_permission<P: CoordinationProvider>(
+async fn intake_permission<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let writer = provider.permission(&cx, &fixtures.writer).await?;
@@ -593,9 +593,9 @@ async fn intake_permission<P: CoordinationProvider>(
     )
 }
 
-async fn stage_marker<P: CoordinationProvider>(
+async fn stage_marker<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let marker = StageMarker {
@@ -629,9 +629,9 @@ async fn stage_marker<P: CoordinationProvider>(
     )
 }
 
-async fn task_record<P: CoordinationProvider>(
+async fn task_record<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let factory = RunCx::factory();
     let trusted = TaskRecord::new("conformance", fixtures.task.as_str(), "coder");
@@ -670,7 +670,7 @@ async fn task_record<P: CoordinationProvider>(
     })
 }
 
-async fn handoff<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationFixtures) -> Probe {
+async fn handoff<P: ProjectToolProvider>(provider: &P, fixtures: &ProjectToolFixtures) -> Probe {
     let cx = RunCx::factory();
     let first = Handoff {
         stage: Stage::new("planner"),
@@ -711,9 +711,9 @@ async fn handoff<P: CoordinationProvider>(provider: &P, fixtures: &CoordinationF
     )
 }
 
-async fn comment_filter<P: CoordinationProvider>(
+async fn comment_filter<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let comment = |author: &Actor| Comment {
@@ -740,9 +740,9 @@ async fn comment_filter<P: CoordinationProvider>(
     )
 }
 
-async fn approval_signal<P: CoordinationProvider>(
+async fn approval_signal<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let name = SIGNAL;
@@ -772,10 +772,10 @@ async fn approval_signal<P: CoordinationProvider>(
 /// Runs the hook once. When the hook is refused, the task must look the same afterwards. When
 /// it works, nothing is judged here; the check applies it again, which also shows that a
 /// repeat is safe.
-async fn hook_leaves_trace<P: CoordinationProvider>(
+async fn hook_leaves_trace<P: ProjectToolProvider>(
     provider: &P,
     cx: &RunCx,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
     capability: Capability,
     action: &HookAction,
 ) -> Option<String> {
@@ -784,9 +784,9 @@ async fn hook_leaves_trace<P: CoordinationProvider>(
     trace_of_refusal(provider, &fixtures.task, capability, &before, &result).await
 }
 
-async fn hook_labels<P: CoordinationProvider>(
+async fn hook_labels<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::AddLabels(vec!["mw:conformance".to_owned()]);
@@ -802,9 +802,9 @@ async fn hook_labels<P: CoordinationProvider>(
     })
 }
 
-async fn hook_status<P: CoordinationProvider>(
+async fn hook_status<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::SetStatus("In review".to_owned());
@@ -820,9 +820,9 @@ async fn hook_status<P: CoordinationProvider>(
     })
 }
 
-async fn hook_assign<P: CoordinationProvider>(
+async fn hook_assign<P: ProjectToolProvider>(
     provider: &P,
-    fixtures: &CoordinationFixtures,
+    fixtures: &ProjectToolFixtures,
 ) -> Probe {
     let cx = RunCx::factory();
     let action = HookAction::Assign(vec![fixtures.writer.clone()]);

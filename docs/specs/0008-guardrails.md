@@ -20,7 +20,7 @@ Options considered and not chosen:
 
 There is no millwright server. Every check mw runs, it runs on a machine the app team controls: a laptop or the team's own job runner. An app team with admin rights can edit its generated jobs, skip `mw validate`, or pin an older `mw`. So:
 
-> A check inside `mw` is advisory unless something the team's code host, tracker, or event source enforces depends on it.
+> A check inside `mw` is advisory unless something the team's code host, project tool, or event source enforces depends on it.
 
 The policy is therefore enforced by a check that the platform team owns and the code host requires (see [Enforcement](#enforcement)). Checks in the team's own `mw validate`, `mw plan`, and `mw run` give fast feedback and defense in depth, not enforcement.
 
@@ -103,7 +103,7 @@ Those three groups are the whole v0.1 set: allowed providers and models, require
 
 The list of fields is closed and versioned with the policy format, like agent file keys. An unknown field is an error in the policy file (`MW0503`), not a silent pass. Other candidate rules are on the [roadmap](../roadmap.md#next-after-v01) and need a design note each:
 
-- minimum intake permission (`factory.coordination.intake.require-permission`);
+- minimum intake permission (`factory.project-tool.intake.require-permission`);
 - allowed and banned output kinds, and output counts (`agent.outputs`);
 - banned `run` hooks (`agent.hooks.run`);
 - `lint.as-errors` and `lint.no-accept`, to raise lint severity and forbid risk acceptances;

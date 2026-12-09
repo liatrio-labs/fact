@@ -1,5 +1,5 @@
 //! What the factory declares, in the form `mw plan` needs: the flow in one line, what each agent
-//! may write and spend, and the tracker labels that the files imply
+//! may write and spend, and the project tool labels that the files imply
 //! (`docs/specs/0003-cli-ux.md`, "`mw plan`").
 //!
 //! This is the pure half of planning. It reads settings that the earlier layers already
@@ -344,11 +344,11 @@ pub fn shape(
     graph: &Graph,
 ) -> FactoryShape {
     let entries: &[Entry] = factory.map_or(&[], |file| file.entries.as_slice());
-    let intake_label = text_in(entries, &["coordination", "intake", "label"])
+    let intake_label = text_in(entries, &["project-tool", "intake", "label"])
         .unwrap_or_else(|| DEFAULT_INTAKE_LABEL.to_owned());
-    let label_prefix = text_in(entries, &["coordination", "labels", "prefix"])
+    let label_prefix = text_in(entries, &["project-tool", "labels", "prefix"])
         .unwrap_or_else(|| DEFAULT_LABEL_PREFIX.to_owned());
-    let stage_marker = match text_in(entries, &["coordination", "stage-marker"]).as_deref() {
+    let stage_marker = match text_in(entries, &["project-tool", "stage-marker"]).as_deref() {
         Some("project-field") => StageMarker::ProjectField,
         _ => StageMarker::Label,
     };
@@ -1188,7 +1188,7 @@ fn wait_text(wait: &str) -> &str {
     match wait {
         "pr-merged" => "pull request merged",
         "pr-approval" => "pull request approved",
-        "signal" => "a tracker signal",
+        "signal" => "a project tool signal",
         _ => "a `/mw approve` comment",
     }
 }
@@ -1400,7 +1400,7 @@ mod tests {
 
     #[test]
     fn the_factory_file_sets_the_intake_label_and_the_prefix() {
-        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  intake: { label: ship-it }\n  labels: { prefix: 'f:' }\n---\nShared.\n";
+        let factory = "---\nversion: 1\nname: acme\nproject-tool:\n  intake: { label: ship-it }\n  labels: { prefix: 'f:' }\n---\nShared.\n";
         let shape = shape_of(&[
             ("_factory.md", factory),
             ("planner.md", PLANNER),
@@ -1420,7 +1420,7 @@ mod tests {
 
     #[test]
     fn the_project_field_marker_has_no_stage_labels() {
-        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  stage-marker: project-field\n  project: { owner: acme, number: 7 }\n---\nShared.\n";
+        let factory = "---\nversion: 1\nname: acme\nproject-tool:\n  stage-marker: project-field\n  project: { owner: acme, number: 7 }\n---\nShared.\n";
         let shape = shape_of(&[("_factory.md", factory), ("planner.md", PLANNER)]);
         assert!(
             shape
@@ -1753,7 +1753,7 @@ mod tests {
             "app_permissions_set_status",
             permissions_of(&[("solo.md", &hooked)])
         );
-        let factory = "---\nversion: 1\nname: acme\ncoordination:\n  stage-marker: project-field\n---\nShared.\n";
+        let factory = "---\nversion: 1\nname: acme\nproject-tool:\n  stage-marker: project-field\n---\nShared.\n";
         insta::assert_snapshot!(
             "app_permissions_project_field",
             permissions_of(&[("_factory.md", factory), ("solo.md", SOLO)])
