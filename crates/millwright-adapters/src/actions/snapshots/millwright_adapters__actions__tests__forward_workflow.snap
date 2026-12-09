@@ -25,12 +25,17 @@ jobs:
       github.event_name == 'check_suite' && startsWith(github.event.check_suite.head_branch, 'mw/') ||
       startsWith(github.event.pull_request.head.ref, 'mw/')
     runs-on: ubuntu-latest
+    environment: mw-agents
     timeout-minutes: 5
-    permissions: {}
+    permissions: { attestations: read, contents: read, id-token: write }
     steps:
       - uses: liatrio-labs/millwright/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
         with: { version: 0.0.23 }
+      - name: Get millwright token
+        run: mw run token
+        env:
+          MW_BROKER_URL: https://broker.millwright.liatr.io
+          MW_TOKEN_FILE: ${{ runner.temp }}/mw-token
       - run: mw run forward --home acme/factory
         env:
-          MW_APP_ID: ${{ vars.MW_APP_ID }}
-          MW_APP_PRIVATE_KEY: ${{ secrets.MW_APP_PRIVATE_KEY }}
+          MW_TOKEN_FILE: ${{ runner.temp }}/mw-token

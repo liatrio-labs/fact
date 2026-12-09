@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 
 use millwright_adapters::actions;
-use millwright_adapters::app;
 use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
 use millwright_adapters::secrets;
 use millwright_config::plan::{AgentShape, AuthorityChange, FactoryShape, WHY_STATUS, Write};
@@ -266,10 +265,18 @@ fn changes(model: &Model<'_>, lines: &mut Vec<String>) {
         .partition(|change| is_lock(&change.address));
     let (secrets, other): (Vec<&Change>, Vec<&Change>) = other
         .into_iter()
-        .partition(|change| is_secret(&change.address) || is_app(&change.address));
+        .partition(|change| is_secret(&change.address));
+    let (environments, other): (Vec<&Change>, Vec<&Change>) = other
+        .into_iter()
+        .partition(|change| is_environment(&change.address));
     if !secrets.is_empty() {
         lines.push("  Variables and secrets".to_owned());
         rows(&secrets, false, lines);
+        lines.push(String::new());
+    }
+    if !environments.is_empty() {
+        lines.push("  Environments".to_owned());
+        rows(&environments, false, lines);
         lines.push(String::new());
     }
     if !other.is_empty() {
@@ -342,8 +349,9 @@ fn is_secret(address: &Address) -> bool {
     address.adapter() == secrets::ADAPTER && address.kind() == secrets::KIND
 }
 
-fn is_app(address: &Address) -> bool {
-    address.adapter() == app::ADAPTER && address.kind() == app::KIND
+fn is_environment(address: &Address) -> bool {
+    address.adapter() == super::managed::GITHUB
+        && address.kind() == super::managed::ENVIRONMENT_KIND
 }
 
 fn not_managed(model: &Model<'_>, lines: &mut Vec<String>) {
@@ -580,14 +588,11 @@ fn footer(model: &Model<'_>) -> Vec<String> {
             if missing.len() == 1 { "it" } else { "them" },
         ));
     }
-    let app_blocked = app_lines(plan, &mut lines);
     let blocked: Vec<&Change> = plan
         .changes
         .iter()
         .filter(|change| {
-            matches!(change.action, Action::Blocked | Action::Manual)
-                && !is_secret(&change.address)
-                && !is_app(&change.address)
+            matches!(change.action, Action::Blocked | Action::Manual) && !is_secret(&change.address)
         })
         .collect();
     if !blocked.is_empty() {
@@ -631,48 +636,22 @@ fn footer(model: &Model<'_>) -> Vec<String> {
     }
     if plan.has_changes() {
         lines.push(String::new());
-        lines.push(next(&missing, app_blocked, policy_blocked));
+        lines.push(next(&missing, policy_blocked));
     }
     lines
 }
 
-/// The footer lines for the app rows. Returns whether the app is blocked.
-fn app_lines(plan: &millwright_adapters::plan::Plan, lines: &mut Vec<String>) -> bool {
-    let blocked = plan
-        .changes
-        .iter()
-        .any(|change| is_app(&change.address) && change.action == Action::Blocked);
-    if blocked {
-        lines.push("Blocked: the factory GitHub App is not set up.".to_owned());
-    }
-    if let Some(change) = plan
-        .changes
-        .iter()
-        .find(|change| is_app(&change.address) && change.action == Action::Manual)
-    {
-        lines.push(format!(
-            "Needs a person: the GitHub App {}. See the row marked `!`.",
-            change.address.name()
-        ));
-    }
-    blocked
-}
-
-fn next(missing: &[&str], app: bool, policy: bool) -> String {
+fn next(missing: &[&str], policy: bool) -> String {
     if policy {
         return "Next: fix the org policy errors, then mw apply".to_owned();
     }
     let mut text = String::from("Next: ");
-    if app {
-        text.push_str("mw app create && ");
-    }
     for name in missing {
         let _ = write!(text, "mw secrets set {name} && ");
     }
     text.push_str("mw apply");
     if text.chars().count() > 100 {
-        return "Next: set up what is missing (mw app create, mw secrets set <name>), then mw apply"
-            .to_owned();
+        return "Next: set up what is missing (mw secrets set <name>), then mw apply".to_owned();
     }
     text
 }

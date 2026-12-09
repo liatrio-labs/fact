@@ -16,6 +16,10 @@ Authority (new factory: what each agent may write and spend)
 
 mw will make these changes to acme/web:
 
+  Environments
+  + create environment mw-agents (generated workflow jobs run in this environment; deployment is
+    restricted to the default branch)
+
   Labels
   + create   label factory
   + create   label mw:stage:planner    #5319E7
@@ -43,6 +47,6 @@ mw will make these changes to acme/web:
   Repository acme/docs (apply opens a pull request there; a human merges it)
   + create   workflow mw-forward   (.github/workflows/mw-forward.yml)
 
-Plan: 21 to create, 0 to change, 0 to delete.
+Plan: 22 to create, 0 to change, 0 to delete.
 
 Next: mw apply

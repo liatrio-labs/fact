@@ -186,16 +186,6 @@ pub(crate) enum Command {
     #[command(subcommand)]
     Secrets(SecretsCommand),
 
-    /// Manage the GitHub App of the factory.
-    #[command(
-        display_order = 21,
-        subcommand_required = true,
-        arg_required_else_help = true,
-        after_help = APP_GROUP_EXAMPLES
-    )]
-    #[command(subcommand)]
-    App(AppCommand),
-
     /// Manage local credentials.
     #[command(
         display_order = 22,
@@ -263,7 +253,6 @@ impl Command {
             Self::Cancel(_) => "cancel",
             Self::Destroy => "destroy",
             Self::Secrets(command) => command.path(),
-            Self::App(command) => command.path(),
             Self::Auth(command) => command.path(),
             Self::Explain(_) => "explain",
             Self::Schema(_) => "schema",
@@ -369,27 +358,6 @@ const SECRETS_CHECK_EXAMPLES: &str = "\
 Examples:
   mw secrets check";
 
-const APP_GROUP_EXAMPLES: &str = "\
-Examples:
-  mw app show
-  mw app create --headless";
-
-const APP_CREATE_EXAMPLES: &str = "\
-Examples:
-  mw app create
-  mw app create --headless
-  mw app create --html app.html
-  mw app create --shared --org acme";
-
-const APP_SHOW_EXAMPLES: &str = "\
-Examples:
-  mw app show
-  mw app show --json";
-
-const APP_ROTATE_KEY_EXAMPLES: &str = "\
-Examples:
-  mw app rotate-key";
-
 const AUTH_GROUP_EXAMPLES: &str = "\
 Examples:
   mw auth login github
@@ -428,6 +396,11 @@ const RUN_FORWARD_EXAMPLES: &str = "\
 Examples:
   mw run forward --home acme/factory
   mw run forward --home acme/factory --dry-run";
+
+const RUN_TOKEN_EXAMPLES: &str = "\
+Examples:
+  mw run token
+  mw run token --read-only";
 
 const SELF_GROUP_EXAMPLES: &str = "\
 Examples:
@@ -790,54 +763,6 @@ pub(crate) struct SecretNameArgs {
     pub(crate) name: String,
 }
 
-/// Subcommands of `mw app`.
-#[derive(Debug, Subcommand)]
-pub(crate) enum AppCommand {
-    /// Create the GitHub App.
-    #[command(after_help = APP_CREATE_EXAMPLES)]
-    Create(AppCreateArgs),
-    /// Show the app, its permissions, and its installation.
-    #[command(after_help = APP_SHOW_EXAMPLES)]
-    Show,
-    /// Replace the app's private key.
-    #[command(after_help = APP_ROTATE_KEY_EXAMPLES)]
-    RotateKey,
-}
-
-impl AppCommand {
-    fn path(&self) -> &'static str {
-        match self {
-            Self::Create(_) => "app create",
-            Self::Show => "app show",
-            Self::RotateKey => "app rotate-key",
-        }
-    }
-}
-
-/// Flags of `mw app create`.
-#[derive(Debug, Args)]
-pub(crate) struct AppCreateArgs {
-    /// Print a URL to open on any machine, then paste the code back.
-    #[arg(long)]
-    pub(crate) headless: bool,
-
-    /// Create one org-wide app that several factories share.
-    #[arg(long, requires = "org")]
-    pub(crate) shared: bool,
-
-    /// The organization that owns the app. A shared app needs one.
-    #[arg(long, value_name = "ORG")]
-    pub(crate) org: Option<String>,
-
-    /// Write the page for `--headless` to this file, for a machine that cannot reach the site.
-    #[arg(long, value_name = "PATH")]
-    pub(crate) html: Option<PathBuf>,
-
-    /// Also save the private key to this file, readable by you only.
-    #[arg(long, value_name = "PATH")]
-    pub(crate) save_key: Option<PathBuf>,
-}
-
 /// Subcommands of `mw auth`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum AuthCommand {
@@ -941,6 +866,9 @@ pub(crate) enum RunCommand {
     /// Tell the factory repository about a pull request event in a target repository.
     #[command(after_help = RUN_FORWARD_EXAMPLES)]
     Forward(RunForwardArgs),
+    /// Exchange a GitHub Actions OIDC token for a short-lived GitHub App token via the broker.
+    #[command(after_help = RUN_TOKEN_EXAMPLES)]
+    Token(RunTokenArgs),
 }
 
 impl RunCommand {
@@ -949,8 +877,29 @@ impl RunCommand {
             Self::Stage(_) => "run stage",
             Self::Signal(_) => "run signal",
             Self::Forward(_) => "run forward",
+            Self::Token(_) => "run token",
         }
     }
+}
+
+/// Flags of `mw run token`.
+#[derive(Debug, Args)]
+pub(crate) struct RunTokenArgs {
+    /// Request a read-only token (used by agent jobs that must not write to GitHub).
+    #[arg(long)]
+    pub(crate) read_only: bool,
+
+    /// File to write the minted token to (mode 0600). Defaults to MW_TOKEN_FILE.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) out: Option<PathBuf>,
+
+    /// Broker base URL. Defaults to MW_BROKER_URL or https://broker.millwright.liatr.io.
+    #[arg(long, value_name = "URL")]
+    pub(crate) broker_url: Option<String>,
+
+    /// OIDC audience to request. Defaults to MW_BROKER_AUDIENCE or --broker-url.
+    #[arg(long, value_name = "AUDIENCE")]
+    pub(crate) audience: Option<String>,
 }
 
 /// Flags of `mw run stage`.

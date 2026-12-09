@@ -17,7 +17,6 @@ const COMMANDS: &[&str] = &[
     "cancel",
     "destroy",
     "secrets",
-    "app",
     "auth",
     "explain",
     "schema",
@@ -31,15 +30,13 @@ const NESTED_COMMANDS: &[&str] = &[
     "secrets list",
     "secrets set",
     "secrets check",
-    "app create",
-    "app show",
-    "app rotate-key",
     "auth login",
     "auth status",
     "auth logout",
     "run stage",
     "run signal",
     "run forward",
+    "run token",
     "self update",
 ];
 
@@ -120,7 +117,7 @@ fn every_command_has_help_with_examples() {
 
 #[test]
 fn stubs_exit_one_with_nothing_on_stdout() {
-    for args in [&["app", "rotate-key"][..], &["self", "update"]] {
+    for args in [&["destroy"][..], &["self", "update"]] {
         mw().args(args)
             .assert()
             .code(1)
@@ -131,12 +128,12 @@ fn stubs_exit_one_with_nothing_on_stdout() {
 
 #[test]
 fn json_mode_keeps_stdout_clean() {
-    mw().args(["--json", "app", "rotate-key"])
+    mw().args(["--json", "self", "update"])
         .assert()
         .code(1)
         .stdout("")
         .stderr(predicate::str::contains(
-            "`mw app rotate-key` is not yet implemented",
+            "`mw self update` is not yet implemented",
         ));
 }
 

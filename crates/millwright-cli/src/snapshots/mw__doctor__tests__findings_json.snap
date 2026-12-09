@@ -118,12 +118,18 @@ expression: pretty
     {
       "fix": [],
       "id": "app",
-      "notes": [
-        "GitHub was not asked: MW_APP_PRIVATE_KEY is not in the environment"
-      ],
+      "notes": [],
       "rule": null,
       "status": "ok",
-      "summary": "app millwright-factory (id 912345) is set and its key is stored"
+      "summary": "GitHub App `millwright` is installed on acme/web"
+    },
+    {
+      "fix": [],
+      "id": "environment",
+      "notes": [],
+      "rule": null,
+      "status": "ok",
+      "summary": "GitHub environment `mw-agents` deploys from `main` only"
     },
     {
       "fix": [
@@ -138,7 +144,7 @@ expression: pretty
   ],
   "failures": 1,
   "mw_version": "[version]",
-  "ok": 5,
+  "ok": 6,
   "repository": "acme/web",
   "schema": "mw.doctor/v1",
   "skipped": 3,

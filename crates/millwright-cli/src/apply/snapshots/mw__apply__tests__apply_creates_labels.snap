@@ -16,6 +16,10 @@ Authority (new factory: what each agent may write and spend)
 
 mw will make these changes to acme/web:
 
+  Environments
+  + create environment mw-agents (generated workflow jobs run in this environment; deployment is
+    restricted to the default branch)
+
   Labels
   + create   label factory
   + create   label mw:stage:planner    #5319E7
@@ -25,7 +29,7 @@ mw will make these changes to acme/web:
   + create   label mw:running, mw:waiting, mw:failed, mw:done, mw:paused
   + create   label mw                  (coder: open-pr labels)
 
-Plan: 11 to create, 0 to change, 0 to delete.
+Plan: 12 to create, 0 to change, 0 to delete.
   ✓ create   label factory             created
   ✓ create   label mw:stage:planner    created
   ✓ create   label mw:stage:coder      created
@@ -37,5 +41,6 @@ Plan: 11 to create, 0 to change, 0 to delete.
   ✓ create   label mw:done             created
   ✓ create   label mw:paused           created
   ✓ create   label mw                  created
+  ✓ create   environment mw-agents     environment mw-agents (main only)
 
-Applied 11 changes in 0.0 s.
+Applied 12 changes in 0.0 s.

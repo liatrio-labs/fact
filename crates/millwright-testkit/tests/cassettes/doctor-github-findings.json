@@ -137,31 +137,41 @@
     {
       "request": {
         "method": "GET",
-        "path": "/repos/acme/web/actions/variables/MW_APP_ID"
+        "path": "/orgs/acme/installations?per_page=100"
       },
       "response": {
         "status": 200,
-        "body": "{\"name\":\"MW_APP_ID\",\"value\":\"912345\"}"
+        "body": "{\"installations\":[{\"id\":1,\"app_slug\":\"millwright\",\"repository_selection\":\"all\"}]}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+        "path": "/repos/acme/web"
       },
       "response": {
         "status": 200,
-        "body": "{\"total_count\":2,\"secrets\":[{\"name\":\"MW_ANTHROPIC_API_KEY\",\"created_at\":\"2026-01-02T03:04:05Z\",\"updated_at\":\"2026-01-02T03:04:05Z\"},{\"name\":\"MW_APP_PRIVATE_KEY\",\"created_at\":\"2026-01-02T03:04:05Z\",\"updated_at\":\"2026-01-02T03:04:05Z\"}]}"
+        "body": "{\"full_name\":\"acme/web\",\"default_branch\":\"main\",\"private\":true,\"owner\":{\"login\":\"acme\",\"type\":\"Organization\"},\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}"
       }
     },
     {
       "request": {
         "method": "GET",
-        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+        "path": "/repos/acme/web/environments/mw-agents"
       },
       "response": {
         "status": 200,
-        "body": "{\"total_count\":0,\"secrets\":[]}"
+        "body": "{\"name\":\"mw-agents\",\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/environments/mw-agents/deployment-branch-policies"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"branch_policies\":[{\"id\":1,\"name\":\"main\",\"type\":\"branch\"}]}"
       }
     }
   ]

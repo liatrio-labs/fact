@@ -146,14 +146,84 @@ pub(crate) fn run<O: Write, E: Write>(
     }
 
     report(&planned, &label, interactive, global.json, output);
-    let others = write::others(&dir, &planned);
+    post_init_notes(
+        &dir,
+        &planned,
+        &label,
+        choices.repo.as_ref(),
+        global,
+        output,
+    );
+    0
+}
+
+fn post_init_notes<O: Write, E: Write>(
+    dir: &Path,
+    planned: &[Planned],
+    label: &str,
+    repo: Option<&millwright_config::policy::RepoName>,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) {
+    if !global.json
+        && let Some(repo) = repo
+    {
+        check_app_installation(repo, global, output);
+    }
+    let others = write::others(dir, planned);
     if !others.is_empty() {
         output.hint(&format!(
             "note: {} also in {label}; `mw validate` reads them as agent files too",
             others.join(", ")
         ));
     }
-    0
+}
+
+fn check_app_installation<O: Write, E: Write>(
+    repo: &millwright_config::policy::RepoName,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) {
+    use millwright_adapters::broker::{AppInstallStatus, check_app_installed};
+    use millwright_adapters::http::block_on;
+    use millwright_config::identity::DEFAULT_APP_SLUG;
+
+    let install_url = format!("https://github.com/apps/{DEFAULT_APP_SLUG}/installations/new");
+    if global.offline {
+        output.hint(&format!(
+            "Install the `{DEFAULT_APP_SLUG}` GitHub App on {repo}: {install_url}"
+        ));
+        return;
+    }
+    let deps = crate::auth::AuthDeps::live();
+    let Ok(client) = crate::plan::client(global, &deps) else {
+        output.hint(&format!(
+            "Install the `{DEFAULT_APP_SLUG}` GitHub App on {repo}: {install_url}"
+        ));
+        return;
+    };
+    match block_on(check_app_installed(
+        &client.client,
+        repo.owner(),
+        repo.name(),
+        DEFAULT_APP_SLUG,
+    )) {
+        Ok(AppInstallStatus::Installed) => {
+            output.hint(&format!(
+                "GitHub App `{DEFAULT_APP_SLUG}` is installed on {repo}."
+            ));
+        }
+        Ok(AppInstallStatus::NotInstalled) => {
+            output.hint(&format!(
+                "GitHub App `{DEFAULT_APP_SLUG}` is not installed on {repo}. Install it at: {install_url}"
+            ));
+        }
+        Ok(AppInstallStatus::Unknown(_)) | Err(_) => {
+            output.hint(&format!(
+                "Install the `{DEFAULT_APP_SLUG}` GitHub App on {repo}: {install_url}"
+            ));
+        }
+    }
 }
 
 fn report<O: Write, E: Write>(

@@ -660,15 +660,24 @@ expression: versionless(&out)
       ]
     },
     {
-      "action": "blocked",
-      "address": "github-actions.app.acme-web-factory",
-      "fields": [],
-      "help": [
-        "create it: mw app create"
+      "action": "create",
+      "address": "github.environment.mw-agents",
+      "fields": [
+        {
+          "after": "mw-agents",
+          "before": null,
+          "path": "name"
+        },
+        {
+          "after": "main only",
+          "before": null,
+          "path": "deployment_branch_policy"
+        }
       ],
-      "reason": "blocked",
+      "help": [],
+      "reason": "config",
       "why": [
-        "the factory app is not set up"
+        "generated workflow jobs run in this environment; deployment is restricted to the default branch"
       ]
     }
   ],
@@ -715,8 +724,8 @@ expression: versionless(&out)
   "schema": "mw.plan/v1",
   "summary": {
     "adopt": 1,
-    "blocked": 2,
-    "create": 16,
+    "blocked": 1,
+    "create": 17,
     "delete": 0,
     "manual": 0,
     "reclaim": 0,

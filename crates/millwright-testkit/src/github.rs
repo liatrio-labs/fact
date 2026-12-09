@@ -21,7 +21,7 @@ use crate::app::AppStore;
 use crate::issues::IssueStore;
 use crate::secrets::{REPOSITORY_ID, Store};
 
-mod permissions;
+pub(crate) mod permissions;
 mod projects;
 mod pulls;
 
@@ -124,7 +124,16 @@ struct State {
     issues: IssueStore,
     run_paths: BTreeMap<String, String>,
     can_create_pull_requests: bool,
-    environments: BTreeSet<String>,
+    environments: BTreeMap<String, FakeEnvironment>,
+    installed_apps: BTreeSet<String>,
+    installations_error: Option<u16>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FakeEnvironment {
+    protected_branches: bool,
+    custom_branch_policies: bool,
+    branch_policies: Vec<(u64, String)>,
 }
 
 impl State {
@@ -291,11 +300,20 @@ impl FakeGitHub {
             .unwrap_or_default()
     }
 
-    /// Sets up the factory app as `mw app create` leaves it: the id variable and the key secret.
-    /// The key is a placeholder, so nothing can ask GitHub about the app with it.
+    /// Installs a GitHub App by slug on the fake repository/org (e.g. `millwright`).
+    pub fn install_github_app(&self, slug: &str) {
+        self.lock().installed_apps.insert(slug.to_owned());
+    }
+
+    /// Makes installation listing endpoints return `status` (e.g. `403`) to simulate tokens
+    /// without org admin access.
+    pub fn fail_installations(&self, status: Option<u16>) {
+        self.lock().installations_error = status;
+    }
+
+    /// Installs the default `millwright` GitHub App on the fake repository.
     pub fn set_up_app(&self) {
-        self.put_variable("MW_APP_ID", "4242");
-        self.put_secret("MW_APP_PRIVATE_KEY", "a key");
+        self.install_github_app("millwright");
     }
 
     /// Adds a repository secret, as if a person had set it.
@@ -404,12 +422,46 @@ impl FakeGitHub {
     /// Whether the repository has the deployment environment `name`.
     #[must_use]
     pub fn environment(&self, name: &str) -> bool {
-        self.lock().environments.contains(name)
+        self.lock().environments.contains_key(name)
     }
 
-    /// Creates the deployment environment `name`, as if a person had.
+    /// The custom deployment branch policies configured on environment `name`, if it exists and
+    /// uses custom branch policies.
+    #[must_use]
+    pub fn environment_branches(&self, name: &str) -> Option<Vec<String>> {
+        let state = self.lock();
+        let env = state.environments.get(name)?;
+        if !env.custom_branch_policies {
+            return None;
+        }
+        Some(
+            env.branch_policies
+                .iter()
+                .map(|(_, pat)| pat.clone())
+                .collect(),
+        )
+    }
+
+    /// Creates the deployment environment `name` without deployment branch restrictions.
     pub fn put_environment(&self, name: &str) {
-        self.lock().environments.insert(name.to_owned());
+        self.lock()
+            .environments
+            .insert(name.to_owned(), FakeEnvironment::default());
+    }
+
+    /// Creates the deployment environment `name` restricted to the repository's default branch.
+    pub fn put_default_branch_environment(&self, name: &str) {
+        let mut state = self.lock();
+        state.next += 1;
+        let id = state.next;
+        state.environments.insert(
+            name.to_owned(),
+            FakeEnvironment {
+                protected_branches: false,
+                custom_branch_policies: true,
+                branch_policies: vec![(id, "main".to_owned())],
+            },
+        );
     }
 
     /// Makes reading secret names fail with `403`, as it does for a credential without access.
@@ -785,6 +837,11 @@ impl FakeGitHub {
                 return reply(400, &json!({ "message": "the test stopped this write" }));
             }
         }
+        if let Some(response) =
+            installations_route(&state, request.method, path, &self.owner, &self.repo)
+        {
+            return response;
+        }
         let org_secrets = format!("/orgs/{}/actions/secrets", self.owner);
         if let Some(rest) = path.strip_prefix(&org_secrets) {
             return state
@@ -1028,19 +1085,8 @@ fn route(
         (Method::Get | Method::Post, other) if other.starts_with("/actions/runs/") => {
             workflow_run(state, method, &other["/actions/runs/".len()..])
         }
-        (Method::Get | Method::Put, other) if other.starts_with("/environments/") => {
-            let name = other["/environments/".len()..].to_owned();
-            if method == Method::Put {
-                if state.read_only {
-                    return reply(403, &json!({ "message": "Must have admin rights" }));
-                }
-                state.environments.insert(name.clone());
-            }
-            if state.environments.contains(&name) {
-                reply(200, &json!({ "name": name }))
-            } else {
-                not_found()
-            }
+        (_, other) if other.starts_with("/environments/") => {
+            environment_route(state, method, &other["/environments/".len()..], body)
         }
         (_, other) if other == "/actions/variables" || other.starts_with("/actions/variables/") => {
             state
@@ -1052,6 +1098,131 @@ fn route(
             .repository(method, &other["/actions".len()..], query, body)
             .unwrap_or_else(not_found),
         _ => git(state, method, rest, body),
+    }
+}
+
+fn installations_route(
+    state: &State,
+    method: Method,
+    path: &str,
+    owner: &str,
+    repo: &str,
+) -> Option<HttpResponse> {
+    if method != Method::Get {
+        return None;
+    }
+    let org_installations = format!("/orgs/{owner}/installations");
+    if path == org_installations || path == "/user/installations" {
+        if let Some(status) = state.installations_error {
+            return Some(reply(status, &json!({ "message": "installations error" })));
+        }
+        let list: Vec<Value> = state
+            .installed_apps
+            .iter()
+            .enumerate()
+            .map(|(idx, slug)| {
+                json!({
+                    "id": idx as u64 + 1,
+                    "app_slug": slug,
+                    "repository_selection": "all",
+                })
+            })
+            .collect();
+        return Some(reply(200, &json!({ "installations": list })));
+    }
+    if path.starts_with("/user/installations/") && path.ends_with("/repositories") {
+        return Some(reply(
+            200,
+            &json!({ "repositories": [{ "full_name": format!("{owner}/{repo}") }] }),
+        ));
+    }
+    None
+}
+
+fn environment_json(name: &str, env: &FakeEnvironment) -> Value {
+    let policy = if env.protected_branches || env.custom_branch_policies {
+        json!({
+            "protected_branches": env.protected_branches,
+            "custom_branch_policies": env.custom_branch_policies,
+        })
+    } else {
+        Value::Null
+    };
+    json!({ "name": name, "deployment_branch_policy": policy })
+}
+
+/// `GET/PUT /environments/{name}` and `GET/POST/DELETE /environments/{name}/deployment-branch-policies[/{id}]`.
+fn environment_route(state: &mut State, method: Method, rest: &str, body: &Value) -> HttpResponse {
+    let (name, sub) = match rest.split_once('/') {
+        Some((name, sub)) => (decode(name), Some(sub)),
+        None => (decode(rest), None),
+    };
+    match (method, sub) {
+        (Method::Get, None) => state
+            .environments
+            .get(&name)
+            .map_or_else(not_found, |env| reply(200, &environment_json(&name, env))),
+        (Method::Put, None) => {
+            if state.read_only {
+                return reply(403, &json!({ "message": "Must have admin rights" }));
+            }
+            let entry = state.environments.entry(name.clone()).or_default();
+            if let Some(policy) = body.get("deployment_branch_policy") {
+                entry.protected_branches = policy
+                    .get("protected_branches")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                entry.custom_branch_policies = policy
+                    .get("custom_branch_policies")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            }
+            reply(200, &environment_json(&name, entry))
+        }
+        (Method::Get, Some("deployment-branch-policies")) => {
+            let Some(env) = state.environments.get(&name) else {
+                return not_found();
+            };
+            let policies: Vec<Value> = env
+                .branch_policies
+                .iter()
+                .map(|(id, pat)| json!({ "id": id, "name": pat }))
+                .collect();
+            reply(200, &json!({ "branch_policies": policies }))
+        }
+        (Method::Post, Some("deployment-branch-policies")) => {
+            if state.read_only {
+                return reply(403, &json!({ "message": "Must have admin rights" }));
+            }
+            if !state.environments.contains_key(&name) {
+                return not_found();
+            }
+            let pat = body
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            state.next += 1;
+            let id = state.next;
+            if let Some(env) = state.environments.get_mut(&name) {
+                env.branch_policies.push((id, pat.clone()));
+            }
+            reply(200, &json!({ "id": id, "name": pat }))
+        }
+        (Method::Delete, Some(rest)) if rest.starts_with("deployment-branch-policies/") => {
+            if state.read_only {
+                return reply(403, &json!({ "message": "Must have admin rights" }));
+            }
+            let Ok(target_id) = rest["deployment-branch-policies/".len()..].parse::<u64>() else {
+                return not_found();
+            };
+            let Some(env) = state.environments.get_mut(&name) else {
+                return not_found();
+            };
+            env.branch_policies.retain(|(id, _)| *id != target_id);
+            reply(204, &Value::Null)
+        }
+        _ => not_found(),
     }
 }
 

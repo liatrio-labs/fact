@@ -13,7 +13,7 @@ expression: out
   ok    main: a ruleset requires pull requests
   ok    push ruleset: not needed, no agent pushes with its own GitHub identity
   ok    .github/CODEOWNERS covers .millwright/agents and .github/workflows
-  ok    app millwright-factory (id 912345) is set and its key is stored
-        note: GitHub was not asked: MW_APP_PRIVATE_KEY is not in the environment
+  ok    GitHub App `millwright` is installed on acme/web
+  ok    GitHub environment `mw-agents` deploys from `main` only
 
 all checks passed.

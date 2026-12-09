@@ -49,25 +49,6 @@ pub(super) fn check_factory(factory: &FactoryFile) -> Vec<Diagnostic> {
             check_settings(source, settings, &prefix, &mut findings);
         }
     }
-    for identity in factory.section("identities") {
-        let Node::Map(settings) = &identity.value.value else {
-            continue;
-        };
-        let Some(Node::Map(existing)) = find(settings, "existing") else {
-            continue;
-        };
-        let prefix = format!("identities.{}.existing.", identity.key.value);
-        for entry in existing {
-            if matches!(entry.key.value.as_str(), "app-id" | "private-key") {
-                reference(
-                    source,
-                    &format!("{prefix}{}", entry.key.value),
-                    &entry.value,
-                    &mut findings,
-                );
-            }
-        }
-    }
     findings
 }
 
@@ -162,13 +143,6 @@ fn each_value(source: &Source, entries: &[Entry], label: &str, findings: &mut Ve
             findings,
         );
     }
-}
-
-fn find<'a>(entries: &'a [Entry], key: &str) -> Option<&'a Node> {
-    entries
-        .iter()
-        .find(|entry| entry.key.value == key)
-        .map(|entry| &entry.value.value)
 }
 
 fn range_of(source: &Source, value: &Spanned<Node>) -> Range<usize> {
@@ -281,7 +255,7 @@ fn check_name(source: &Source, label: &str, entry: &Entry, findings: &mut Vec<Di
                     range,
                 )
                 .note("GitHub Actions reserves this prefix for its own secrets and variables")
-                .help("choose a name that does not start with `GITHUB_`, such as `MW_APP_ID`"),
+                .help("choose a name that does not start with `GITHUB_`, such as `MW_API_KEY`"),
         );
     }
 }

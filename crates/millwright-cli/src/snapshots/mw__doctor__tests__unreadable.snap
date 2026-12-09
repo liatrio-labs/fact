@@ -17,7 +17,10 @@ expression: out
   ok    push ruleset: not needed, no agent pushes with its own GitHub identity
   warn  cannot read the CODEOWNERS file: GitHub answered 403: Resource not accessible by integration
         fix: run `mw doctor` with a credential that has the admin role on the repository
-  warn  the variable MW_APP_ID could not be read: GitHub API returned 403 on GET /repos/acme/web/actions/variables/MW_APP_ID: Resource not accessible by integration
-        fix: use a credential that can read the repository's Actions variables
+  warn  cannot verify whether GitHub App `millwright` is installed on acme/web
+        note: GitHub API returned 403 on GET /user/installations?per_page=100: Resource not accessible by integration
+        fix: install it at https://github.com/apps/millwright/installations/new if not already installed
+  warn  cannot read GitHub environment `mw-agents`
+        fix: use a credential that can read repository environments
 
-5 warnings, 0 failures.
+6 warnings, 0 failures.

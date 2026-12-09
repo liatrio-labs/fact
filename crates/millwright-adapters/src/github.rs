@@ -1090,6 +1090,195 @@ fn format_trace_line(
     }
 }
 
+/// Creates or updates a repository Actions variable.
+pub async fn set_variable(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    name: &str,
+    value: &str,
+) -> Result<(), GitHubError> {
+    let base = format!("/repos/{owner}/{repo}/actions/variables");
+    let body = serde_json::json!({ "name": name, "value": value }).to_string();
+    let existing = client
+        .request(Method::Get, &format!("{base}/{name}"), None)
+        .await;
+    match existing {
+        Ok(_) => {
+            client
+                .request(Method::Patch, &format!("{base}/{name}"), Some(body))
+                .await?;
+            Ok(())
+        }
+        Err(err) if err.status() == Some(404) => {
+            client.request(Method::Post, &base, Some(body)).await?;
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Observed state of a GitHub deployment environment (for example `mw-agents`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnvironmentState {
+    /// The environment does not exist yet.
+    Missing,
+    /// The environment exists and deploys strictly from `default_branch` only.
+    DefaultBranchOnly,
+    /// The environment exists, but its deployment branch policy does not restrict it strictly to
+    /// `default_branch`.
+    Unrestricted {
+        /// Human-readable description of the current policy.
+        current: String,
+    },
+    /// The credential cannot read environments or deployment branch policies.
+    Unreadable,
+}
+
+#[derive(Deserialize)]
+struct RawEnvironment {
+    #[serde(default)]
+    deployment_branch_policy: Option<RawBranchPolicyFlags>,
+}
+
+#[derive(Deserialize)]
+struct RawBranchPolicyFlags {
+    #[serde(default)]
+    protected_branches: bool,
+    #[serde(default)]
+    custom_branch_policies: bool,
+}
+
+#[derive(Deserialize)]
+struct RawBranchPoliciesPage {
+    #[serde(default)]
+    branch_policies: Vec<RawBranchPolicy>,
+}
+
+#[derive(Deserialize)]
+struct RawBranchPolicy {
+    id: u64,
+    name: String,
+    #[serde(rename = "type", default)]
+    kind: Option<String>,
+}
+
+/// Reads whether `environment` exists on `owner/repo` and restricts deployments strictly to
+/// `default_branch`.
+pub async fn read_environment(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    environment: &str,
+    default_branch: &str,
+) -> EnvironmentState {
+    let env_path = format!("/repos/{owner}/{repo}/environments/{environment}");
+    let env: RawEnvironment = match client.get_json(&env_path).await {
+        Ok(env) => env,
+        Err(err) if err.status() == Some(404) => return EnvironmentState::Missing,
+        Err(_) => return EnvironmentState::Unreadable,
+    };
+    let Some(flags) = env.deployment_branch_policy else {
+        return EnvironmentState::Unrestricted {
+            current: "all branches".to_owned(),
+        };
+    };
+    if flags.protected_branches || !flags.custom_branch_policies {
+        let current = if flags.protected_branches {
+            "protected branches".to_owned()
+        } else {
+            "all branches".to_owned()
+        };
+        return EnvironmentState::Unrestricted { current };
+    }
+    let policies_path = format!("{env_path}/deployment-branch-policies");
+    let page: RawBranchPoliciesPage = match client.get_json(&policies_path).await {
+        Ok(page) => page,
+        Err(_) => return EnvironmentState::Unreadable,
+    };
+    let matches_default_only = page.branch_policies.len() == 1
+        && page.branch_policies[0].name == default_branch
+        && page.branch_policies[0]
+            .kind
+            .as_deref()
+            .is_none_or(|kind| kind == "branch");
+    if matches_default_only {
+        EnvironmentState::DefaultBranchOnly
+    } else if page.branch_policies.is_empty() {
+        EnvironmentState::Unrestricted {
+            current: "custom policy with no branches".to_owned(),
+        }
+    } else {
+        let names: Vec<String> = page
+            .branch_policies
+            .into_iter()
+            .map(|policy| policy.name)
+            .collect();
+        EnvironmentState::Unrestricted {
+            current: format!("branches/tags: {}", names.join(", ")),
+        }
+    }
+}
+
+/// Creates or updates `environment` on `owner/repo` and sets its deployment branch policy so it
+/// deploys strictly from `default_branch` only.
+pub async fn ensure_default_branch_environment(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    environment: &str,
+    default_branch: &str,
+) -> Result<(), GitHubError> {
+    let env_path = format!("/repos/{owner}/{repo}/environments/{environment}");
+    let body = serde_json::json!({
+        "deployment_branch_policy": {
+            "protected_branches": false,
+            "custom_branch_policies": true
+        }
+    })
+    .to_string();
+    client.request(Method::Put, &env_path, Some(body)).await?;
+
+    let policies_path = format!("{env_path}/deployment-branch-policies");
+    let existing = match client
+        .get_json::<RawBranchPoliciesPage>(&policies_path)
+        .await
+    {
+        Ok(page) => page.branch_policies,
+        Err(err) if err.status() == Some(404) => Vec::new(),
+        Err(err) => return Err(err),
+    };
+
+    let mut has_default = false;
+    for policy in existing {
+        let is_default_branch = policy.name == default_branch
+            && policy.kind.as_deref().is_none_or(|kind| kind == "branch");
+        if is_default_branch && !has_default {
+            has_default = true;
+        } else {
+            client
+                .request(
+                    Method::Delete,
+                    &format!("{policies_path}/{}", policy.id),
+                    None,
+                )
+                .await?;
+        }
+    }
+
+    if !has_default {
+        let create_body = serde_json::json!({
+            "name": default_branch,
+            "type": "branch"
+        })
+        .to_string();
+        client
+            .request(Method::Post, &policies_path, Some(create_body))
+            .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

@@ -15,10 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use millwright_adapters::actions::{self, Comparison};
-use millwright_adapters::app::{self, AppState};
 use millwright_adapters::auth::resolve_github_token;
 use millwright_adapters::doctor::state::{Probe, can_create_pull_requests};
-use millwright_adapters::github::{GitHubClient, GitHubError, RepositoryInfo};
+use millwright_adapters::github::{
+    self, EnvironmentState, GitHubClient, GitHubError, RepositoryInfo,
+};
 use millwright_adapters::http::block_on;
 use millwright_adapters::plan::baseline;
 use millwright_adapters::plan::inventory::{self, Inventory};
@@ -58,33 +59,23 @@ const OFFLINE: u8 = 7;
 const CHANGES: u8 = 8;
 /// Exit code for a failure that is not covered above.
 const RUNTIME: u8 = 1;
-/// What the plan says about an app that it did not ask GitHub about.
-pub(crate) const UNVERIFIED_APP: &str = "  App not verified: GitHub is asked about the app only when MW_APP_PRIVATE_KEY holds its key (see `mw app show`).";
 
-/// The name of the environment variable that may hold the key of the app, as PEM or as the path
-/// of a PEM file. It is how a person lets `mw plan` and `mw app show` ask GitHub about an app:
-/// the key in the Actions secret cannot be read back.
-pub(crate) const APP_KEY_ENV: &str = "MW_APP_PRIVATE_KEY";
-
-/// What to read about the app, or `None` when the factory does not use one.
-pub(crate) fn app_check(shape: &FactoryShape, deps: &AuthDeps) -> Option<AppCheck> {
-    if shape.identity.kind != IdentityKind::GithubApp {
-        return None;
+/// The GitHub deployment environment this factory needs, if any.
+///
+/// Both the default `liatrio` identity (broker OIDC subject) and `claude-managed` stages require
+/// a repository environment restricted to deploy from the default branch only.
+pub(crate) fn environment_name(shape: &FactoryShape) -> Option<&str> {
+    if shape.identity.uses_broker() {
+        Some(&shape.identity.environment)
+    } else if shape.uses_managed_agents() {
+        Some(&shape.anthropic.environment)
+    } else {
+        None
     }
-    let key = deps.env.var(APP_KEY_ENV).and_then(|value| {
-        if value.contains("-----BEGIN") {
-            Some(value)
-        } else {
-            std::fs::read_to_string(value.trim()).ok()
-        }
-    });
-    let now = deps
-        .clock
-        .now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    Some(AppCheck { key, now })
 }
+
+/// What was read about the GitHub deployment environment.
+pub(crate) type EnvironmentCheck = EnvironmentState;
 
 /// What the plan says when the credential cannot read the names of the secrets.
 pub(crate) const UNCHECKED_SECRETS: &str =
@@ -315,12 +306,11 @@ impl Session<'_> {
             }
         };
         let read_started = Instant::now();
-        let app_check = app_check(self.shape, self.deps);
         let remote = read_remote(
             &client.client,
             self.repo,
             self.args.refresh_only,
-            app_check.as_ref(),
+            environment_name(self.shape),
             needs_pull_request_setting(self.shape),
             &self.shape.repos,
         );
@@ -645,7 +635,7 @@ pub(crate) fn client(
 
 /// What was read from GitHub.
 pub(crate) struct Remote {
-    default_branch: String,
+    pub(crate) default_branch: String,
     pub(crate) role: Option<millwright_adapters::github::RepoRole>,
     pub(crate) inventory: Option<Inventory>,
     pub(crate) labels: Vec<Label>,
@@ -653,13 +643,12 @@ pub(crate) struct Remote {
     /// The secret names the repository can use, or `None` when the credential cannot read them
     /// or the read was skipped.
     pub(crate) secrets: Option<Names>,
-    /// What was read about the factory GitHub App, or `None` when the factory does not use one
-    /// or the read was skipped.
-    pub(crate) app: Option<AppState>,
+    /// The deployment environment state (e.g. `mw-agents`), when the factory uses one.
+    pub(crate) environment: Option<(String, EnvironmentCheck)>,
     /// Whether Actions may create pull requests: read only in token-only mode when an agent
     /// opens one, and `None` when it was not read or the credential cannot read it.
     pub(crate) pull_request_setting: Option<bool>,
-    /// `owner/name`, for the texts of the app steps.
+    /// `owner/name`, for display messages.
     pub(crate) repository: String,
     /// What was read from each target repository, in the order of `repository.repos`.
     pub(crate) targets: Vec<actions::target::Target>,
@@ -667,18 +656,11 @@ pub(crate) struct Remote {
     pub(crate) managed: Option<managed::Read>,
 }
 
-/// What to read about the app: the key to ask GitHub with, when the person provided one, and
-/// the time to sign with.
-pub(crate) struct AppCheck {
-    pub(crate) key: Option<String>,
-    pub(crate) now: u64,
-}
-
 pub(crate) fn read_remote(
     client: &GitHubClient,
     repo: &RepoName,
     refresh_only: bool,
-    app_check: Option<&AppCheck>,
+    env_name: Option<&str>,
     read_pull_request_setting: bool,
     repos: &[String],
 ) -> Result<Remote, (Box<Diagnostic>, u8)> {
@@ -703,20 +685,18 @@ pub(crate) fn read_remote(
         } else {
             secrets::names(client, repo.owner(), repo.name()).await?
         };
-        let app = match (app_check, refresh_only) {
-            (Some(check), false) => Some(
-                app::read(
-                    client,
-                    (repo.owner(), repo.name()),
-                    secrets
-                        .as_ref()
-                        .map(|names| names.has(app::APP_KEY_SECRET, None)),
-                    check.key.as_deref(),
-                    check.now,
-                )
-                .await?,
-            ),
-            _ => None,
+        let environment = if let Some(name) = env_name {
+            let state = github::read_environment(
+                client,
+                repo.owner(),
+                repo.name(),
+                name,
+                &info.default_branch,
+            )
+            .await;
+            Some((name.to_owned(), state))
+        } else {
+            None
         };
         let pull_request_setting = if read_pull_request_setting && !refresh_only {
             match can_create_pull_requests(client, repo.owner(), repo.name()).await {
@@ -738,7 +718,7 @@ pub(crate) fn read_remote(
             labels,
             files,
             secrets,
-            app,
+            environment,
             pull_request_setting,
             repository: repo.to_string(),
             targets,
@@ -911,17 +891,8 @@ fn plan_of(
         plan.changes.extend(changes);
         plan.unchanged.extend(unchanged);
     }
-    if let Some(state) = &remote.app {
-        let identity = app::Identity {
-            name: shape.identity.name.clone(),
-            uses_app: shape.identity.kind == IdentityKind::GithubApp,
-            mw_manages_app: shape.identity.mw_manages_app(),
-            shared: shape.identity.shared,
-        };
-        let (changes, unchanged) =
-            app::compare(&identity, &shape.app_permissions, state, &remote.repository);
-        plan.changes.extend(changes);
-        plan.unchanged.extend(unchanged);
+    if let Some((env_name, check)) = &remote.environment {
+        compare_github_environment(env_name, check, &remote.default_branch, &mut plan);
     }
     let (changes, unchanged) =
         actions::compare_pull_request_setting(remote.pull_request_setting, &remote.repository);
@@ -939,6 +910,69 @@ fn plan_of(
         plan.retain_drift();
     }
     plan
+}
+
+fn compare_github_environment(
+    name: &str,
+    check: &EnvironmentCheck,
+    default_branch: &str,
+    plan: &mut Plan,
+) {
+    use millwright_adapters::plan::{Action, Address, Change, FieldChange, Reason};
+
+    let address = Address::new(managed::GITHUB, managed::ENVIRONMENT_KIND, name);
+    let wanted_policy = format!("{default_branch} only");
+    let why = vec![
+        "generated workflow jobs run in this environment; deployment is restricted to the default branch"
+            .to_owned(),
+    ];
+    match check {
+        EnvironmentState::DefaultBranchOnly => {
+            plan.unchanged.push(address);
+        }
+        EnvironmentState::Unrestricted { current } => plan.changes.push(Change {
+            address,
+            action: Action::Update,
+            reason: Reason::Drift,
+            fields: vec![FieldChange {
+                path: "deployment_branch_policy".to_owned(),
+                before: Some(current.clone()),
+                after: Some(wanted_policy),
+            }],
+            why,
+            help: Vec::new(),
+        }),
+        EnvironmentState::Missing => plan.changes.push(Change {
+            address,
+            action: Action::Create,
+            reason: Reason::Config,
+            fields: vec![
+                FieldChange {
+                    path: "name".to_owned(),
+                    before: None,
+                    after: Some(name.to_owned()),
+                },
+                FieldChange {
+                    path: "deployment_branch_policy".to_owned(),
+                    before: None,
+                    after: Some(wanted_policy),
+                },
+            ],
+            why,
+            help: Vec::new(),
+        }),
+        EnvironmentState::Unreadable => plan.changes.push(Change {
+            address,
+            action: Action::Blocked,
+            reason: Reason::Blocked,
+            fields: Vec::new(),
+            why,
+            help: vec![
+                "the credential cannot read the repository's environments".to_owned(),
+                "apply with a credential that administers the repository".to_owned(),
+            ],
+        }),
+    }
 }
 
 /// Whether the plan must know the "create pull requests" setting: a factory that acts with the

@@ -370,8 +370,8 @@ fn json_output_is_one_document_with_a_schema() {
     let document: serde_json::Value = serde_json::from_str(&run.out).expect("stdout is JSON");
     assert_eq!(document["schema"], "mw.apply/v1");
     assert_eq!(document["repository"], "acme/web");
-    assert_eq!(document["steps"].as_array().map(Vec::len), Some(11));
-    assert_eq!(document["summary"]["done"], 11);
+    assert_eq!(document["steps"].as_array().map(Vec::len), Some(12));
+    assert_eq!(document["summary"]["done"], 12);
 }
 
 fn workflow_names(directory: &str) -> Vec<String> {

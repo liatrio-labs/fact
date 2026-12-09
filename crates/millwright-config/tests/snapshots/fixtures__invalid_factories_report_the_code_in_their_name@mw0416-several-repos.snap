@@ -9,5 +9,5 @@ error[MW0416]: `repository.repos` lists several repositories, and token-only mod
   |   ^^^^^
   |
   = note: the job's own `GITHUB_TOKEN` reads and writes only the repository that runs it, so the forwarding jobs cannot reach the home repository or the other targets
-  = help: list one repository, or set `identities.github.kind: github-app`
+  = help: list one repository, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`

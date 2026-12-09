@@ -316,18 +316,6 @@ fn the_include_check_finds_a_file_outside_the_crate() {
 }
 
 #[test]
-fn the_page_in_the_adapters_crate_is_the_page_of_the_site() {
-    let site = fs::read(root().join("site/app/index.html")).expect("the site page");
-    let packaged = fs::read(crate_dir("millwright-adapters").join("assets/app/index.html"))
-        .expect("the packaged page");
-    assert!(
-        site == packaged,
-        "crates/millwright-adapters/assets/app/index.html must be a byte-for-byte copy of \
-         site/app/index.html; copy the site page over it"
-    );
-}
-
-#[test]
 fn each_tarball_holds_the_license_the_sources_and_nothing_secret() {
     for name in PUBLISH_SET {
         let files = packaged_files(name);
@@ -349,10 +337,5 @@ fn each_tarball_holds_the_license_the_sources_and_nothing_secret() {
     assert!(
         cli.iter().any(|file| file == "README.md"),
         "the cli ships its README"
-    );
-    let adapters = packaged_files("millwright-adapters");
-    assert!(
-        adapters.iter().any(|file| file == "assets/app/index.html"),
-        "the adapters tarball must hold the app page"
     );
 }

@@ -118,18 +118,23 @@ mw needs credentials for each system in the factory for `plan`, `apply`, `status
 
 ## GitHub adapter: the factory GitHub App
 
-This section applies to the first-release GitHub adapters (`github-issues`, `github`, `github-actions`). They share one GitHub App, configured under `identities.github` with `kind: github-app`. The app is either created for the factory (default) or a [shared org-wide app](#shared-org-wide-app). A reduced [token-only mode](#token-only-mode) needs no app.
+This section applies to the first-release GitHub adapters (`github-issues`, `github`, `github-actions`). By default (`identities.github.mode: liatrio`, or omitted), every factory uses the Liatrio-hosted public GitHub App `millwright` paired with a stateless OIDC token broker (`https://broker.millwright.liatr.io`), storing **no GitHub App private key or secret in the repository**. Full design, threat model, and self-hosting instructions live in [0010: GitHub Identity Broker](0010-github-identity-broker.md). A reduced [token-only mode](#token-only-mode) needs no app.
 
-### Why a GitHub App
+### Why a GitHub App + OIDC broker
 
 1. **Chaining.** Events caused by the workflow's `GITHUB_TOKEN` do not start new workflow runs (except `workflow_dispatch` and `repository_dispatch`; see [GitHub's docs](https://docs.github.com/en/actions/concepts/security/github_token)). millwright advances a task by changing its stage label, and that label change must start the next stage's workflow. A GitHub App installation token does trigger workflows.
-2. **Attribution.** Writes show as `acme-web-factory[bot]`, not `github-actions[bot]` and not a person.
-3. **Least privilege.** Installation tokens are short-lived (one hour), can be narrowed per request to a subset of the app's permissions and to one repository, and never belong to a person. A personal access token has none of these properties.
-4. **Bot gates.** claude-code-action refuses bot actors unless listed in `allowed_bots`. A dedicated app gives mw one exact name to list.
+2. **Attribution.** Writes show as `millwright[bot]` (or `<app>[bot]` for a self-hosted broker), not `github-actions[bot]` and not a person.
+3. **Zero private keys in repositories.** The app's private key never leaves GCP Cloud KMS on the broker. Generated workflows hold `permissions: { attestations: read, contents: read, id-token: write }`, run in the `mw-agents` environment (configured by `mw apply` to deploy from the default branch only), and call `mw run token` (or `mw run token --read-only` in `agent` jobs) to exchange their GitHub Actions OIDC JWT for a 1-hour installation token scoped to that single repository.
+4. **Bot gates.** claude-code-action refuses bot actors unless listed in `allowed_bots`. The app gives mw one exact name to list (`millwright[bot]`).
 
 The app has **no webhook** (`hook_attributes.active: false`).
 
-Teams that cannot create or install an app can use [token-only mode](#token-only-mode), with the losses listed there.
+Teams that cannot install an app can use [token-only mode](#token-only-mode), with the losses listed there. Teams that prefer to hold the GitHub App key in their own cloud can self-host `crates/millwright-broker` using `infra/broker/` and set `identities.github.broker-url` and `identities.github.app` ([0010](0010-github-identity-broker.md#self-hosting)).
+
+### Setup
+
+1. Install the `millwright` GitHub App on your repository at `https://github.com/apps/millwright/installations/new`. `mw init`, `mw plan`, and `mw doctor` check whether the app is installed and print the install URL if it is not.
+2. Run `mw apply`. It creates (or reconciles) the `mw-agents` GitHub environment with a custom deployment branch policy allowing only the repository's default branch, and writes workflows that call `mw run token`.
 
 ### Permissions
 
@@ -138,59 +143,12 @@ Teams that cannot create or install an app can use [token-only mode](#token-only
 | `metadata` | read | Always (GitHub requires it). |
 | `issues` | write | `project-tool: github-issues`: stage labels, state comment, handoffs. |
 | `pull_requests` | write | Any stage is pull-request-scoped or opens pull requests. |
-| `contents` | write | A stage creates branches (Cursor `branch.control`) or mw opens pull requests from pushed branches. Otherwise `read`. |
-| `actions` | read | A stage uses the `ci-logs` context or the `ci-green` check. |
+| `contents` | write | A stage creates branches or mw opens pull requests from pushed branches. Otherwise `read`. |
 | `checks` | read | `ci-green` check, or `check_suite` triggers. |
-| `actions` | write | Only in the factory repository layout with `events.forward: true`, and only on the home repository: forwarding jobs in the targets dispatch `mw-signal.yml` there. The token minted for forwarding holds nothing else. |
-| `organization_projects` | write | Only with `stage-marker: project-field` or a `set-status` hook. |
 | `workflows` | — | **Never.** A push with a factory-app token that touches `.github/workflows/` fails, which is the intent. This covers only tokens mw mints (mw itself, claude-code-action). Agents that push with their own vendor integration (Cursor, Claude cloud tasks) are not bound by it; see [0007](0007-security.md#workflow-files-and-vendor-identities). |
 | `secrets`, `administration` | — | **Never.** Secrets are written by the person running `mw apply`, with their own credentials. |
 
-At run time each stage mints a token with only what that stage needs. The plan stage gets `issues: write` and `contents: read`; the code stage gets `contents: write` too; the review stage gets `pull_requests: write` and `contents: read`. The app holds the union; each token holds a subset.
-
-The token of the outputs step holds only what the declared output kinds need, plus `metadata: read`. `comment` and `add-labels` need `issues: write`. `open-pr` needs `contents: write` and `pull_requests: write`. `review` needs `pull_requests: write`. The adapter code maps the needs to a permission set (`outputs_permissions`). It refuses any other scope, such as `administration`, `workflows`, `secrets`, or `actions`. It mints the token for one repository (`mint_outputs_token`) and compares the permissions that GitHub reports with the request. It fails with an error when the token holds more than the request. The outputs step builds its grant from the permissions in the minted token, so a write that the token cannot make is rejected before the request. The test fake of GitHub also enforces the grant on each request, so a write outside the grant fails at the code host with `403`, and a read of another repository fails with `404`.
-
-### Creating the app: manifest flow
-
-Built in slice 20: `mw app create` runs this flow, and `mw plan` and `mw apply` report a missing app as a blocked step that names `mw app create`; they do not create it. The static page is `site/app/index.html`. `mw` embeds a copy at `crates/millwright-adapters/assets/app/index.html`, because a published crate cannot read a file outside its directory; a test keeps the two byte-identical. Publishing `site/` to GitHub Pages and a recorded run against a real GitHub App are not part of this slice, because they need a real app. The tests use a fake of GitHub that checks the JWT that mw signs with the key it was given.
-
-`mw apply` (or `mw app create`) uses GitHub's [app manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
-
-1. mw builds the manifest: name (`identities.github.name`, at most 34 characters), `url` (the repository), `hook_attributes: { active: false }`, `default_permissions` (computed), `default_events: []`, `public: false`, and `redirect_url` pointing at a one-shot local server on `127.0.0.1:<random port>`.
-2. mw starts that local server and opens the browser to a local page that auto-submits the manifest form to `https://github.com/settings/apps/new` (user-owned) or `https://github.com/organizations/<org>/settings/apps/new` (org-owned), with a random `state` value.
-3. The person reviews and confirms in GitHub. GitHub redirects to the local server with `code` and `state`. mw checks `state`.
-4. mw exchanges the code: `POST /app-manifests/{code}/conversions`. The response contains the app id, slug, private key (PEM), client id, and client secret. GitHub requires all three steps within one hour.
-5. mw immediately stores:
-   - `MW_APP_ID` as an Actions **variable** (not secret; it is not sensitive and must be readable in `vars`).
-   - `MW_APP_PRIVATE_KEY` as an Actions **secret**.
-   - The client secret and webhook secret are discarded. mw does not use them.
-6. The private key exists only in mw's memory. It is never written to disk unless the person passes `--save-key <path>`, which writes it with `0600` permissions and prints a warning.
-7. mw opens `https://github.com/apps/<slug>/installations/new` and polls `GET /repos/{owner}/{repo}/installation` (authenticated as the app with a JWT) until the installation appears, with a visible wait line and Ctrl-C to stop (apply resumes there).
-
-Headless (no local browser, for example over SSH): `mw app create --headless`, or automatic when mw finds no browser. The manifest must reach GitHub as a form `POST`, which a plain link cannot do, so:
-
-1. mw prints one URL to open in a browser on any machine. It points to a static page in the millwright repository's GitHub Pages site, and carries the manifest, the owner, and the `state` value in the URL fragment (after `#`). Browsers never send the fragment to the server, so the page's host never sees the manifest. The page's script builds the form and submits it to GitHub.
-2. The manifest's `redirect_url` is the same static page, which shows the `code` and `state` GitHub returned, with a copy button.
-3. The person pastes the code (or the whole URL) back into mw. mw checks `state` and continues at step 4 above.
-
-The page has no backend and stores nothing. For machines that cannot reach the Pages site, `--html <path>` writes the same page as a local file to open in any browser. The code is single-use and expires one hour after GitHub issues it.
-
-Using an existing app: `identities.github.existing` skips creation. `apply` checks that the app id variable and key secret exist, that a JWT signed with the key is accepted, that the app is installed on the repository, and that its permissions cover the computed set. Missing permissions are shown as a planned change the person makes in the app settings.
-
-### Shared org-wide app
-
-One app per factory is the default. mw also supports one factory app shared by many repositories in an organization, which reduces app sprawl and puts the app under a platform team's control.
-
-- An organization owner creates it once with `mw app create --shared --org acme`. Its permissions are the set the platform team allows factories to use (by default, every permission in the table above), because GitHub sets permissions per app, not per installation. The key goes into an organization secret shared with selected repositories only.
-- A factory uses it with `existing` plus `shared: true` in `identities.github`. mw records it as `referenced`: it never changes its permissions, never rotates or deletes its key, and never writes its secrets. `mw plan` shows a missing permission or a missing installation on one of the factory's repositories as a `manual` step for the app's owner.
-- Least privilege still holds per job: every token is minted for one repository and only the permissions that job needs.
-- The trade-off: one key can mint tokens for every repository the app is installed on. A leaked key affects all of them, so rotation is the platform team's job and `mw doctor` reports the key's age. A per-factory app keeps the blast radius to one factory.
-- The platform team can govern every factory on the shared app with an org policy, which acts as a floor that factories can only tighten ([0008](0008-guardrails.md#the-policy-is-a-floor)).
-- Bot gates name the shared bot (for example `acme-factory[bot]` in `allowed_bots`). Writes from every factory in the organization show as that one bot; the state comment and pull request bodies name the factory.
-
-### Key rotation
-
-`mw app rotate-key` opens the app settings page to generate a new key (GitHub has no API for app private key creation), accepts the downloaded PEM path or stdin, verifies it by signing a JWT, writes the new secret, then reminds the person to delete the old key in the browser. The command checks that no workflow run is in progress first, or warns.
+In `agent` jobs, `mw run token --read-only` requests a read-only installation token (`contents: read`, `issues: read`, `pull_requests: read`, `checks: read`, `metadata: read`). In `prepare`, `finish`, `signal`, `forward`, and `reconcile` jobs, `mw run token` requests the repository-scoped installation token and writes it to a `0600` file (`MW_TOKEN_FILE=${{ runner.temp }}/mw-token`) after emitting `::add-mask::`; no token ever passes through a step output (`$GITHUB_OUTPUT`). The outputs step validates every write against the declared `outputs` grant (`Grant::from_permissions`) before making any API call.
 
 ### Actions secrets
 

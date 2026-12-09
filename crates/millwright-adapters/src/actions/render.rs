@@ -2,18 +2,17 @@
 //! refuses anything that could change what a workflow does, so that an agent id or a label
 //! prefix cannot add a step or an expression.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::pins;
 use super::{Error, FactorySpec, Job, JobKind, Provider, Stage, Workflow, text_digest};
-use crate::managed;
+use crate::{broker, managed};
 
-const APP_ID: &str = "MW_APP_ID";
-const APP_KEY: &str = "MW_APP_PRIVATE_KEY";
 const PREPARE_MINUTES: u32 = 5;
 const FINISH_MINUTES: u32 = 10;
 const AGENT_EXTRA_MINUTES: u32 = 5;
+const TOKEN_FILE_EXPR: &str = "${{ runner.temp }}/mw-token";
 
 /// A string that is safe to put into a workflow.
 struct Value<'a>(&'a str);
@@ -109,6 +108,32 @@ fn runs_on(runner: &[String]) -> Result<String, Error> {
     })
 }
 
+/// Validated broker settings emitted into every broker-authenticated job.
+struct BrokerEnv {
+    environment: String,
+    broker_url: String,
+    broker_audience: Option<String>,
+}
+
+fn broker_env(spec: &FactorySpec) -> Result<BrokerEnv, Error> {
+    let environment = Value(&spec.agent_environment).scalar("the agent environment")?;
+    let broker_url = if spec.job_token {
+        String::new()
+    } else {
+        Value(&spec.broker_url).scalar("the broker URL")?
+    };
+    let broker_audience = if spec.job_token || spec.broker_audience == spec.broker_url {
+        None
+    } else {
+        Some(Value(&spec.broker_audience).scalar("the broker audience")?)
+    };
+    Ok(BrokerEnv {
+        environment,
+        broker_url,
+        broker_audience,
+    })
+}
+
 fn header(lines: &mut String, factory: &str, fields: &str, source: &str, digest: &str, how: &str) {
     let _ = writeln!(
         lines,
@@ -124,9 +149,9 @@ fn app_env(lines: &mut String, indent: &str, spec: &FactorySpec) {
     app_env_with(lines, indent, spec, &BTreeSet::new(), &BTreeSet::new());
 }
 
-/// The environment of a step that talks to GitHub as the factory, and any secrets it adds. The
-/// factory is the app, or in token-only mode the job's own token, which `mw` reads as
-/// `GH_TOKEN`.
+/// The environment of a step that talks to GitHub as the factory, and any secrets it adds.
+/// In `liatrio` mode, `mw` reads the broker token from `MW_TOKEN_FILE`; in token-only mode it
+/// reads `GH_TOKEN`.
 fn app_env_with(
     lines: &mut String,
     indent: &str,
@@ -149,14 +174,49 @@ fn credential_lines(lines: &mut String, indent: &str, spec: &FactorySpec) {
     if spec.job_token {
         let _ = writeln!(lines, "{indent}GH_TOKEN: ${{{{ github.token }}}}");
     } else {
-        let _ = writeln!(lines, "{indent}{APP_ID}: ${{{{ vars.{APP_ID} }}}}");
-        let _ = writeln!(lines, "{indent}{APP_KEY}: ${{{{ secrets.{APP_KEY} }}}}");
+        let _ = writeln!(
+            lines,
+            "{indent}{}: {TOKEN_FILE_EXPR}",
+            broker::TOKEN_FILE_ENV
+        );
     }
 }
 
 fn setup(lines: &mut String, spec: &FactorySpec) {
     let _ = writeln!(lines, "      - uses: {}", pins::SETUP.uses());
     let _ = writeln!(lines, "        with: {{ version: {} }}", spec.mw_version);
+}
+
+/// Emits the broker OIDC token exchange step in `liatrio` mode (no-op in token-only mode).
+fn token_step(lines: &mut String, spec: &FactorySpec, broker: &BrokerEnv, read_only: bool) {
+    if spec.job_token {
+        return;
+    }
+    lines.push_str("      - name: Get millwright token\n");
+    if read_only {
+        lines.push_str("        run: mw run token --read-only\n");
+    } else {
+        lines.push_str("        run: mw run token\n");
+    }
+    lines.push_str("        env:\n");
+    let _ = writeln!(
+        lines,
+        "          {}: {}",
+        broker::BROKER_URL_ENV,
+        broker.broker_url
+    );
+    if let Some(audience) = &broker.broker_audience {
+        let _ = writeln!(
+            lines,
+            "          {}: {audience}",
+            broker::BROKER_AUDIENCE_ENV
+        );
+    }
+    let _ = writeln!(
+        lines,
+        "          {}: {TOKEN_FILE_EXPR}",
+        broker::TOKEN_FILE_ENV
+    );
 }
 
 fn job(spec: &FactorySpec, id: &str, kind: JobKind, stage: Option<&Stage>) -> Job {
@@ -188,6 +248,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     let factory = Value(&spec.name).name("the factory name")?;
     let runner = runs_on(&spec.runner)?;
     let directory = Value(&spec.directory).checked("the factory directory")?;
+    let broker = broker_env(spec)?;
     let mut text = String::new();
     header(
         &mut text,
@@ -215,6 +276,9 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     let handle = job(spec, "handle", JobKind::Handle, None);
     text.push_str("permissions: {}\n\njobs:\n  resolve:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
     let _ = writeln!(
         text,
         "    timeout-minutes: 5\n    permissions: {}",
@@ -222,6 +286,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     );
     text.push_str("    outputs:\n      item: ${{ steps.r.outputs.item }}\n    steps:\n");
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     text.push_str("      - id: r\n        run: mw run signal --resolve\n");
     app_env(&mut text, "        ", spec);
     text.push_str("  handle:\n    needs: resolve\n");
@@ -232,12 +297,16 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
     );
     text.push_str("      cancel-in-progress: false\n");
     let _ = writeln!(text, "    runs-on: {runner}");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
     let _ = writeln!(
         text,
         "    timeout-minutes: 10\n    permissions: {}\n    steps:",
         permissions(&handle)
     );
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     text.push_str("      - run: mw run signal --item \"$MW_ITEM\"\n");
     text.push_str("        env:\n          MW_ITEM: ${{ needs.resolve.outputs.item }}\n");
     credential_lines(&mut text, "          ", spec);
@@ -255,6 +324,7 @@ pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error>
     let factory = Value(&spec.name).name("the factory name")?;
     let runner = runs_on(&spec.runner)?;
     let directory = Value(&spec.directory).checked("the factory directory")?;
+    let broker = broker_env(spec)?;
     let home = Value(home).checked("the home repository")?;
     let slash = home.split_once('/');
     let valid = slash.is_some_and(|(owner, name)| {
@@ -272,6 +342,7 @@ pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error>
             value: home,
         });
     }
+    let forward_job = job(spec, "forward", JobKind::Forward, None);
     let mut text = String::new();
     header(
         &mut text,
@@ -300,19 +371,23 @@ pub(super) fn forward(spec: &FactorySpec, home: &str) -> Result<Workflow, Error>
     );
     text.push_str("      startsWith(github.event.pull_request.head.ref, 'mw/')\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    text.push_str("    timeout-minutes: 5\n    permissions: {}\n    steps:\n");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
+    let _ = writeln!(
+        text,
+        "    timeout-minutes: 5\n    permissions: {}\n    steps:",
+        permissions(&forward_job)
+    );
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     let _ = writeln!(text, "      - run: mw run forward --home {home}");
     app_env(&mut text, "        ", spec);
     Ok(Workflow {
         name: "mw-forward".to_owned(),
         path: ".github/workflows/mw-forward.yml".to_owned(),
         text,
-        jobs: vec![Job {
-            id: "forward".to_owned(),
-            kind: JobKind::Forward,
-            token: BTreeMap::new(),
-        }],
+        jobs: vec![forward_job],
     })
 }
 
@@ -378,6 +453,7 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     let runner = runs_on(&spec.runner)?;
     let (cron, note) = schedule(minutes);
     let directory = Value(&spec.directory).checked("the factory directory")?;
+    let broker = broker_env(spec)?;
     let mut text = String::new();
     header(
         &mut text,
@@ -393,6 +469,9 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
     let _ = writeln!(text, "  group: mw-{factory}-reconcile");
     text.push_str("  cancel-in-progress: false\n\njobs:\n  reconcile:\n");
     let _ = writeln!(text, "    runs-on: {runner}");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
     let reconcile = job(spec, "reconcile", JobKind::Reconcile, None);
     let _ = writeln!(
         text,
@@ -400,6 +479,7 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
         permissions(&reconcile)
     );
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     text.push_str("      - run: mw reconcile\n");
     app_env(&mut text, "        ", spec);
     Ok(Some(Workflow {
@@ -456,6 +536,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let id = Value(&stage.id).name("an agent id")?;
     let source = Value(&stage.source).checked("an agent file path")?;
     let runner = runs_on(&spec.runner)?;
+    let broker = broker_env(spec)?;
     let secrets = secret_names(&stage.secrets)?;
     let prepare_secrets = secret_names(&stage.prepare_secrets)?;
     let finish_secrets = secret_names(&stage.finish_secrets)?;
@@ -490,10 +571,14 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let finish = job(spec, "finish", JobKind::Finish, Some(stage));
     let _ = writeln!(text, "  prepare:\n    if: {}", yaml_if(&condition));
     let _ = writeln!(text, "    runs-on: {runner}");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
     let _ = writeln!(text, "    timeout-minutes: {PREPARE_MINUTES}");
     let _ = writeln!(text, "    permissions: {}", permissions(&prepare));
     text.push_str("    outputs:\n      next: ${{ steps.mw.outputs.next }}\n    steps:\n");
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     let _ = writeln!(
         text,
         "      - id: mw\n        run: mw run stage {id} --phase prepare"
@@ -506,19 +591,21 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         &prepare_variables,
     );
 
-    let environment = Value(&spec.agent_environment).scalar("the agent environment")?;
     let place = AgentJob {
         id: &id,
         runner: &runner,
         secrets: &secrets,
         job: &agent,
-        environment: &environment,
+        broker: &broker,
     };
     agent_job(&mut text, spec, stage, &place);
 
     text.push_str("\n  finish:\n    needs: [prepare, agent]\n");
     text.push_str("    if: always() && needs.prepare.outputs.next != ''\n");
     let _ = writeln!(text, "    runs-on: {runner}");
+    if !spec.job_token {
+        let _ = writeln!(text, "    environment: {}", broker.environment);
+    }
     let _ = writeln!(text, "    timeout-minutes: {FINISH_MINUTES}");
     let _ = writeln!(
         text,
@@ -526,6 +613,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         permissions(&finish)
     );
     setup(&mut text, spec);
+    token_step(&mut text, spec, &broker, false);
     let _ = writeln!(text, "      - uses: {}", pins::DOWNLOAD_ARTIFACT.uses());
     text.push_str("        with: { name: mw-result, path: .mw/result/ }\n");
     text.push_str("        continue-on-error: true\n");
@@ -560,7 +648,7 @@ struct AgentJob<'a> {
     runner: &'a str,
     secrets: &'a BTreeSet<String>,
     job: &'a Job,
-    environment: &'a str,
+    broker: &'a BrokerEnv,
 }
 
 fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &AgentJob<'_>) {
@@ -569,17 +657,18 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
         runner,
         secrets,
         job,
-        environment,
+        broker,
     } = place;
     let timeout = timeout_of(stage.timeout_minutes);
     let managed = stage.provider == Provider::ClaudeManaged;
     text.push_str("\n  agent:\n    needs: prepare\n");
     text.push_str("    if: needs.prepare.outputs.next == 'agent'\n");
     let _ = writeln!(text, "    runs-on: {runner}");
-    if managed {
+    if !spec.job_token || managed {
         let _ = writeln!(
             text,
-            "    environment: {environment}                   # the OIDC subject names it"
+            "    environment: {}                   # the OIDC subject names it",
+            broker.environment
         );
     }
     let _ = writeln!(
@@ -591,6 +680,7 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
     let _ = writeln!(text, "      - uses: {}", pins::CHECKOUT.uses());
     text.push_str("        with: { persist-credentials: false }\n");
     setup(text, spec);
+    token_step(text, spec, broker, true);
     let _ = writeln!(
         text,
         "      - id: mw\n        run: mw run stage {id} --phase agent"
@@ -623,7 +713,7 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
         );
     }
     if stage.provider == Provider::ClaudeCodeAction {
-        claude_step(text, spec, stage, timeout);
+        claude_step(text, stage, timeout);
     }
     text.push_str("      - if: always()\n");
     let _ = writeln!(text, "        run: mw run stage {id} --phase collect");
@@ -655,38 +745,7 @@ fn claude_inputs(stage: &Stage) -> Vec<(&'static str, String)> {
     inputs
 }
 
-/// Mints the agent step's token from the factory app with the same read-only permissions as
-/// `mw run stage --phase agent`. The action masks the token and revokes it when the job ends.
-fn agent_token_step(text: &mut String, stage: &Stage) {
-    text.push_str("      - id: agent-token\n");
-    let _ = writeln!(
-        text,
-        "        uses: {}",
-        pins::CREATE_GITHUB_APP_TOKEN.uses()
-    );
-    text.push_str("        with:\n");
-    let _ = writeln!(text, "          app-id: ${{{{ vars.{APP_ID} }}}}");
-    let _ = writeln!(text, "          private-key: ${{{{ secrets.{APP_KEY} }}}}");
-    text.push_str("          permission-contents: read\n");
-    text.push_str("          permission-issues: read\n");
-    text.push_str("          permission-pull-requests: read\n");
-    for scope in stage
-        .agent
-        .iter()
-        .filter_map(|pair| pair.strip_suffix(":read"))
-    {
-        let _ = writeln!(
-            text,
-            "          permission-{}: read",
-            scope.replace('_', "-")
-        );
-    }
-}
-
-fn claude_step(text: &mut String, spec: &FactorySpec, stage: &Stage, timeout: u32) {
-    if !spec.job_token {
-        agent_token_step(text, stage);
-    }
+fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
     text.push_str("      - id: agent\n");
     let _ = writeln!(text, "        uses: {}", pins::CLAUDE_CODE_ACTION.uses());
     let _ = writeln!(
@@ -695,15 +754,7 @@ fn claude_step(text: &mut String, spec: &FactorySpec, stage: &Stage, timeout: u3
     );
     text.push_str("        with:\n");
     text.push_str("          prompt: ${{ steps.mw.outputs.prompt }}\n");
-    if spec.job_token {
-        text.push_str(
-            "          github_token: ${{ github.token }}   # this job's read-only token\n",
-        );
-    } else {
-        text.push_str(
-            "          github_token: ${{ steps.agent-token.outputs.token }}   # read-only installation token\n",
-        );
-    }
+    text.push_str("          github_token: ${{ github.token }}   # this job's read-only token\n");
     text.push_str("          allowed_bots: ${{ steps.mw.outputs.allowed_bots }}\n");
     text.push_str("          claude_args: ${{ steps.mw.outputs.claude_args }}\n");
     for (input, name) in claude_inputs(stage) {
@@ -722,13 +773,12 @@ pub(super) fn factory_digest(parts: &[(&str, &str)]) -> String {
 
 /// A pin that a workflow uses, for tests.
 #[cfg(test)]
-pub(super) fn pins_used() -> [pins::Pin; 6] {
+pub(super) fn pins_used() -> [pins::Pin; 5] {
     [
         pins::CHECKOUT,
         pins::UPLOAD_ARTIFACT,
         pins::DOWNLOAD_ARTIFACT,
         pins::CLAUDE_CODE_ACTION,
-        pins::CREATE_GITHUB_APP_TOKEN,
         pins::SETUP,
     ]
 }

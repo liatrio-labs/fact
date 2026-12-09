@@ -104,7 +104,7 @@ acme-web · 3 agents · .millwright/agents/
             (task done)
 ```
 
-With the GitHub adapters, the factory identity is a GitHub App, stage markers are labels, and the event source runs generated workflows:
+With the GitHub adapters, the factory authenticates through the Liatrio-hosted `millwright` GitHub App via GitHub Actions OIDC (no private key or GitHub secret required), stage markers are labels, and the event source runs generated workflows:
 
 ```text
 $ mw plan
@@ -121,14 +121,12 @@ Authority (new factory: what each agent may write and spend)
 mw will make these changes to acme/web:
 
   GitHub App
-  + create   app acme-web-factory
-               permissions  contents:write  issues:write  pull_requests:write
-                            organization_projects:write  metadata:read
-  + install  app acme-web-factory on acme/web            (opens your browser)
+  - manual   install `millwright` on acme/web           https://github.com/apps/millwright/installations/new
+
+  GitHub environment
+  + create   environment mw-agents                      deploy from main only
 
   Variables and secrets
-  + create   variable MW_APP_ID                          (from app creation)
-  + create   secret   MW_APP_PRIVATE_KEY                 (from app creation, never shown)
   ! missing  secret   MW_ANTHROPIC_API_KEY               set it: mw secrets set MW_ANTHROPIC_API_KEY
 
   Labels
@@ -145,7 +143,7 @@ mw will make these changes to acme/web:
   Checks (not changed by mw)
   !! main has no rule that requires pull requests. see: mw explain MW-S009
 
-Plan: 20 to create, 0 to change, 0 to delete.
+Plan: 18 to create, 0 to change, 0 to delete.
 Blocked: 1 missing secret. `mw apply` stops before the steps that need it.
 
 Next: mw secrets set MW_ANTHROPIC_API_KEY && mw apply
@@ -217,7 +215,7 @@ Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub
 | `mw auth login\|status\|logout <system>` | Local credentials. For GitHub, a device-flow login with millwright's OAuth client id; `gh` is not required. |
 | `mw secrets list\|set\|check` | Manage the secrets that agent files reference. Values never touch disk. |
 | `mw explain <code>` | Long explanation of an error or lint code, for example `mw explain MW0402`. |
-| `mw run stage\|signal` | Run one phase of one stage, or route one event. Called by the generated jobs, not by hand. |
+| `mw run stage\|signal\|forward\|token` | Run one phase of one stage, route an event, or exchange GitHub Actions OIDC for a broker token. Called by the generated jobs, not by hand. |
 | `mw reconcile` | Timeouts, cooldowns, stuck tasks, and provider polling. Called by the scheduled job. |
 | `mw audit --org <owner>` | Later (after v0.1). Report factories across an organization that break the org policy. |
 
@@ -233,10 +231,11 @@ All commands support `--json`, honour `NO_COLOR`, and never prompt without a TTY
 | [0003 CLI UX](docs/specs/0003-cli-ux.md) | Commands, output, errors, exit codes |
 | [0004 Providers](docs/specs/0004-providers.md) | Capability contract, adapter traits; GitHub, Cursor, Claude adapters |
 | [0005 State and reconcile](docs/specs/0005-state-and-reconcile.md) | State in your systems, ownership, drift, task and stage state machines |
-| [0006 Identity and secrets](docs/specs/0006-identity-and-secrets.md) | Factory identities, secret references; the GitHub App |
+| [0006 Identity and secrets](docs/specs/0006-identity-and-secrets.md) | Factory identities, secret references; the GitHub App and OIDC broker |
 | [0007 Security](docs/specs/0007-security.md) | Per-agent lint, safe outputs, least privilege, prompt injection |
 | [0008 Guardrails](docs/specs/0008-guardrails.md) | Org policy as code for platform teams, plus audit |
 | [0009 Testing and evals](docs/specs/0009-testing-and-evals.md) | Test layers, conformance suite, evals, CI cadence |
+| [0010 GitHub Identity Broker](docs/specs/0010-github-identity-broker.md) | OIDC token broker for the `millwright` GitHub App, threat model, and Cloud Run deployment |
 | [Prior art](docs/prior-art.md) | What exists and what we borrow |
 | [Roadmap](docs/roadmap.md) | v0.1 slices with their tests, what comes next, decided and open questions |
 

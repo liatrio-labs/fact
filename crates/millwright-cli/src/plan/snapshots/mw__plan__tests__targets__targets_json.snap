@@ -725,6 +725,27 @@ expression: versionless(&out)
       "why": [
         ".github/workflows/mw-forward.yml"
       ]
+    },
+    {
+      "action": "create",
+      "address": "github.environment.mw-agents",
+      "fields": [
+        {
+          "after": "mw-agents",
+          "before": null,
+          "path": "name"
+        },
+        {
+          "after": "main only",
+          "before": null,
+          "path": "deployment_branch_policy"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "generated workflow jobs run in this environment; deployment is restricted to the default branch"
+      ]
     }
   ],
   "diagnostics": [],
@@ -766,7 +787,7 @@ expression: versionless(&out)
   "summary": {
     "adopt": 0,
     "blocked": 0,
-    "create": 21,
+    "create": 22,
     "delete": 0,
     "manual": 0,
     "reclaim": 0,

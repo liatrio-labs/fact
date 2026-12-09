@@ -111,7 +111,11 @@ fn it_lists_each_file_on_stdout_and_the_next_step_on_stderr() {
              created .millwright/agents/reviewer.md\n\
              created .millwright/agents/README.md\n",
         )
-        .stderr("Next: run `mw validate`, then `mw plan`. `mw graph` shows the flow.\n");
+        .stderr(
+            "Next: run `mw validate`, then `mw plan`. `mw graph` shows the flow.\n\
+             Install the `millwright` GitHub App on acme/web:\n  \
+             https://github.com/apps/millwright/installations/new\n",
+        );
 }
 
 #[test]

@@ -186,7 +186,7 @@ fn several_repositories(factory: &FactoryFile) -> Option<Diagnostic> {
                 key_range(&factory.source, repos),
             )
             .note("the job's own `GITHUB_TOKEN` reads and writes only the repository that runs it, so the forwarding jobs cannot reach the home repository or the other targets")
-            .help("list one repository, or set `identities.github.kind: github-app`"),
+            .help("list one repository, or set `identities.github.mode: liatrio`"),
     )
 }
 
@@ -211,7 +211,7 @@ fn project_field(factory: &FactoryFile) -> Option<Diagnostic> {
                 crate::shape::key_range(&factory.source, marker),
             )
             .note("the job's own `GITHUB_TOKEN` cannot read or write an organization Project")
-            .help("remove `stage-marker: project-field`, or set `identities.github.kind: github-app`"),
+            .help("remove `stage-marker: project-field`, or set `identities.github.mode: liatrio`"),
     )
 }
 
@@ -293,7 +293,7 @@ fn unavailable(
             range,
         )
         .note(format!("it {why}"))
-        .help("remove it, or set `identities.github.kind: github-app`")
+        .help("remove it, or set `identities.github.mode: liatrio`")
 }
 
 /// What an agent needs from its provider, which `MW0411` rejects when the provider cannot give

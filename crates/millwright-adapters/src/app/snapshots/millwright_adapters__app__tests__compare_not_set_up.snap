@@ -1,7 +1,0 @@
----
-source: crates/millwright-adapters/src/app/tests.rs
-expression: say(&changes)
----
-Blocked github-actions.app.acme-web-factory Blocked
-  why: the factory app is not set up
-  help: create it: mw app create

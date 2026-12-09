@@ -16,6 +16,10 @@ This directory defines the software factory. Each Markdown file is one agent. Th
 
 See the flow with `mw graph`. A person always merges.
 
+## GitHub App
+
+Workflow jobs authenticate to GitHub via the `millwright` GitHub App using GitHub Actions OIDC (no private key or GitHub secret required). Install the app on your repository at <https://github.com/apps/millwright/installations/new>. `mw apply` creates the `mw-agents` GitHub environment restricted to your default branch.
+
 ## Claude Managed Agents
 
 The `claude-managed` stages run as Claude Managed Agents sessions. Their jobs sign in to the Claude API with the GitHub OIDC token of the `mw-agents` environment, so there is no Anthropic API key to store. `mw apply` creates one agent for each stage, the environment the sessions run in, and the `mw-agents` GitHub environment.

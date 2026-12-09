@@ -15,6 +15,10 @@ This directory defines the software factory. Each Markdown file is one agent. Th
 
 See the flow with `mw graph`. A person always merges.
 
+## GitHub App
+
+Workflow jobs authenticate to GitHub via the `millwright` GitHub App using GitHub Actions OIDC (no private key or GitHub secret required). Install the app on your repository at <https://github.com/apps/millwright/installations/new>. `mw apply` creates the `mw-agents` GitHub environment restricted to your default branch.
+
 ## Secrets
 
 Agent credentials are references, such as `{ secret: MW_ANTHROPIC_API_KEY }`. Set the value with `mw secrets set NAME`. Never write a value in these files.

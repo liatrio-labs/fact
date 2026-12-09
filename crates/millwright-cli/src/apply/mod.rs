@@ -351,12 +351,11 @@ impl Session<'_> {
         output: &mut Output<O, E>,
     ) -> Result<Remote, u8> {
         let started = Instant::now();
-        let app_check = plan::app_check(self.shape, self.deps);
         let remote = plan::read_remote(
             &client.client,
             self.repo,
             false,
-            app_check.as_ref(),
+            plan::environment_name(self.shape),
             plan::needs_pull_request_setting(self.shape),
             &self.shape.repos,
         );
@@ -668,6 +667,7 @@ impl Session<'_> {
         let executor = plan::managed::Executor {
             shape: self.shape,
             repo: self.repo,
+            default_branch: &remote.default_branch,
             github: client,
             read: remote.managed.as_ref(),
         };

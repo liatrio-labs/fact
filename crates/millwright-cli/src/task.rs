@@ -161,18 +161,7 @@ pub(crate) fn factory_login(shape: &FactoryShape, deps: &AuthDeps) -> String {
 }
 
 pub(crate) fn login_of(identity: &millwright_config::identity::IdentityShape) -> String {
-    if identity.kind == IdentityKind::ActionsToken {
-        return "github-actions[bot]".to_owned();
-    }
-    let mut slug = String::new();
-    for c in identity.name.to_lowercase().chars() {
-        let dash = !c.is_ascii_alphanumeric();
-        if dash && (slug.is_empty() || slug.ends_with('-')) {
-            continue;
-        }
-        slug.push(if dash { '-' } else { c });
-    }
-    format!("{}[bot]", slug.trim_end_matches('-'))
+    identity.bot_login()
 }
 
 /// The stages in flow order with what each does, for the table of the state comment.

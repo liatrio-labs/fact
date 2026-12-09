@@ -31,12 +31,11 @@ fn collect_from(name: &str) -> TestResult<RepoState> {
 }
 
 fn collect_cassette(mut cassette: Cassette) -> TestResult<RepoState> {
-    if let Some(app) = cassette.exchanges.iter().position(|exchange| {
-        exchange
-            .request
-            .path
-            .contains("/actions/variables/MW_APP_ID")
-    }) {
+    if let Some(app) = cassette
+        .exchanges
+        .iter()
+        .position(|exchange| exchange.request.path.contains("/orgs/acme/installations"))
+    {
         cassette.exchanges.truncate(app);
     }
     let replay = Arc::new(ReplayTransport::new(cassette));

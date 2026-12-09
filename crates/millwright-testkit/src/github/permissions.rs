@@ -5,11 +5,17 @@
 
 use serde_json::json;
 
-use millwright_adapters::app::covers;
 use millwright_adapters::http::{HttpResponse, Method};
 
 use super::{State, not_found, reply};
 use crate::app::TokenGrant;
+
+pub(crate) fn covers(held: &str, wanted: &str) -> bool {
+    match (held, wanted) {
+        ("write", "write" | "read") | ("read", "read") => true,
+        _ => held == wanted,
+    }
+}
 
 /// The answer to a request that the token may not make, or `None` when it may.
 pub(super) fn denied(

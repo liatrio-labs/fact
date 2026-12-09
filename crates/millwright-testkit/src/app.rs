@@ -222,7 +222,7 @@ impl AppStore {
         let beyond = wanted.iter().any(|(scope, level)| {
             !held
                 .get(scope)
-                .is_some_and(|have| millwright_adapters::app::covers(have, level))
+                .is_some_and(|have| crate::github::permissions::covers(have, level))
         });
         if beyond {
             return reply(

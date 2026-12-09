@@ -55,6 +55,7 @@ fn wizard(dir: &Path, extra: &str, steps: &[(&str, &[&str])]) -> Ran {
         .env_remove("CI")
         .env_remove("MW_NO_INPUT")
         .env_remove("MW_REPO")
+        .env("MW_OFFLINE", "1")
         .env("TERM", "xterm")
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())

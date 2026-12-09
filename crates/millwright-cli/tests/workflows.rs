@@ -139,17 +139,18 @@ fn no_generated_job_holds_more_than_read_access() {
             for line in body.lines().filter(|line| line.contains("permissions:")) {
                 let allowed = [
                     "permissions: {}",
-                    "permissions: { attestations: read, contents: read }",
+                    "permissions: { attestations: read, contents: read, id-token: write }",
                 ];
                 assert!(
                     allowed.contains(&line.trim()),
                     "{name}/{file}: broader permissions: {line}"
                 );
+                let without_oidc = line.replace("id-token: write", "");
+                assert!(
+                    !without_oidc.contains("write"),
+                    "{name}/{file}: a job asks for write access beyond OIDC: {line}"
+                );
             }
-            assert!(
-                !body.contains("write"),
-                "{name}/{file}: a job asks for write access"
-            );
             for (index, part) in body.split("persist-credentials").enumerate().skip(1) {
                 assert!(
                     part.starts_with(": false"),

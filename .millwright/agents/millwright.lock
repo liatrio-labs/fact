@@ -10,7 +10,6 @@ generator = 1
 
 [adapters.github-actions.actions]
 "actions/checkout" = { ref = "v7.0.1", sha = "3d3c42e5aac5ba805825da76410c181273ba90b1" }
-"actions/create-github-app-token" = { ref = "v3.4.0", sha = "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" }
 "actions/download-artifact" = { ref = "v8.0.2", sha = "9000827ccba6bdab643e8b6fd33ac0654aef8333" }
 "actions/upload-artifact" = { ref = "v7.0.2", sha = "cf430e030ddbb5b0abf93d22962f4752f3646cd9" }
 "anthropics/claude-code-action" = { ref = "v1", sha = "9f8ede8e419ef9c96137a6e6da7e943d25a08412" }
@@ -21,7 +20,7 @@ api = "rest-2022-11-28"
 
 [files]
 # Digest of each file, as written.
-"README.md" = "sha256:e62a30b63a46596b7ca8bdf32a8001635b956597a4a87c5207725234c4bc66e6"
+"README.md" = "sha256:d04ccaf7eea2315692a28ee5f1192d0128db909de497c9ddaa46ee3a7594d2e1"
 "_factory.md" = "sha256:996f09321da7ca34df733336b114471ff24b32462f45f563c6ead8b5a9d83aa7"
 "coder.md" = "sha256:2a80dea04201d697cd224b06d8a816c7d0bed97729150ca3d9fb387e038cb19c"
 "planner.md" = "sha256:55a9133cc89a06ac4b2c0a56ac1f80d6173219a830d88b3980d2d57cc129d577"

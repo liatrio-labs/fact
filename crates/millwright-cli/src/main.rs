@@ -3,7 +3,6 @@
 //! Pre-alpha. The design lives in `docs/specs/`; see `docs/roadmap.md` for the build order.
 
 mod anthropic;
-mod app;
 mod apply;
 mod auth;
 mod automation;
@@ -29,6 +28,7 @@ mod status;
 mod task;
 #[cfg(test)]
 mod testing;
+mod token;
 mod validate;
 mod workflows;
 

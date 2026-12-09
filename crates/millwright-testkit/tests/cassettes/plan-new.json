@@ -64,7 +64,7 @@
     {
       "request": {
         "method": "GET",
-        "path": "/repos/acme/web/actions/variables/MW_APP_ID"
+        "path": "/repos/acme/web/environments/mw-agents"
       },
       "response": {
         "status": 404,

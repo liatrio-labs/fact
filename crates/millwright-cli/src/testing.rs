@@ -157,7 +157,7 @@ pub(crate) mod tasks {
     use millwright_testkit::github::FakeGitHub;
 
     /// The login that the factory's writes carry in these tests.
-    pub(crate) const BOT: &str = "acme-web-factory[bot]";
+    pub(crate) const BOT: &str = "millwright[bot]";
 
     /// `acme/web` with issue 7 and four people: `alice` writes, `mia` maintains, `rae` reads.
     pub(crate) fn repository() -> FakeGitHub {

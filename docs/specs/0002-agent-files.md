@@ -355,8 +355,8 @@ events:
 
 identities:
   github:
-    kind: github-app
-    name: acme-web-factory
+    mode: liatrio
+    app: millwright
 
 profiles:
   claude:
@@ -631,23 +631,23 @@ Generated files, in the home repository: `.github/workflows/mw-signal.yml`, `.gi
 | `workspace` | string | — | `wrkspc_...`, only for a rule that spans several workspaces. Sets `ANTHROPIC_WORKSPACE_ID`. |
 | `service-account` | string | — | `svac_...`, only for a rule that targets several service accounts. Sets `ANTHROPIC_SERVICE_ACCOUNT_ID`. |
 
-#### Identity: `kind: github-app` or `kind: actions-token`
+#### Identity: `mode: liatrio` or `kind: actions-token`
 
-`identities.github.kind` is `github-app` (default) or `actions-token`.
+`identities.github` defaults to the Liatrio-hosted `millwright` GitHub App authenticated through GitHub Actions OIDC (`mode: liatrio`, zero GitHub secrets). See [0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app) and [0010](0010-github-identity-broker.md).
 
-`kind: github-app`:
+`mode: liatrio` (default):
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | string | `<name>-factory` | At most 34 characters, unique across GitHub. |
-| `owner` | string | repository owner | Organization or user that owns the app. |
-| `existing` | map | — | Use an existing app: `{ app-id: { variable: MW_APP_ID }, private-key: { secret: MW_APP_PRIVATE_KEY } }`. |
-| `shared` | boolean | `false` | The existing app is a shared org-wide factory app. mw never changes or deletes it, and reads its key from organization secrets. Requires `existing`. |
-| `secrets-scope` | enum | `repo` | Where mw writes the secrets and variables it manages: `repo` or `org`. |
+| `mode` | enum | `liatrio` | `liatrio` (default) uses the hosted OIDC token broker (`https://broker.millwright.liatr.io`). |
+| `app` | string | `millwright` | Slug of the GitHub App installed on the repository. |
+| `broker-url` | string | `https://broker.millwright.liatr.io` | Token broker base URL. Point to your own deployment to self-host the broker ([0010](0010-github-identity-broker.md#self-hosting)). |
+| `audience` | string | same as `broker-url` | OIDC token audience requested from GitHub Actions. |
+| `environment` | string | `mw-agents` | GitHub deployment environment used by generated jobs. `mw apply` configures it with a deployment branch policy allowing the default branch only. |
 
 `kind: actions-token` is the reduced token-only mode: no app, the workflow's own `GITHUB_TOKEN`, and stages chained with `workflow_dispatch`. It has no other keys. It supports a single target repository, no Projects, and no CI on factory pull requests; `mw validate` rejects factories that need those (`MW0416`).
 
-Details in [0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app).
+Details in [0006](0006-identity-and-secrets.md#github-adapter-the-factory-github-app) and [0010](0010-github-identity-broker.md).
 
 ### Agent adapter settings
 

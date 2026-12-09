@@ -110,10 +110,6 @@ impl StageTransport {
         *self.combined_status_json.lock().expect("lock") = status;
     }
 
-    fn set_installation_perms(&self, perms: Json) {
-        *self.installation_perms.lock().expect("lock") = Some(perms);
-    }
-
     fn default_installation_perms() -> Json {
         json!({
             "metadata": "read",
@@ -645,21 +641,22 @@ Go.
 }
 
 #[test]
-fn agent_phase_mints_read_only_app_token_and_masks_secrets() {
+fn agent_phase_reads_broker_token_file_and_masks_secrets() {
     let factory_app = r"---
 version: 1
 name: acme-web
 identities:
   github:
-    kind: github-app
-    name: acme-web-factory
+    mode: liatrio
 ---
 ";
     let coder = r"---
-description: Implement with read-only app token.
+description: Implement with read-only broker token.
 trigger: intake
 provider: claude-code-action
 model: claude-sonnet-4-6
+auth:
+  anthropic-api-key: { secret: MW_ANTHROPIC_API_KEY }
 context: [ci-logs]
 limits:
   timeout: 15m
@@ -675,12 +672,6 @@ Implement {{ item.key }}: {{ item.title }}.
 ";
     let root = temp_factory(&[("_factory.md", factory_app), ("coder.md", coder)]);
     let fake = tasks::repository();
-    let pem = fake.register_app(
-        4242,
-        "acme-web-factory",
-        &[("contents", "write"), ("issues", "write")],
-    );
-    fake.install_app(Some(&[("contents", "write"), ("issues", "write")]));
     let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
     rec.current_mut().branch = Some("mw/7-add-a-thing".to_owned());
     tasks::seed(&fake, &rec);
@@ -688,13 +679,18 @@ Implement {{ item.key }}: {{ item.title }}.
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let gh_out = root.join("gh_out.txt");
+    let token_file = root.join("mw-token");
+    fs::write(&token_file, fake_token()).expect("write token file");
     let deps = deps_with_env(
         Arc::clone(&transport) as Arc<dyn HttpTransport>,
         &[
             ("GITHUB_OUTPUT", gh_out.display().to_string()),
             ("GITHUB_ACTIONS", "true".to_owned()),
-            ("MW_APP_ID", "4242".to_owned()),
-            ("MW_APP_PRIVATE_KEY", pem),
+            ("MW_TOKEN_FILE", token_file.display().to_string()),
+            (
+                "MW_ANTHROPIC_API_KEY",
+                "sk-ant-test-secret-value".to_owned(),
+            ),
         ],
         1_796_172_000,
     );
@@ -710,25 +706,16 @@ Implement {{ item.key }}: {{ item.title }}.
         writes_before,
         "agent job must make zero writes"
     );
-    assert!(res.out.contains("::add-mask::"), "{}", res.out);
-
-    let minted_perms = transport.token_requests.lock().expect("lock");
-    assert_eq!(minted_perms.len(), 1);
-    for (scope, level) in &minted_perms[0] {
-        assert_eq!(
-            level, "read",
-            "agent permission `{scope}` must be read-only"
-        );
-    }
-    assert_eq!(
-        minted_perms[0].get("checks").map(String::as_str),
-        Some("read")
+    assert!(
+        res.out.contains("::add-mask::sk-ant-test-secret-value"),
+        "{}",
+        res.out
     );
 
     let outputs = fs::read_to_string(&gh_out).expect("outputs");
     assert!(outputs.contains("Implement #7: Add a thing."), "{outputs}");
     assert!(
-        outputs.contains("allowed_bots=acme-web-factory[bot]\n"),
+        outputs.contains("allowed_bots=millwright[bot]\n"),
         "{outputs}"
     );
     assert!(outputs.contains("--model claude-sonnet-4-6"), "{outputs}");
@@ -1264,7 +1251,7 @@ fn collect_then_finish_preserves_writes_and_review_changes_requested() {
 }
 
 #[test]
-fn finish_rejects_write_when_app_token_lacks_grant() {
+fn finish_rejects_undeclared_write_kind() {
     let reviewer = r"---
 description: Review PR.
 trigger: intake
@@ -1272,7 +1259,7 @@ provider: claude-code-action
 limits:
   timeout: 15m
 outputs:
-  review: { max: 1 }
+  comment: { max: 1 }
 ---
 Review.
 ";
@@ -1281,15 +1268,10 @@ Review.
         ("reviewer.md", reviewer),
     ]);
     let fake = tasks::repository();
-    let pem = fake.register_app(4242, "acme-web-factory", &[("issues", "write")]);
     let rec = tasks::at("reviewer", Status::Running, Some(RunPhase::Agent));
     tasks::seed(&fake, &rec);
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
-    transport.set_installation_perms(json!({
-        "metadata": "read",
-        "issues": "write"
-    }));
     transport.set_pulls(vec![json!({
         "number": 12,
         "html_url": "https://github.example/pull/12",
@@ -1314,12 +1296,11 @@ Review.
     )
     .expect("write result");
 
+    let token_file = root.join("mw-token");
+    fs::write(&token_file, fake_token()).expect("write token file");
     let deps = deps_with_env(
         Arc::clone(&transport) as Arc<dyn HttpTransport>,
-        &[
-            ("MW_APP_ID", "4242".to_owned()),
-            ("MW_APP_PRIVATE_KEY", pem),
-        ],
+        &[("MW_TOKEN_FILE", token_file.display().to_string())],
         1_796_172_000,
     );
     let res = run_stage(
@@ -1352,13 +1333,7 @@ Review.
         .find(|w| w.kind == "review")
         .expect("review write recorded");
     assert!(!review_write.applied);
-    assert!(
-        review_write
-            .rejected
-            .as_deref()
-            .is_some_and(|r| r.contains("pull_requests:write")),
-        "{review_write:?}"
-    );
+    assert!(review_write.rejected.is_some(), "{review_write:?}");
 }
 
 #[test]
@@ -1886,20 +1861,14 @@ fn a_cursor_stage_creates_its_branch_in_the_prepare_job_with_contents_write() {
         ("coder.md", cursor_coder()),
     ]);
     let fake = tasks::repository();
-    let pem = fake.register_app(
-        4242,
-        "acme-web-factory",
-        &[("contents", "write"), ("issues", "write")],
-    );
     tasks::seed(&fake, &tasks::at("coder", Status::Running, None));
     let transport = Arc::new(StageTransport::new(fake.clone()));
     transport.set_cursor(FakeCursor::new(CURSOR_KEY));
+    let token_file = root.join("mw-token");
+    fs::write(&token_file, fake_token()).expect("write token file");
     let deps = deps_with_env(
         Arc::clone(&transport) as Arc<dyn HttpTransport>,
-        &[
-            ("MW_APP_ID", "4242".to_owned()),
-            ("MW_APP_PRIVATE_KEY", pem),
-        ],
+        &[("MW_TOKEN_FILE", token_file.display().to_string())],
         1_796_172_000,
     );
     let res = run_stage(
@@ -1912,13 +1881,6 @@ fn a_cursor_stage_creates_its_branch_in_the_prepare_job_with_contents_write() {
     assert_eq!(res.code, 0, "{}", res.err);
     let doc: Json = serde_json::from_str(&res.out).expect("json");
     assert_eq!(doc["next"], "agent");
-    let asked = transport.token_requests.lock().expect("lock").clone();
-    assert!(
-        asked
-            .iter()
-            .any(|perms| perms.get("contents").map(String::as_str) == Some("write")),
-        "the prepare job asks for contents:write: {asked:?}"
-    );
     let created = transport.refs.lock().expect("lock").clone();
     assert_eq!(created.len(), 1);
     assert!(created[0].starts_with("refs/heads/mw/7-"), "{created:?}");
@@ -2353,17 +2315,11 @@ Implement {{ item.key }}.
 struct ManagedRun {
     res: RunOutput,
     fake: FakeGitHub,
-    transport: Arc<StageTransport>,
     temp: PathBuf,
 }
 
 fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) -> ManagedRun {
     let fake = tasks::repository();
-    let pem = fake.register_app(
-        4242,
-        "acme-web-factory",
-        &[("contents", "write"), ("issues", "write")],
-    );
     tasks::seed(
         &fake,
         &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
@@ -2388,10 +2344,11 @@ fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) 
     transport.set_managed(managed.clone());
     let temp = root.join("runner-temp");
     fs::create_dir_all(&temp).expect("runner temp");
+    let token_file = temp.join("mw-token");
+    fs::write(&token_file, fake_token()).expect("write token file");
     let identity = temp.join("mw-anthropic-identity.jwt").display().to_string();
     let env = vec![
-        ("MW_APP_ID", "4242".to_owned()),
-        ("MW_APP_PRIVATE_KEY", pem),
+        ("MW_TOKEN_FILE", token_file.display().to_string()),
         ("GITHUB_ACTIONS", "true".to_owned()),
         ("ANTHROPIC_FEDERATION_RULE_ID", "fdrl_test".to_owned()),
         ("ANTHROPIC_ORGANIZATION_ID", "org-test".to_owned()),
@@ -2418,12 +2375,7 @@ fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) 
         ],
         &deps,
     );
-    ManagedRun {
-        res,
-        fake,
-        transport,
-        temp,
-    }
+    ManagedRun { res, fake, temp }
 }
 
 #[test]
@@ -2476,13 +2428,7 @@ fn a_managed_session_runs_with_workload_identity_and_its_message_becomes_the_res
     assert_eq!(repository["type"], "github_repository");
     assert_eq!(repository["url"], "https://github.com/acme/web");
     let mounted = repository["authorization_token"].as_str().expect("token");
-    assert_eq!(mounted, fake_token(), "the token minted for the agent job");
-    let minted = ran.transport.token_requests.lock().expect("lock").clone();
-    assert_eq!(minted.len(), 1);
-    assert!(
-        minted[0].values().all(|level| level == "read"),
-        "the agent job's token is read-only: {minted:?}"
-    );
+    assert_eq!(mounted, fake_token(), "the broker token from MW_TOKEN_FILE");
     assert_eq!(session["budget"]["max_list_cost"]["amount"], "500");
     assert_eq!(session["metadata"]["mw_stage"], "coder");
     let prompt = session["initial_events"][0]["content"][0]["text"]
