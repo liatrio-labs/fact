@@ -129,7 +129,7 @@ This section applies to the first-release GitHub adapters (`github-issues`, `git
 
 The app has **no webhook** (`hook_attributes.active: false`).
 
-Teams that cannot install an app can use [token-only mode](#token-only-mode), with the losses listed there. Teams that prefer to hold the GitHub App key in their own cloud can self-host `crates/millwright-broker` using `infra/broker/` and set `identities.github.broker-url` and `identities.github.app` ([0010](0010-github-identity-broker.md#self-hosting)).
+Teams that cannot install an app can use [token-only mode](#token-only-mode), with the losses listed there. Teams that prefer to hold the GitHub App key in their own cloud can self-host `crates/millwright-broker` using `infra/broker/` and set `identities.github.broker-url` and `identities.github.app` ([0010](0010-github-identity-broker.md#self-hosted-mode-future-option)).
 
 ### Setup
 

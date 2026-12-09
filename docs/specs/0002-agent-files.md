@@ -641,7 +641,7 @@ Generated files, in the home repository: `.github/workflows/mw-signal.yml`, `.gi
 | --- | --- | --- | --- |
 | `mode` | enum | `liatrio` | `liatrio` (default) uses the hosted OIDC token broker (`https://broker.millwright.liatr.io`). |
 | `app` | string | `millwright` | Slug of the GitHub App installed on the repository. |
-| `broker-url` | string | `https://broker.millwright.liatr.io` | Token broker base URL. Point to your own deployment to self-host the broker ([0010](0010-github-identity-broker.md#self-hosting)). |
+| `broker-url` | string | `https://broker.millwright.liatr.io` | Token broker base URL. Point to your own deployment to self-host the broker ([0010](0010-github-identity-broker.md#self-hosted-mode-future-option)). |
 | `audience` | string | same as `broker-url` | OIDC token audience requested from GitHub Actions. |
 | `environment` | string | `mw-agents` | GitHub deployment environment used by generated jobs. `mw apply` configures it with a deployment branch policy allowing the default branch only. |
 
