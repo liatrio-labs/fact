@@ -198,7 +198,9 @@ fn readme(choices: &Choices) -> String {
 }
 
 fn credentials(choices: &Choices) -> String {
-    let mut text = String::new();
+    let mut text = String::from(
+        "\n## GitHub App\n\nWorkflow jobs authenticate to GitHub via the `millwright` GitHub App using GitHub Actions OIDC (no private key or GitHub secret required). Install the app on your repository at <https://github.com/apps/millwright/installations/new>. `mw apply` creates the `mw-agents` GitHub environment restricted to your default branch.\n",
+    );
     if choices.uses(AgentProvider::ClaudeManaged) {
         text.push_str(
             "\n## Claude Managed Agents\n\nThe `claude-managed` stages run as Claude Managed Agents sessions. Their jobs sign in to the Claude API with the GitHub OIDC token of the `mw-agents` environment, so there is no Anthropic API key to store. `mw apply` creates one agent for each stage, the environment the sessions run in, and the `mw-agents` GitHub environment.\n\n`mw plan` prints the workload identity issuer and rule to add in the Claude Console. Put the rule id and your organization id in `identities.anthropic` in `_factory.md`:\n\n```yaml\nidentities:\n  anthropic:\n    federation-rule: fdrl_...\n    organization: <organization uuid>\n```\n\nThen `mw apply` sets the Actions variables that the jobs read.\n",

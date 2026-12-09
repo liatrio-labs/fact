@@ -19,9 +19,8 @@ expression: out
 ```text
 mw will make these changes to acme/web:
 
-  Variables and secrets
-  ! blocked  app acme-web-factory   (the factory app is not set up)
-               create it: mw app create
+  Environments
+  + create   environment mw-agents   (generated workflow jobs run in this environment; deployment is restricted to the default branch)
 
   Labels
   ~ update   label mw:stage:reviewer
@@ -48,8 +47,7 @@ mw will make these changes to acme/web:
   Not managed (ignored)
     2 labels exist that mw did not create. `--verbose` lists them.
 
-Plan: 9 to create, 2 to change, 1 to delete.
-Blocked: the factory GitHub App is not set up.
+Plan: 10 to create, 2 to change, 1 to delete.
 
-Next: mw app create && mw apply
+Next: mw apply
 ```

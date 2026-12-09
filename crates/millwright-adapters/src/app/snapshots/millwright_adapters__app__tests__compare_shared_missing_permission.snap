@@ -1,7 +1,0 @@
----
-source: crates/millwright-adapters/src/app/tests.rs
-expression: say(&changes)
----
-Manual github-actions.app.acme-web-factory Blocked
-  why: the shared app `acme-factory` lacks permissions this factory needs
-  help: ask the owner of the app to add these permissions, then to approve them for the installation |   contents: write

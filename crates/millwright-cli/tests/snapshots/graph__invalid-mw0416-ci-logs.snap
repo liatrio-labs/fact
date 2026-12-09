@@ -29,7 +29,7 @@ error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot 
   | ^^^^^^^
   |
   = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
-  = help: remove it, or set `identities.github.kind: github-app`
+  = help: remove it, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -44,7 +44,7 @@ error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot 
   | ^^^^^^^
   |
   = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
-  = help: remove it, or set `identities.github.kind: github-app`
+  = help: remove it, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -63,7 +63,7 @@ error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot 
   | ^^^^^^^
   |
   = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
-  = help: remove it, or set `identities.github.kind: github-app`
+  = help: remove it, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format json --settings  (exit 3)
@@ -145,5 +145,5 @@ error[MW0416]: `coder` uses the `ci-logs` context, which token-only mode cannot 
   | ^^^^^^^
   |
   = note: it reads the logs of checks that a pull request opened with `GITHUB_TOKEN` never starts
-  = help: remove it, or set `identities.github.kind: github-app`
+  = help: remove it, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`

@@ -1,6 +1,5 @@
 //! Command dispatch. Every v0.1 command is a stub until its slice lands (`docs/roadmap.md`).
 
-use crate::app;
 use crate::apply;
 use crate::auth;
 use crate::cli::{Command, GlobalArgs, RunCommand};
@@ -18,6 +17,7 @@ use crate::secrets;
 use crate::signal;
 use crate::stage;
 use crate::status;
+use crate::token;
 use crate::validate;
 use std::io::Write;
 
@@ -43,7 +43,6 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Plan(args) => plan::run(args, global, output),
         Command::Apply(args) => apply::run(args, global, output),
         Command::Secrets(command) => secrets::run(command, global, output),
-        Command::App(command) => app::run(command, global, output),
         Command::Status(args) => status::run(args, global, output),
         Command::Retry(args) => control::run(Verb::Retry, args, global, output),
         Command::Cancel(args) => control::run(Verb::Cancel, args, global, output),
@@ -51,6 +50,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Reconcile(args) => reconcile::run(args, global, output),
         Command::Run(RunCommand::Signal(args)) => signal::run(args, global, output),
         Command::Run(RunCommand::Forward(args)) => forward::run(args, global, output),
+        Command::Run(RunCommand::Token(args)) => token::run(args, global, output),
         _ => not_implemented(&format!("mw {}", command.path()), output),
     }
 }
@@ -89,7 +89,6 @@ mod tests {
     fn every_command_names_itself_in_its_stub_message() {
         let cases = [
             ("destroy", "destroy"),
-            ("app rotate-key", "app rotate-key"),
             ("completions bash", "completions"),
             ("self update", "self update"),
         ];

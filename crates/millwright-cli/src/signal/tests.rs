@@ -438,26 +438,28 @@ fn an_unreadable_event_is_an_error_with_a_code() {
 }
 
 #[test]
-fn the_login_of_the_factory_comes_from_the_app_name() {
-    use millwright_config::identity::{IdentityKind, IdentityShape};
-    let identity = |kind, name: &str| IdentityShape {
-        kind,
-        name: name.to_owned(),
-        existing: false,
-        shared: false,
+fn the_login_of_the_factory_comes_from_the_app_slug() {
+    use millwright_config::identity::{
+        DEFAULT_AGENT_ENVIRONMENT, DEFAULT_APP_SLUG, DEFAULT_BROKER_URL, IdentityKind,
+        IdentityShape,
     };
-    assert_eq!(
-        login_of(&identity(IdentityKind::GithubApp, "Acme Web")),
-        "acme-web[bot]"
-    );
-    assert_eq!(
-        login_of(&identity(IdentityKind::GithubApp, "  --Odd__Name!! ")),
-        "odd-name[bot]"
-    );
-    assert_eq!(
-        login_of(&identity(IdentityKind::ActionsToken, "x")),
-        "github-actions[bot]"
-    );
+    let mut liatrio = IdentityShape {
+        kind: IdentityKind::Liatrio,
+        app: DEFAULT_APP_SLUG.to_owned(),
+        broker_url: DEFAULT_BROKER_URL.to_owned(),
+        audience: DEFAULT_BROKER_URL.to_owned(),
+        environment: DEFAULT_AGENT_ENVIRONMENT.to_owned(),
+    };
+    assert_eq!(login_of(&liatrio), "millwright[bot]");
+
+    liatrio.app = "custom-broker-app".to_owned();
+    assert_eq!(login_of(&liatrio), "custom-broker-app[bot]");
+
+    let actions = IdentityShape {
+        kind: IdentityKind::ActionsToken,
+        ..liatrio
+    };
+    assert_eq!(login_of(&actions), "github-actions[bot]");
 }
 
 const AGENTS: &str = ".millwright/agents";

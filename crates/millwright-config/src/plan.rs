@@ -1818,22 +1818,25 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_defaults_to_an_app_named_after_the_factory() {
+    fn the_identity_defaults_to_liatrio_broker_mode() {
         let factory = "---\nversion: 1\nname: acme-web\n---\nShared.\n";
         let identity = shape_of(&[("_factory.md", factory), ("solo.md", SOLO)]).identity;
-        assert_eq!(identity.name, "acme-web-factory");
-        assert!(identity.mw_manages_app());
+        assert_eq!(identity.kind, crate::identity::IdentityKind::Liatrio);
+        assert_eq!(identity.app, "millwright");
+        assert_eq!(identity.broker_url, "https://broker.millwright.liatr.io");
+        assert_eq!(identity.audience, "https://broker.millwright.liatr.io");
+        assert_eq!(identity.environment, "mw-agents");
+        assert!(identity.uses_broker());
     }
 
     #[test]
-    fn existing_and_shared_apps_are_not_managed_by_mw() {
-        let factory = "---\nversion: 1\nname: acme\nidentities:\n  github:\n    kind: github-app\n    name: acme-factory\n    existing: true\n---\nShared.\n";
+    fn broker_identity_accepts_custom_url_audience_app_and_environment() {
+        let factory = "---\nversion: 1\nname: acme\nidentities:\n  github:\n    mode: liatrio\n    app: acme-millwright\n    broker-url: https://broker.acme.internal\n    audience: https://aud.acme.internal\n    environment: acme-agents\n---\nShared.\n";
         let identity = shape_of(&[("_factory.md", factory), ("solo.md", SOLO)]).identity;
-        assert!(identity.existing);
-        assert!(!identity.shared);
-        assert!(!identity.mw_manages_app());
-        let shared = factory.replace("existing: true", "existing: true\n    shared: true");
-        let identity = shape_of(&[("_factory.md", &shared), ("solo.md", SOLO)]).identity;
-        assert!(identity.shared && identity.existing);
+        assert_eq!(identity.kind, crate::identity::IdentityKind::Liatrio);
+        assert_eq!(identity.app, "acme-millwright");
+        assert_eq!(identity.broker_url, "https://broker.acme.internal");
+        assert_eq!(identity.audience, "https://aud.acme.internal");
+        assert_eq!(identity.environment, "acme-agents");
     }
 }

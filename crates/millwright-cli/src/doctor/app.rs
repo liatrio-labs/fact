@@ -1,222 +1,118 @@
-//! The check of the factory's GitHub App: that its id and key are stored, that GitHub accepts the
-//! key, that the app is installed on the repository, and that it holds the permissions the stages
-//! need (`docs/specs/0003-cli-ux.md`, "`mw doctor`"). Every request is a read.
+//! Checks for the default `liatrio` GitHub identity (`docs/specs/0010-github-identity-broker.md`):
+//! 1. The `millwright` GitHub App is installed on the repository.
+//! 2. The deployment environment (`mw-agents`) exists and deploys from the default branch only.
 //!
-//! The key is not stored anywhere that `mw` can read, so GitHub is asked only when the key is at
-//! hand in `MW_APP_PRIVATE_KEY` (the key itself or the path of a file that holds it). Without it
-//! the check says what the variable and the secret show, and that GitHub was not asked.
+//! Every request is a read.
 
-use std::collections::BTreeMap;
-
-use millwright_adapters::app::{self, Live};
+use millwright_adapters::broker::{AppInstallStatus, check_app_installed};
 use millwright_adapters::doctor::Check;
-use millwright_adapters::github::GitHubClient;
+use millwright_adapters::github::{self, GitHubClient};
 use millwright_adapters::http::block_on;
-use millwright_adapters::secrets;
-use millwright_config::identity::IdentityKind;
 use millwright_config::plan::FactoryShape;
 use millwright_config::policy::RepoName;
 
 use crate::auth::AuthDeps;
-use crate::plan;
 
-const ID: &str = "app";
+const APP_ID: &str = "app";
+const ENV_ID: &str = "environment";
 
-/// The app check, or nothing when the factory does not use an app.
+/// The broker identity checks, or nothing when the factory does not use the broker (e.g.
+/// `actions-token`).
 pub(super) fn checks(
     client: &GitHubClient,
     repo: &RepoName,
     shape: &FactoryShape,
-    deps: &AuthDeps,
+    _deps: &AuthDeps,
 ) -> Vec<Check> {
-    if shape.identity.kind != IdentityKind::GithubApp {
+    if !shape.identity.uses_broker() {
         return Vec::new();
     }
-    let Some(asked) = plan::app_check(shape, deps) else {
-        return Vec::new();
-    };
-    let id = match read_id(client, repo) {
-        Ok(id) => id,
-        Err(check) => return vec![check],
-    };
-    let exists = block_on(secrets::names(client, repo.owner(), repo.name()))
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-        .map(|names| names.has(app::APP_KEY_SECRET, None));
-    let live = match (id, asked.key.as_deref()) {
-        (Some(_), Some(key)) => match read_live(client, repo, exists, key, asked.now) {
-            Ok(live) => live,
-            Err(check) => return vec![check],
-        },
-        _ => None,
-    };
-    let state = app::AppState {
-        id,
-        key_exists: exists,
-        live,
-    };
-    let name = &shape.identity.name;
-    let Some(id) = state.id else {
-        return vec![
-            Check::fail(
-                ID,
-                format!(
-                    "app {name}: the variable {} is not set",
-                    app::APP_ID_VARIABLE
-                ),
-            )
-            .fix("run `mw app create`, or `mw apply` to see the planned steps"),
-        ];
-    };
-    if state.key_exists == Some(false) {
-        return vec![
-            Check::fail(
-                ID,
-                format!("app {name}: the secret {} is missing", app::APP_KEY_SECRET),
-            )
-            .fix("store the app's private key with `mw secrets set MW_APP_PRIVATE_KEY`"),
-        ];
-    }
-    match state.live {
-        None => vec![
-            Check::ok(
-                ID,
-                format!("app {name} (id {id}) is set and its key is stored"),
-            )
-            .note(format!(
-                "GitHub was not asked: {} is not in the environment",
-                app::APP_KEY_SECRET
-            )),
-        ],
-        Some(Live::Rejected) => vec![
-            Check::fail(
-                ID,
-                format!("app {name}: GitHub does not accept the key for app id {id}"),
-            )
-            .fix("store the key of this app with `mw secrets set MW_APP_PRIVATE_KEY`"),
-        ],
-        Some(Live::Checked {
-            slug,
-            installed,
-            permissions,
-        }) => {
-            if !installed {
-                return vec![
-                    Check::fail(ID, format!("app {slug} is not installed on {repo}"))
-                        .fix("install it on the repository in the app's settings"),
-                ];
-            }
-            permission_checks(&slug, id, shape, &permissions)
-        }
+    vec![
+        app_check(client, repo, shape),
+        env_check(client, repo, shape),
+    ]
+}
+
+fn app_check(client: &GitHubClient, repo: &RepoName, shape: &FactoryShape) -> Check {
+    let slug = &shape.identity.app;
+    let install_url = shape.identity.install_url();
+    match block_on(check_app_installed(client, repo.owner(), repo.name(), slug)) {
+        Ok(AppInstallStatus::Installed) => Check::ok(
+            APP_ID,
+            format!("GitHub App `{slug}` is installed on {repo}"),
+        ),
+        Ok(AppInstallStatus::NotInstalled) => Check::fail(
+            APP_ID,
+            format!("GitHub App `{slug}` is not installed on {repo}"),
+        )
+        .fix(format!("install it at {install_url}")),
+        Ok(AppInstallStatus::Unknown(reason)) => Check::warn(
+            APP_ID,
+            format!("cannot verify whether GitHub App `{slug}` is installed on {repo}"),
+        )
+        .note(reason)
+        .fix(format!(
+            "install it at {install_url} if not already installed"
+        )),
+        Err(error) => Check::warn(
+            APP_ID,
+            format!("could not check GitHub App `{slug}`: {error}"),
+        ),
     }
 }
 
-fn read_id(client: &GitHubClient, repo: &RepoName) -> Result<Option<u64>, Check> {
-    let variable = block_on(client.get_json::<serde_json::Value>(&format!(
-        "/repos/{}/{}/actions/variables/{}",
-        repo.owner(),
-        repo.name(),
-        app::APP_ID_VARIABLE
-    )));
-    match variable {
-        Ok(Ok(value)) => Ok(value
-            .get("value")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|text| text.trim().parse::<u64>().ok())),
-        Ok(Err(error)) if error.status() == Some(404) => Ok(None),
-        Ok(Err(error)) => Err(Check::warn(
-            ID,
+fn env_check(client: &GitHubClient, repo: &RepoName, shape: &FactoryShape) -> Check {
+    use millwright_adapters::github::EnvironmentState;
+
+    let env_name = &shape.identity.environment;
+    let outcome = block_on(async {
+        let info = client.repository(repo.owner(), repo.name()).await?;
+        let state = github::read_environment(
+            client,
+            repo.owner(),
+            repo.name(),
+            env_name,
+            &info.default_branch,
+        )
+        .await;
+        Ok::<_, millwright_adapters::github::GitHubError>((info.default_branch, state))
+    });
+    match outcome {
+        Ok(Ok((default_branch, EnvironmentState::DefaultBranchOnly))) => Check::ok(
+            ENV_ID,
+            format!("GitHub environment `{env_name}` deploys from `{default_branch}` only"),
+        ),
+        Ok(Ok((default_branch, EnvironmentState::Unrestricted { current }))) => Check::fail(
+            ENV_ID,
             format!(
-                "the variable {} could not be read: {error}",
-                app::APP_ID_VARIABLE
+                "GitHub environment `{env_name}` is not restricted to default branch `{default_branch}` (currently: {current})"
             ),
         )
-        .fix("use a credential that can read the repository's Actions variables")),
-        Err(error) => Err(Check::warn(
-            ID,
-            format!("the app could not be read: {error}"),
-        )),
-    }
-}
-
-fn read_live(
-    client: &GitHubClient,
-    repo: &RepoName,
-    exists: Option<bool>,
-    key: &str,
-    now: u64,
-) -> Result<Option<Live>, Check> {
-    match block_on(app::read(
-        client,
-        (repo.owner(), repo.name()),
-        exists,
-        Some(key),
-        now,
-    )) {
-        Ok(Ok(state)) => Ok(state.live),
-        Ok(Err(error)) => Err(
-            Check::warn(ID, format!("the app could not be read: {error}"))
-                .fix("run `mw app show` for the details"),
+        .note("the broker only accepts OIDC tokens from a default-branch environment")
+        .fix("run `mw apply` to restrict the deployment branch policy to the default branch"),
+        Ok(Ok((_, EnvironmentState::Missing))) => Check::fail(
+            ENV_ID,
+            format!("GitHub environment `{env_name}` does not exist"),
+        )
+        .note(
+            "generated workflow jobs run in this environment so the broker can verify the OIDC subject",
+        )
+        .fix("run `mw apply`"),
+        Ok(Ok((_, EnvironmentState::Unreadable))) => Check::warn(
+            ENV_ID,
+            format!("cannot read GitHub environment `{env_name}`"),
+        )
+        .fix("use a credential that can read repository environments"),
+        Ok(Err(error)) => Check::warn(
+            ENV_ID,
+            format!("cannot read GitHub environment `{env_name}`: {error}"),
+        )
+        .fix("use a credential that can read repository environments"),
+        Err(error) => Check::warn(
+            ENV_ID,
+            format!("could not check GitHub environment `{env_name}`: {error}"),
         ),
-        Err(error) => Err(Check::warn(
-            ID,
-            format!("the app could not be read: {error}"),
-        )),
     }
-}
-
-fn permission_checks(
-    slug: &str,
-    id: u64,
-    shape: &FactoryShape,
-    held: &BTreeMap<String, String>,
-) -> Vec<Check> {
-    let lacking: Vec<String> = shape
-        .app_permissions
-        .iter()
-        .filter(|(scope, wanted)| {
-            !held
-                .get(*scope)
-                .is_some_and(|level| app::covers(level, wanted))
-        })
-        .map(|(scope, wanted)| match held.get(scope) {
-            Some(level) => format!("{scope}: needs {wanted}, has {level}"),
-            None => format!("{scope}: needs {wanted}, has none"),
-        })
-        .collect();
-    if !lacking.is_empty() {
-        let mut check = Check::fail(ID, format!("app {slug} lacks permissions the stages need"))
-            .fix("add them in the app's settings, then accept the change on the installation");
-        for line in lacking {
-            check = check.note(line);
-        }
-        return vec![check];
-    }
-    let extra: Vec<String> = held
-        .iter()
-        .filter(|(scope, _)| {
-            scope.as_str() != "metadata" && !shape.app_permissions.contains_key(*scope)
-        })
-        .map(|(scope, level)| format!("{scope}:{level}"))
-        .collect();
-    let mut checks = vec![Check::ok(
-        ID,
-        format!("app {slug} installed (id {id}) with the permissions the stages need"),
-    )];
-    if !extra.is_empty() {
-        checks.push(
-            Check::warn(
-                ID,
-                format!(
-                    "app permissions: also has {}, which no stage needs",
-                    extra.join(", ")
-                ),
-            )
-            .fix("remove them in the app's settings, or run `mw apply` to see the planned change"),
-        );
-    }
-    checks
 }
 
 #[cfg(test)]
@@ -247,12 +143,9 @@ mod tests {
             .expect("a shape")
     }
 
-    fn run(fake: &FakeGitHub, key: Option<&str>) -> Vec<Check> {
+    fn run(fake: &FakeGitHub) -> Vec<Check> {
         let mut deps = testing::deps(true, Some(Arc::new(fake.clone()) as Arc<dyn HttpTransport>));
-        let mut env = BTreeMap::from([("GH_TOKEN".to_owned(), testing::fake_token())]);
-        if let Some(key) = key {
-            env.insert("MW_APP_PRIVATE_KEY".to_owned(), key.to_owned());
-        }
+        let env = BTreeMap::from([("GH_TOKEN".to_owned(), testing::fake_token())]);
         deps.env = Arc::new(Env(env));
         let client = GitHubClient::with_transport(
             millwright_adapters::secret::SecretString::new(testing::fake_token()),
@@ -266,105 +159,61 @@ mod tests {
         )
     }
 
-    fn wanted() -> Vec<(String, String)> {
-        shape().app_permissions.into_iter().collect()
-    }
-
-    fn registered(extra: &[(&str, &str)], without: Option<&str>) -> (FakeGitHub, String) {
-        let fake = FakeGitHub::new("acme", "web");
-        fake.set_up_app();
-        let mut held: Vec<(String, String)> = wanted()
-            .into_iter()
-            .filter(|(scope, _)| Some(scope.as_str()) != without)
-            .collect();
-        held.extend(
-            extra
-                .iter()
-                .map(|(scope, level)| ((*scope).to_owned(), (*level).to_owned())),
-        );
-        let held: Vec<(&str, &str)> = held
-            .iter()
-            .map(|(scope, level)| (scope.as_str(), level.as_str()))
-            .collect();
-        let pem = fake.register_app(4242, "acme-web-factory", &held);
-        fake.install_app(Some(&held));
-        (fake, pem)
-    }
-
     fn statuses(checks: &[Check]) -> Vec<Status> {
         checks.iter().map(|check| check.status).collect()
     }
 
     #[test]
-    fn an_app_that_was_never_created_fails_and_says_how_to_make_it() {
-        let fake = FakeGitHub::new("acme", "web");
-        let checks = run(&fake, None);
-        assert_eq!(statuses(&checks), [Status::Fail]);
-        assert!(checks[0].summary.contains("MW_APP_ID is not set"));
-    }
-
-    #[test]
-    fn a_stored_id_and_key_without_the_key_at_hand_is_ok_and_says_github_was_not_asked() {
+    fn installed_app_and_default_branch_environment_are_ok() {
         let fake = FakeGitHub::new("acme", "web");
         fake.set_up_app();
-        let checks = run(&fake, None);
-        assert_eq!(statuses(&checks), [Status::Ok]);
-        assert!(checks[0].notes[0].contains("GitHub was not asked"));
+        fake.put_default_branch_environment("mw-agents");
+        let checks = run(&fake);
+        assert_eq!(statuses(&checks), [Status::Ok, Status::Ok], "{checks:?}");
+        assert!(checks[0].summary.contains("millwright"));
+        assert!(checks[1].summary.contains("mw-agents"));
     }
 
     #[test]
-    fn a_missing_key_secret_fails() {
+    fn missing_app_and_missing_environment_both_fail_with_remediation() {
         let fake = FakeGitHub::new("acme", "web");
-        fake.put_variable("MW_APP_ID", "4242");
-        let checks = run(&fake, None);
-        assert_eq!(statuses(&checks), [Status::Fail]);
-        assert!(checks[0].summary.contains("MW_APP_PRIVATE_KEY is missing"));
-    }
-
-    #[test]
-    fn an_installed_app_with_the_permissions_the_stages_need_is_ok() {
-        let (fake, pem) = registered(&[], None);
-        let checks = run(&fake, Some(&pem));
-        assert_eq!(statuses(&checks), [Status::Ok], "{checks:?}");
-        assert!(checks[0].summary.contains("acme-web-factory installed"));
-    }
-
-    #[test]
-    fn a_permission_that_the_app_lacks_fails_and_is_named() {
-        let (fake, pem) = registered(&[], Some("issues"));
-        let checks = run(&fake, Some(&pem));
-        assert_eq!(statuses(&checks), [Status::Fail]);
+        let checks = run(&fake);
+        assert_eq!(
+            statuses(&checks),
+            [Status::Fail, Status::Fail],
+            "{checks:?}"
+        );
+        assert!(checks[0].summary.contains("not installed"));
         assert!(
             checks[0]
-                .notes
+                .fix
                 .iter()
-                .any(|line| line.starts_with("issues:"))
+                .any(|fix| fix.contains("https://github.com/apps/millwright/installations/new"))
+        );
+        assert!(checks[1].summary.contains("does not exist"));
+    }
+
+    #[test]
+    fn unrestricted_environment_fails() {
+        let fake = FakeGitHub::new("acme", "web");
+        fake.install_github_app("millwright");
+        fake.put_environment("mw-agents");
+        let checks = run(&fake);
+        assert_eq!(statuses(&checks), [Status::Ok, Status::Fail], "{checks:?}");
+        assert!(
+            checks[1]
+                .summary
+                .contains("not restricted to default branch")
         );
     }
 
     #[test]
-    fn a_permission_that_no_stage_needs_is_a_warning() {
-        let (fake, pem) = registered(&[("workflows", "write")], None);
-        let checks = run(&fake, Some(&pem));
-        assert_eq!(statuses(&checks), [Status::Ok, Status::Warn]);
-        assert!(checks[1].summary.contains("workflows:write"));
-    }
-
-    #[test]
-    fn an_app_that_is_not_installed_fails() {
-        let (fake, pem) = registered(&[], None);
-        fake.install_app(None);
-        let checks = run(&fake, Some(&pem));
-        assert_eq!(statuses(&checks), [Status::Fail]);
-        assert!(checks[0].summary.contains("not installed"));
-    }
-
-    #[test]
-    fn a_key_that_github_does_not_accept_fails() {
-        let (fake, _) = registered(&[], None);
-        let (_, other) = registered(&[], None);
-        let checks = run(&fake, Some(&other));
-        assert_eq!(statuses(&checks), [Status::Fail]);
-        assert!(checks[0].summary.contains("does not accept the key"));
+    fn forbidden_installations_endpoint_warns_instead_of_failing() {
+        let fake = FakeGitHub::new("acme", "web");
+        fake.fail_installations(Some(403));
+        fake.put_default_branch_environment("mw-agents");
+        let checks = run(&fake);
+        assert_eq!(statuses(&checks), [Status::Warn, Status::Ok], "{checks:?}");
+        assert!(checks[0].summary.contains("cannot verify"));
     }
 }

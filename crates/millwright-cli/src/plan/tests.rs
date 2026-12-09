@@ -174,7 +174,7 @@ fn json_counts_each_action_and_names_the_reason() {
             summary["update"].as_u64(),
             summary["delete"].as_u64()
         ),
-        (Some(9), Some(2), Some(1)),
+        (Some(10), Some(2), Some(1)),
         "{summary}"
     );
     let reasons: Vec<(String, String, String)> = document["changes"]

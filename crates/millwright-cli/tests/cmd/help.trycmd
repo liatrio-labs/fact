@@ -22,7 +22,6 @@ Commands:
   cancel       Stop a task and cancel provider runs where supported
   destroy      Remove everything mw owns, and nothing else
   secrets      Manage the secrets that agent files reference
-  app          Manage the GitHub App of the factory
   auth         Manage local credentials
   explain      Explain an error or lint code at length
   schema       Print the JSON Schema for agent files or _factory.md
@@ -113,7 +112,6 @@ Commands:
   cancel       Stop a task and cancel provider runs where supported
   destroy      Remove everything mw owns, and nothing else
   secrets      Manage the secrets that agent files reference
-  app          Manage the GitHub App of the factory
   auth         Manage local credentials
   explain      Explain an error or lint code at length
   schema       Print the JSON Schema for agent files or _factory.md

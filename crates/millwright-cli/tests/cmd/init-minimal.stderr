@@ -1,1 +1,3 @@
 Next: run `mw validate`, then `mw plan`. `mw graph` shows the flow.
+Install the `millwright` GitHub App on acme/web:
+  https://github.com/apps/millwright/installations/new

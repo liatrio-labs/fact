@@ -50,6 +50,8 @@ const SLOW_DOWN_STEP_SECS: u64 = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenSource {
+    /// File written by `mw run token` (`MW_TOKEN_FILE`).
+    BrokerTokenFile,
     /// `GH_TOKEN` environment variable.
     GhToken,
     /// `GITHUB_TOKEN` environment variable.
@@ -65,6 +67,7 @@ impl TokenSource {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::BrokerTokenFile => "MW_TOKEN_FILE",
             Self::GhToken => "GH_TOKEN",
             Self::GithubToken => "GITHUB_TOKEN",
             Self::Keychain => "OS keychain (mw auth login github)",
@@ -76,6 +79,7 @@ impl TokenSource {
     #[must_use]
     pub const fn json_name(self) -> &'static str {
         match self {
+            Self::BrokerTokenFile => "broker_token_file",
             Self::GhToken => "gh_token",
             Self::GithubToken => "github_token",
             Self::Keychain => "keychain",
@@ -361,6 +365,20 @@ pub fn resolve_github_token(
     store: &dyn TokenStore,
     gh: &dyn GhCli,
 ) -> Result<ResolvedToken, AuthError> {
+    if let Some(path) = env
+        .var(crate::broker::TOKEN_FILE_ENV)
+        .map(|val| val.trim().to_owned())
+        .filter(|val| !val.is_empty())
+        && let Ok(contents) = std::fs::read_to_string(&path)
+    {
+        let trimmed = contents.trim();
+        if !trimmed.is_empty() {
+            return Ok(ResolvedToken {
+                token: SecretString::new(trimmed.to_owned()),
+                source: TokenSource::BrokerTokenFile,
+            });
+        }
+    }
     if let Some(token) = non_empty_env(env, "GH_TOKEN") {
         return Ok(ResolvedToken {
             token,

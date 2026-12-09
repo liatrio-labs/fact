@@ -6,8 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use millwright_adapters::app;
-use millwright_adapters::github::GitHubClient;
+use millwright_adapters::github::{self, GitHubClient};
 use millwright_adapters::http::{BoxFuture, Method, block_on};
 use millwright_adapters::managed::control::{
     self, AgentSpec, EnvironmentSpec, Remote, StageInput, agent_address, environment_address,
@@ -20,7 +19,7 @@ use millwright_adapters::plan::{
 use millwright_adapters::secret::scrub_secrets;
 use millwright_config::plan::{FactoryShape, MANAGED_PROVIDER};
 use millwright_config::policy::RepoName;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::anthropic::{self, factory_name};
 use crate::auth::AuthDeps;
@@ -34,8 +33,6 @@ const SYSTEM: &str = "Claude Managed Agents";
 pub(crate) struct Read {
     /// The Anthropic resources of the factory, or why they cannot be read.
     anthropic: Result<Remotes, String>,
-    /// Whether the GitHub environment exists; `None` when it cannot be read.
-    environment: Option<bool>,
     /// The Actions variables that were read, with their values; `None` for a missing one.
     variables: BTreeMap<String, Option<String>>,
     /// The client that read them, for apply.
@@ -109,10 +106,6 @@ fn variable_address(name: &str) -> Address {
     Address::new(GITHUB, VARIABLE_KIND, name)
 }
 
-fn environment_github_address(name: &str) -> Address {
-    Address::new(GITHUB, ENVIRONMENT_KIND, name)
-}
-
 /// The Actions variables the agent jobs read, with the value the files give, if any.
 fn wanted_variables(shape: &FactoryShape) -> Vec<(&'static str, &'static str, Option<String>)> {
     let ids = &shape.anthropic;
@@ -166,20 +159,8 @@ async fn read_github(
     client: &GitHubClient,
     repo: &RepoName,
     shape: &FactoryShape,
-) -> (Option<bool>, BTreeMap<String, Option<String>>) {
+) -> BTreeMap<String, Option<String>> {
     let base = format!("/repos/{}/{}", repo.owner(), repo.name());
-    let environment = match client
-        .request(
-            Method::Get,
-            &format!("{base}/environments/{}", shape.anthropic.environment),
-            None,
-        )
-        .await
-    {
-        Ok(_) => Some(true),
-        Err(error) if error.status() == Some(404) => Some(false),
-        Err(_) => None,
-    };
     let mut variables = BTreeMap::new();
     for (name, _, _) in wanted_variables(shape) {
         match client
@@ -202,7 +183,7 @@ async fn read_github(
             Err(_) => {}
         }
     }
-    (environment, variables)
+    variables
 }
 
 /// Reads the resources, or `None` when no stage uses `provider: claude-managed`.
@@ -222,16 +203,15 @@ pub(crate) fn read(
             Ok(client) => read_anthropic(client, factory).await,
             Err(why) => Err(why.clone()),
         };
-        let (environment, variables) = read_github(github, repo, shape).await;
-        (anthropic, environment, variables)
+        let variables = read_github(github, repo, shape).await;
+        (anthropic, variables)
     });
-    let (anthropic, environment, variables) = match outcome {
+    let (anthropic, variables) = match outcome {
         Ok(read) => read,
-        Err(error) => (Err(error.to_string()), None, BTreeMap::new()),
+        Err(error) => (Err(error.to_string()), BTreeMap::new()),
     };
     Some(Read {
         anthropic,
-        environment,
         variables,
         client: client.ok(),
     })
@@ -284,43 +264,8 @@ pub(crate) fn compare(shape: &FactoryShape, read: &Read, entries: &[InventoryEnt
             ..Plan::default()
         },
     };
-    compare_environment(shape, read, &mut plan);
     compare_variables(shape, read, &mut plan);
     plan
-}
-
-fn compare_environment(shape: &FactoryShape, read: &Read, plan: &mut Plan) {
-    let name = &shape.anthropic.environment;
-    let address = environment_github_address(name);
-    let why = vec![
-        "the agent jobs of claude-managed stages run in it; the OIDC subject names it".to_owned(),
-    ];
-    match read.environment {
-        Some(true) => plan.unchanged.push(address),
-        Some(false) => plan.changes.push(Change {
-            address,
-            action: Action::Create,
-            reason: Reason::Config,
-            fields: vec![FieldChange {
-                path: "name".to_owned(),
-                before: None,
-                after: Some(name.clone()),
-            }],
-            why,
-            help: Vec::new(),
-        }),
-        None => plan.changes.push(Change {
-            address,
-            action: Action::Blocked,
-            reason: Reason::Blocked,
-            fields: Vec::new(),
-            why,
-            help: vec![
-                "the credential cannot read the repository's environments".to_owned(),
-                "apply with a credential that administers the repository".to_owned(),
-            ],
-        }),
-    }
 }
 
 fn compare_variables(shape: &FactoryShape, read: &Read, plan: &mut Plan) {
@@ -414,10 +359,11 @@ pub(crate) fn identity_lines(shape: &FactoryShape, repo: &RepoName) -> Vec<Strin
     lines
 }
 
-/// Carries out the claude-managed steps of an apply.
+/// Carries out the claude-managed and GitHub environment/variable steps of an apply.
 pub(crate) struct Executor<'a> {
     pub(crate) shape: &'a FactoryShape,
     pub(crate) repo: &'a RepoName,
+    pub(crate) default_branch: &'a str,
     pub(crate) github: &'a GitHubClient,
     pub(crate) read: Option<&'a Read>,
 }
@@ -539,19 +485,16 @@ impl Executor<'_> {
 
     async fn github_environment(&self, step: &Step) -> Result<Executed, ApplyError> {
         let name = step.change.address.name();
-        self.github
-            .request(
-                Method::Put,
-                &format!(
-                    "/repos/{}/{}/environments/{name}",
-                    self.repo.owner(),
-                    self.repo.name()
-                ),
-                Some(json!({}).to_string()),
-            )
-            .await?;
+        github::ensure_default_branch_environment(
+            self.github,
+            self.repo.owner(),
+            self.repo.name(),
+            name,
+            self.default_branch,
+        )
+        .await?;
         Ok(Executed {
-            note: format!("environment {name}"),
+            note: format!("environment {name} ({} only)", self.default_branch),
             id: None,
         })
     }
@@ -568,7 +511,7 @@ impl Executor<'_> {
                 field: "value",
             });
         };
-        app::set_variable(
+        github::set_variable(
             self.github,
             self.repo.owner(),
             self.repo.name(),

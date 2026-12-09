@@ -16,15 +16,11 @@ mod tests;
 /// The provider name of the Claude action; its agent run is the workflow run of the stage.
 const CLAUDE_PROVIDER: &str = "claude-code-action";
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 
-use millwright_adapters::app::{
-    MintError, MintedToken, StageJob, github_output_entry, mask_lines, mint_installation_token,
-    stage_permissions,
-};
+use millwright_adapters::broker::TOKEN_FILE_ENV;
 use millwright_adapters::github::GitHubClient;
 use millwright_adapters::http::{Method, block_on};
 use millwright_adapters::issues::GitHubIssues;
@@ -70,7 +66,6 @@ use crate::task;
 use crate::validate::Discovered;
 
 const USAGE: u8 = 2;
-const AUTH_ERROR: u8 = 4;
 const OFFLINE: u8 = 7;
 
 const INTENT_PATH: &str = ".mw/result/intent.json";
@@ -344,26 +339,15 @@ fn run_phase_with_factory<O: Write, E: Write>(
     ctx: &PhaseRunArgs<'_>,
     output: &mut Output<O, E>,
 ) -> u8 {
-    let job = match ctx.phase {
-        Phase::Agent => StageJob::Agent,
-        Phase::Prepare | Phase::Collect => StageJob::Prepare,
-        Phase::Finish => StageJob::Finish,
-    };
-    let (client, minted_token) = match acquire_client(job, ctx, output) {
-        Ok(pair) => pair,
+    let client = match plan::client(ctx.global, ctx.deps) {
+        Ok(client) => client.client,
         Err((diag, code)) => {
             output.diagnostic(&diag);
             return code;
         }
     };
     if !ctx.global.json && ctx.deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true") {
-        mask_stage_secrets(
-            ctx.phase,
-            ctx.agent_shape,
-            ctx.deps,
-            minted_token.as_ref(),
-            output,
-        );
+        mask_stage_secrets(ctx.phase, ctx.agent_shape, ctx.deps, output);
     }
 
     let login = task::factory_login(ctx.shape, ctx.deps);
@@ -408,8 +392,8 @@ fn run_phase_with_factory<O: Write, E: Write>(
         limits,
         routes: &routes,
     };
-    let grant = grant_from_token(minted_token.as_ref());
-    let repo_token = repo_token(ctx, minted_token.as_ref());
+    let grant = Grant::new(["issues:write", "contents:write", "pull_requests:write"]);
+    let repo_token = repo_token(ctx);
     let env = StageEnv {
         client: &client,
         adapter: &adapter,
@@ -513,147 +497,69 @@ fn fail_stage<O: Write, E: Write>(error: &StageError, output: &mut Output<O, E>)
     }
 }
 
-fn acquire_client<O: Write, E: Write>(
-    job: StageJob,
-    ctx: &PhaseRunArgs<'_>,
-    output: &mut Output<O, E>,
-) -> Result<(GitHubClient, Option<MintedToken>), (Box<Diagnostic>, u8)> {
-    let use_app = ctx.shape.identity.kind == IdentityKind::GithubApp
-        && !ctx.args.run.local
-        && !ctx.args.run.dry_run
-        && ctx.deps.env.var("MW_APP_ID").is_some()
-        && ctx.deps.env.var(plan::APP_KEY_ENV).is_some();
-    if use_app {
-        let raw_id = ctx.deps.env.var("MW_APP_ID").unwrap_or_default();
-        let app_id = raw_id.trim().parse::<u64>().map_err(|_| {
-            (
-                Box::new(Diagnostic::new(
-                    &codes::MW0003,
-                    format!("invalid `MW_APP_ID` `{raw_id}`"),
-                )),
-                AUTH_ERROR,
-            )
-        })?;
-        let key_raw = ctx.deps.env.var(plan::APP_KEY_ENV).unwrap_or_default();
-        let pem = if key_raw.contains("-----BEGIN") {
-            key_raw
-        } else {
-            fs::read_to_string(key_raw.trim()).map_err(|err| {
-                (
-                    Box::new(
-                        Diagnostic::new(
-                            &codes::MW0003,
-                            format!("could not read {}", plan::APP_KEY_ENV),
-                        )
-                        .note(err.to_string()),
-                    ),
-                    AUTH_ERROR,
-                )
-            })?
-        };
-        let transport = ctx.deps.http_transport().map_err(|d| (d, task::RUNTIME))?;
-        let base_client =
-            GitHubClient::with_transport(SecretString::new(String::new()), transport.clone())
-                .with_api_base_url(ctx.deps.api_base_url.clone())
-                .with_clock(std::sync::Arc::clone(&ctx.deps.clock))
-                .with_sleeper(std::sync::Arc::clone(&ctx.deps.sleeper))
-                .with_jitter(std::sync::Arc::clone(&ctx.deps.jitter));
-
-        let scope_set = scopes_for_job(job, ctx.agent_shape, ctx.graph);
-        let scope_refs: Vec<&str> = scope_set.iter().map(String::as_str).collect();
-        let reads_ci = ctx.agent_shape.agent.contains("actions:read");
-        let permissions = stage_permissions(job, &scope_refs, reads_ci);
-        let now = task::now(ctx.deps);
-        let minted = task::run_async(
-            mint_installation_token(
-                &base_client,
-                (ctx.repo.owner(), ctx.repo.name()),
-                app_id,
-                &pem,
-                now,
-                &permissions,
-            ),
-            output,
-        )
-        .map_err(|code| {
-            (
-                Box::new(Diagnostic::new(
-                    &codes::MW0003,
-                    "could not run async runtime",
-                )),
-                code,
-            )
-        })?
-        .map_err(|err| (mint_diagnostic(&err), AUTH_ERROR))?;
-
-        let scoped_client = GitHubClient::with_transport(
-            SecretString::new(minted.token.expose().to_owned()),
-            transport,
-        )
-        .with_api_base_url(ctx.deps.api_base_url.clone())
-        .with_clock(std::sync::Arc::clone(&ctx.deps.clock))
-        .with_sleeper(std::sync::Arc::clone(&ctx.deps.sleeper))
-        .with_jitter(std::sync::Arc::clone(&ctx.deps.jitter));
-        return Ok((scoped_client, Some(minted)));
-    }
-    let client = plan::client(ctx.global, ctx.deps)?;
-    Ok((client.client, None))
-}
-
-/// The token that a claude-managed session mounts the repository with: the stage's read-only
-/// App token, or in token-only mode the job's own token. Never a person's token.
-fn repo_token(ctx: &PhaseRunArgs<'_>, minted: Option<&MintedToken>) -> Option<SecretString> {
-    if let Some(minted) = minted {
-        return Some(SecretString::new(minted.token.expose().to_owned()));
-    }
+/// The token that a claude-managed session mounts the repository with: the broker-minted
+/// read-only token from `MW_TOKEN_FILE`, or in `actions-token` mode the job's own token.
+/// Never a person's token.
+fn repo_token(ctx: &PhaseRunArgs<'_>) -> Option<SecretString> {
     let in_job = ctx.deps.env.var("GITHUB_ACTIONS").as_deref() == Some("true");
-    (in_job && ctx.shape.identity.kind == IdentityKind::ActionsToken)
+    if !in_job {
+        return None;
+    }
+    if ctx.shape.identity.uses_broker() {
+        return ctx
+            .deps
+            .env
+            .var(TOKEN_FILE_ENV)
+            .and_then(|path| fs::read_to_string(path.trim()).ok())
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+            .map(SecretString::new);
+    }
+    (ctx.shape.identity.kind == IdentityKind::ActionsToken)
         .then(|| ctx.deps.env.var("GH_TOKEN"))
         .flatten()
         .filter(|token| !token.trim().is_empty())
         .map(SecretString::new)
 }
 
-fn mint_diagnostic(error: &MintError) -> Box<Diagnostic> {
-    Box::new(Diagnostic::new(&codes::MW0706, error.to_string()))
-}
-
-fn scopes_for_job(job: StageJob, agent_shape: &AgentShape, graph: &Graph) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    match job {
-        StageJob::Prepare => {
-            for s in &agent_shape.prepare {
-                set.insert((*s).to_owned());
-            }
-        }
-        StageJob::Agent => {}
-        StageJob::Finish => {
-            for s in &agent_shape.finish {
-                set.insert((*s).to_owned());
-            }
-            let has_self_loop = graph.edges.iter().any(|e| {
-                e.state == EdgeState::Valid && e.from == agent_shape.id && e.to == agent_shape.id
-            });
-            if has_self_loop {
-                set.insert("actions:write".to_owned());
+fn mask_lines<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for value in values {
+        for line in value.lines() {
+            if !line.is_empty() {
+                out.push_str("::add-mask::");
+                out.push_str(line);
+                out.push('\n');
             }
         }
     }
-    set
+    out
+}
+
+fn github_output_entry(name: &str, value: &str) -> Option<String> {
+    if name.is_empty()
+        || name
+            .bytes()
+            .any(|b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    {
+        return None;
+    }
+    if !value.contains('\n') && !value.contains('\r') {
+        return Some(format!("{name}={value}\n"));
+    }
+    let mut delimiter = "MW_EOF".to_owned();
+    while value.contains(&delimiter) {
+        delimiter.push('_');
+    }
+    Some(format!("{name}<<{delimiter}\n{value}\n{delimiter}\n"))
 }
 
 fn mask_stage_secrets<O: Write, E: Write>(
     phase: Phase,
     agent_shape: &AgentShape,
     deps: &AuthDeps,
-    minted: Option<&MintedToken>,
     output: &mut Output<O, E>,
 ) {
-    if let Some(minted) = minted {
-        for line in mask_lines([minted.token.expose()]).lines() {
-            output.result(line);
-        }
-    }
     let names: &[String] = match phase {
         Phase::Prepare => &agent_shape.prepare_secrets,
         Phase::Agent => &agent_shape.secrets,
@@ -666,20 +572,6 @@ fn mask_stage_secrets<O: Write, E: Write>(
                 output.result(line);
             }
         }
-    }
-}
-
-fn grant_from_token(minted: Option<&MintedToken>) -> Grant {
-    match minted {
-        Some(token) => {
-            let entries: Vec<String> = token
-                .permissions
-                .iter()
-                .map(|(scope, level)| format!("{scope}:{level}"))
-                .collect();
-            Grant::new(entries.iter().map(String::as_str))
-        }
-        None => Grant::new(["issues:write", "contents:write", "pull_requests:write"]),
     }
 }
 

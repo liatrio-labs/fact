@@ -5,7 +5,7 @@
 //! The comparison is the one `mw plan` makes, so doctor and plan never disagree.
 
 use millwright_adapters::doctor::Check;
-use millwright_adapters::github::GitHubClient;
+use millwright_adapters::github::{self, GitHubClient};
 use millwright_adapters::http::block_on;
 use millwright_adapters::managed;
 use millwright_adapters::plan::{Action, Change, Plan, inventory};
@@ -13,7 +13,7 @@ use millwright_config::plan::FactoryShape;
 use millwright_config::policy::RepoName;
 
 use crate::auth::AuthDeps;
-use crate::plan::managed::{self as resources, ENVIRONMENT_KIND, GITHUB, VARIABLE_KIND};
+use crate::plan::managed::{self as resources, GITHUB, VARIABLE_KIND};
 
 const IDENTITY: &str = "managed.identity";
 const ENVIRONMENT: &str = "managed.environment";
@@ -35,11 +35,13 @@ pub(super) fn checks(
         .map(|found| found.entries)
         .unwrap_or_default();
     let plan = resources::compare(shape, &read, &entries);
-    vec![
-        identity(shape, repo, &plan),
-        environment(shape, &plan),
-        agents(read.anthropic_error(), &plan),
-    ]
+    let mut out = vec![identity(shape, repo, &plan)];
+    // When using the broker, `doctor/app.rs` already checks the deployment environment.
+    if !shape.identity.uses_broker() {
+        out.push(environment(client, repo, shape));
+    }
+    out.push(agents(read.anthropic_error(), &plan));
+    out
 }
 
 fn of<'a>(plan: &'a Plan, adapter: &str, kind: Option<&str>) -> Vec<&'a Change> {
@@ -87,21 +89,45 @@ fn identity(shape: &FactoryShape, repo: &RepoName, plan: &Plan) -> Check {
     check.fix("run `mw apply` to set them from _factory.md")
 }
 
-fn environment(shape: &FactoryShape, plan: &Plan) -> Check {
+fn environment(client: &GitHubClient, repo: &RepoName, shape: &FactoryShape) -> Check {
+    use millwright_adapters::github::EnvironmentState;
+
     let name = &shape.anthropic.environment;
-    match of(plan, GITHUB, Some(ENVIRONMENT_KIND)).first() {
-        None => Check::ok(ENVIRONMENT, format!("the GitHub environment {name} exists")),
-        Some(change) if change.action == Action::Blocked => Check::warn(
-            ENVIRONMENT,
-            format!("cannot read the GitHub environment {name}"),
+    let outcome = block_on(async {
+        let info = client.repository(repo.owner(), repo.name()).await?;
+        let state = github::read_environment(
+            client,
+            repo.owner(),
+            repo.name(),
+            name,
+            &info.default_branch,
         )
-        .note("the credential cannot read the repository's environments"),
-        Some(_) => Check::fail(
+        .await;
+        Ok::<_, millwright_adapters::github::GitHubError>((info.default_branch, state))
+    });
+    match outcome {
+        Ok(Ok((default_branch, EnvironmentState::DefaultBranchOnly))) => Check::ok(
+            ENVIRONMENT,
+            format!("the GitHub environment {name} deploys from `{default_branch}` only"),
+        ),
+        Ok(Ok((default_branch, EnvironmentState::Unrestricted { current }))) => Check::fail(
+            ENVIRONMENT,
+            format!(
+                "the GitHub environment {name} is not restricted to `{default_branch}` (currently: {current})"
+            ),
+        )
+        .fix("run `mw apply`"),
+        Ok(Ok((_, EnvironmentState::Missing))) => Check::fail(
             ENVIRONMENT,
             format!("the GitHub environment {name} does not exist"),
         )
         .note("the claude-managed agent jobs run in it, and the OIDC subject names it")
         .fix("run `mw apply`"),
+        Ok(Ok((_, EnvironmentState::Unreadable)) | Err(_)) | Err(_) => Check::warn(
+            ENVIRONMENT,
+            format!("cannot read the GitHub environment {name}"),
+        )
+        .note("the credential cannot read the repository's environments"),
     }
 }
 
@@ -200,7 +226,9 @@ mod tests {
 
     #[test]
     fn a_new_repository_is_told_to_apply_the_variables_the_environment_and_the_agents() {
-        let found = run(&FakeGitHub::new("acme", "web"), true, &shape());
+        let mut shape = shape();
+        shape.identity.kind = millwright_config::identity::IdentityKind::ActionsToken;
+        let found = run(&FakeGitHub::new("acme", "web"), true, &shape);
         let identity = line(&found, IDENTITY);
         assert_eq!(identity.status, Status::Fail, "{identity:?}");
         assert!(identity.summary.contains(managed::RULE_VARIABLE));
@@ -245,8 +273,9 @@ mod tests {
     #[test]
     fn a_set_up_repository_passes_and_without_a_key_the_agents_are_skipped() {
         let github = FakeGitHub::new("acme", "web");
-        let shape = shape();
-        github.put_environment("mw-agents");
+        let mut shape = shape();
+        shape.identity.kind = millwright_config::identity::IdentityKind::ActionsToken;
+        github.put_default_branch_environment("mw-agents");
         github.put_variable(
             managed::RULE_VARIABLE,
             shape.anthropic.federation_rule.as_deref().expect("a rule"),

@@ -17,7 +17,7 @@ This directory defines the dogfood software factory for `liatrio-labs/millwright
 Generated workflows in `.github/workflows/mw-*.yml` are deployed once the repository has:
 
 1. A tagged release whose pinned `liatrio-labs/millwright/setup` SHA contains `setup/action.yml`.
-2. A factory GitHub App (`mw app create`) with `MW_APP_ID` and `MW_APP_PRIVATE_KEY` set.
+2. The `millwright` GitHub App installed on the repository (`https://github.com/apps/millwright/installations/new`) — no private key or GitHub secret required.
 3. The agent secret set (`mw secrets set MW_ANTHROPIC_API_KEY`).
 4. Branch protection and `.github/CODEOWNERS` covering `.millwright/agents/` and `.github/workflows/`.
 5. `mw apply` run to write `.github/workflows/mw-*.yml` and commit them, then an issue labeled `factory` to deliver a reviewed pull request for a human to merge.

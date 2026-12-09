@@ -21,8 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::plan::{Action, Address, Change, FieldChange, Reason};
 
 pub use pins::{
-    ALL as PINS, CHECKOUT, CLAUDE_CODE_ACTION, CREATE_GITHUB_APP_TOKEN, DOWNLOAD_ARTIFACT, Pin,
-    SETUP, UPLOAD_ARTIFACT,
+    ALL as PINS, CHECKOUT, CLAUDE_CODE_ACTION, DOWNLOAD_ARTIFACT, Pin, SETUP, UPLOAD_ARTIFACT,
 };
 
 /// The adapter id in an address.
@@ -75,10 +74,15 @@ pub struct FactorySpec {
     /// The directory of the agent files from the repository root.
     pub directory: String,
     /// Token-only mode (`kind: actions-token`): each job acts with its own `GITHUB_TOKEN`, and
-    /// its `permissions:` are what the job needs. Without it, a job holds no write permission
-    /// of its own and asks the factory app for a token.
+    /// its `permissions:` are what the job needs. Without it (`mode: liatrio`), each job runs in
+    /// `environment` with `id-token: write` and exchanges its OIDC JWT with the token broker.
     pub job_token: bool,
-    /// The GitHub environment of `claude-managed` agent jobs, which the OIDC subject names.
+    /// OIDC token broker URL (`identities.github.broker-url`).
+    pub broker_url: String,
+    /// OIDC audience (`identities.github.audience`).
+    pub broker_audience: String,
+    /// The GitHub deployment environment for broker-authenticated and `claude-managed` jobs
+    /// (default `mw-agents`, restricted to the default branch only).
     pub agent_environment: String,
     /// The optional federation variables that `identities.anthropic` sets, such as
     /// `ANTHROPIC_WORKSPACE_ID`, passed to `claude-managed` agent jobs besides the rule and
@@ -302,14 +306,11 @@ pub(crate) fn job_permissions(
     if job_token {
         token_ceiling(kind, stage)
     } else {
-        let mut asked = BTreeMap::from([
+        BTreeMap::from([
             ("attestations".to_owned(), "read".to_owned()),
             ("contents".to_owned(), "read".to_owned()),
-        ]);
-        if federated(kind, stage) {
-            asked.insert("id-token".to_owned(), "write".to_owned());
-        }
-        asked
+            ("id-token".to_owned(), "write".to_owned()),
+        ])
     }
 }
 
@@ -320,9 +321,7 @@ fn ceiling(kind: JobKind, stage: Option<&Stage>, job_token: bool) -> BTreeMap<St
     let mut allowed = BTreeMap::new();
     allowed.insert("attestations".to_owned(), "read".to_owned());
     allowed.insert("contents".to_owned(), "read".to_owned());
-    if federated(kind, stage) {
-        allowed.insert("id-token".to_owned(), "write".to_owned());
-    }
+    allowed.insert("id-token".to_owned(), "write".to_owned());
     let writes = match (kind, stage) {
         (JobKind::Prepare, Some(stage)) => &stage.prepare,
         (JobKind::Finish, Some(stage)) => &stage.finish,

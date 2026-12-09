@@ -134,7 +134,7 @@ Questions that were open and are now decided. The linked spec has the design.
 | Q-TF-PROVIDERS | Rust adapters only; no Terraform. | [0004](specs/0004-providers.md#rust-traits-sketch) |
 | Q-CURSOR-AUTOMATIONS | Yes: Cursor automation mode, where a Cursor Automation owns the trigger and mw sets the marker it fires on. Experimental, because writes are checked after the fact. | [0004](specs/0004-providers.md#cursor-automation-mode) |
 | Q-TOKEN-ONLY | Yes: a reduced token-only mode (`kind: actions-token`) with `workflow_dispatch` chaining. Its losses (CI on factory PRs, a distinct identity, Projects, multiple repositories) are documented. | [0006](specs/0006-identity-and-secrets.md#token-only-mode) |
-| Q-SHARED-APP | Both: a per-factory app (default) or one shared org-wide app. | [0006](specs/0006-identity-and-secrets.md#shared-org-wide-app) |
+| Q-SHARED-APP | Superseded (2026-12-09): Liatrio-hosted public `millwright` GitHub App + OIDC broker (`mode: liatrio`) is the default; self-hosted broker is a future option. | [0010](specs/0010-github-identity-broker.md#decision-record-2026-12-09) |
 | Q-DEVICE-FLOW-APP | Ship a millwright OAuth client id for `mw auth login github` (device flow). `gh` is not required. | [0006](specs/0006-identity-and-secrets.md#local-github-authentication) |
 | Q-SIGNING | Sigstore-signed releases (GitHub artifact attestations), verified by the setup action, from v0.1. | [0007](specs/0007-security.md#supply-chain-of-mw-itself) |
 | Q-SANDBOX-ORG | The `liatrio-labs` organization, with throwaway repositories per run. | [0009](specs/0009-testing-and-evals.md#sandbox-integration-and-end-to-end-tests) |
@@ -146,7 +146,7 @@ Questions that were open and are now decided. The linked spec has the design.
 | Q-SETUP-ACTION | The setup action lives in the millwright repository (`liatrio-labs/millwright/setup`); `cargo binstall` is supported. | [0004](specs/0004-providers.md#github-actions-event-adapter) |
 | Q-PROJECTS-USER | Organization-owned Projects only for v0.1. | [0002](specs/0002-agent-files.md#project-tool-provider-github-issues) |
 | Q-EDITOR | Publish the JSON Schemas and document editor setup. No editor extension in v0.1. | [0002](specs/0002-agent-files.md#editor-setup) |
-| Q-HEADLESS-APP | Print a URL to open on any machine, then paste the code back into mw. | [0006](specs/0006-identity-and-secrets.md#creating-the-app-manifest-flow) |
+| Q-HEADLESS-APP | Superseded (2026-12-09): per-repo app manifest creation (`mw app create`) removed in favor of the hosted `millwright` App + OIDC broker. | [0010](specs/0010-github-identity-broker.md#decision-record-2026-12-09) |
 | Q-LINEAR-EVENTS | Deferred past v0.1; stays on the roadmap with the Linear adapter. | [0004](specs/0004-providers.md#later-adapters) |
 | Q-JIRA | Deferred past v0.1; stays on the roadmap with the Jira adapter. | [0004](specs/0004-providers.md#later-adapters) |
 | Q-COPILOT-IDENTITY | Deferred past v0.1; stays on the roadmap with the Copilot adapter. | [0004](specs/0004-providers.md#later-adapters) |

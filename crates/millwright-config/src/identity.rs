@@ -1,73 +1,100 @@
-//! The GitHub identity the factory acts as, and the permissions its app needs
-//! (`docs/specs/0006-identity-and-secrets.md`, "GitHub adapter: the factory GitHub App").
+//! The GitHub identity the factory acts as (`docs/specs/0010-github-identity-broker.md`,
+//! `docs/specs/0006-identity-and-secrets.md`).
 //!
-//! The permissions are computed from the files, never taken from a template: an app that never
-//! opens a pull request does not get `pull_requests: write`, and a factory with no `set-status`
-//! hook and no Projects field gets no project permission.
+//! By default, a factory uses the Liatrio-hosted public `millwright` GitHub App backed by an
+//! OIDC token broker (`mode: liatrio`). Broker URL, OIDC audience, app slug, and GitHub
+//! environment are config values rather than separate code paths so a self-hosted broker can be
+//! pointed to with no redesign.
 
 use std::collections::BTreeMap;
 
 use crate::node::{Entry, Node};
 
-/// What kind of identity `identities.github` asks for.
+/// Default public GitHub App slug owned by Liatrio.
+pub const DEFAULT_APP_SLUG: &str = "millwright";
+
+/// Default Liatrio-hosted OIDC token broker URL (and default OIDC audience).
+pub const DEFAULT_BROKER_URL: &str = "https://broker.millwright.liatr.io";
+
+/// Default GitHub environment that broker-authenticated and `claude-managed` jobs run in.
+pub const DEFAULT_AGENT_ENVIRONMENT: &str = "mw-agents";
+
+/// What kind of GitHub identity `identities.github` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityKind {
-    /// A GitHub App that mw creates, or that already exists.
-    GithubApp,
-    /// The job's own token. It cannot start the next stage, so the factory loses chaining.
+    /// Public `millwright` GitHub App + OIDC token broker (`mode: liatrio`, the default).
+    Liatrio,
+    /// The job's own `GITHUB_TOKEN` (`mode: actions-token` or `kind: actions-token`).
     ActionsToken,
 }
 
-/// The `identities.github` block.
+/// The `identities.github` block, with Liatrio-hosted defaults for any omitted value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityShape {
-    /// The kind.
+    /// The mode (`Liatrio` by default).
     pub kind: IdentityKind,
-    /// The name of the app: `identities.github.name`, or the default.
-    pub name: String,
-    /// `identities.github.existing`: the app is not created by mw.
-    pub existing: bool,
-    /// `identities.github.shared`: one app shared by many repositories, owned by someone else.
-    pub shared: bool,
+    /// GitHub App slug (`identities.github.app`, default `"millwright"`).
+    pub app: String,
+    /// OIDC token broker URL (`identities.github.broker-url`).
+    pub broker_url: String,
+    /// OIDC `aud` claim sent to GitHub Actions (`identities.github.audience`, defaults to `broker_url`).
+    pub audience: String,
+    /// GitHub deployment environment (`identities.github.environment`, default `"mw-agents"`).
+    pub environment: String,
 }
 
 impl IdentityShape {
-    /// Whether mw may change the app (create it, and set its keys and variables).
+    /// Whether this factory exchanges GitHub Actions OIDC tokens with the broker.
     #[must_use]
-    pub const fn mw_manages_app(&self) -> bool {
-        !self.existing && !self.shared
+    pub const fn uses_broker(&self) -> bool {
+        matches!(self.kind, IdentityKind::Liatrio)
+    }
+
+    /// URL where a repository owner installs this GitHub App.
+    #[must_use]
+    pub fn install_url(&self) -> String {
+        format!("https://github.com/apps/{}/installations/new", self.app)
+    }
+
+    /// GitHub login of the app's bot user (`<app>[bot]`), or `github-actions[bot]` in
+    /// `actions-token` mode.
+    #[must_use]
+    pub fn bot_login(&self) -> String {
+        if self.kind == IdentityKind::ActionsToken {
+            "github-actions[bot]".to_owned()
+        } else {
+            format!("{}[bot]", self.app)
+        }
     }
 }
 
-/// The identity of a factory with no `identities` block, named after the factory.
+/// The identity of a factory, defaulting to the Liatrio-hosted `millwright` app and broker.
 #[must_use]
-pub fn identity(entries: &[Entry], factory_name: Option<&str>) -> IdentityShape {
+pub fn identity(entries: &[Entry], _factory_name: Option<&str>) -> IdentityShape {
     let block = block(entries);
     let text = |key: &str| {
         block.iter().find_map(|entry| match &entry.value.value {
-            Node::Text(text) if entry.key.value == key => Some(text.clone()),
+            Node::Text(text) if entry.key.value == key && !text.trim().is_empty() => {
+                Some(text.trim().to_owned())
+            }
             _ => None,
         })
     };
-    let flag = |key: &str| {
-        block.iter().any(|entry| {
-            entry.key.value == key
-                && matches!(
-                    &entry.value.value,
-                    Node::Other(serde_json::Value::Bool(true)) | Node::Map(_)
-                )
-        })
-    };
-    let kind = match text("kind").as_deref() {
+    let mode = text("mode").or_else(|| text("kind"));
+    let kind = match mode.as_deref() {
         Some("actions-token") => IdentityKind::ActionsToken,
-        _ => IdentityKind::GithubApp,
+        _ => IdentityKind::Liatrio,
     };
-    let shared = flag("shared");
+    let app = text("app").unwrap_or_else(|| DEFAULT_APP_SLUG.to_owned());
+    let broker_url = text("broker-url").unwrap_or_else(|| DEFAULT_BROKER_URL.to_owned());
+    let audience = text("audience").unwrap_or_else(|| broker_url.clone());
+    let environment = text("environment").unwrap_or_else(|| DEFAULT_AGENT_ENVIRONMENT.to_owned());
     IdentityShape {
         kind,
-        name: text("name").unwrap_or_else(|| default_name(factory_name)),
-        existing: flag("existing") || shared,
-        shared,
+        app,
+        broker_url,
+        audience,
+        environment,
     }
 }
 
@@ -91,9 +118,6 @@ fn named_block<'a>(entries: &'a [Entry], name: &str) -> &'a [Entry] {
         _ => &[],
     }
 }
-
-/// The GitHub environment that `claude-managed` agent jobs run in by default.
-pub const DEFAULT_AGENT_ENVIRONMENT: &str = "mw-agents";
 
 /// The `identities.anthropic` block: how `claude-managed` agent jobs reach the Claude API with
 /// workload identity federation. None of these ids is a secret; `mw apply` stores them as
@@ -144,15 +168,6 @@ pub fn anthropic(entries: &[Entry]) -> AnthropicShape {
         service_account: text("service-account"),
     }
 }
-
-fn default_name(factory_name: Option<&str>) -> String {
-    let base = factory_name.unwrap_or("millwright");
-    let name = format!("{base}-factory");
-    name.chars().take(MAX_APP_NAME).collect()
-}
-
-/// GitHub allows at most 34 characters in the name of an app.
-pub const MAX_APP_NAME: usize = 34;
 
 /// What the factory needs from the app: permission scope to level (`read` or `write`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

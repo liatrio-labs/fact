@@ -1079,280 +1079,6 @@ Examples:
 ```
 
 ```console
-$ mw app --help
-Manage the GitHub App of the factory
-
-Usage: mw app [OPTIONS] <COMMAND>
-
-Commands:
-  create      Create the GitHub App
-  show        Show the app, its permissions, and its installation
-  rotate-key  Replace the app's private key
-  help        Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help
-          Print help (see a summary with '-h')
-
-Global options:
-  -C, --directory <DIR>
-          Run as if started in this directory
-
-      --dir <PATH>
-          The factory directory [default: .millwright/agents/ at the repository root]
-          
-          [env: MW_DIR=]
-
-      --repo <NAME>
-          Override the target repository of the repository adapter
-          
-          [env: MW_REPO=]
-
-      --json
-          Print one machine-readable JSON document on stdout. Implies --no-input
-
-      --color <WHEN>
-          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
-
-          Possible values:
-          - auto:   Color when stdout is a terminal and the environment allows it
-          - always: Always use color
-          - never:  Never use color
-          
-          [default: auto]
-
-      --no-input
-          Never prompt. Also set when CI is set
-          
-          [env: MW_NO_INPUT=]
-
-      --offline
-          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
-          steps
-          
-          [env: MW_OFFLINE=]
-
-  -y, --yes
-          Answer yes to confirmations
-
-  -q, --quiet
-          Print only errors and results
-
-  -v, --verbose...
-          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
-
-Examples:
-  mw app show
-  mw app create --headless
-
-```
-
-```console
-$ mw app create --help
-Create the GitHub App
-
-Usage: mw app create [OPTIONS]
-
-Options:
-      --headless
-          Print a URL to open on any machine, then paste the code back
-
-      --shared
-          Create one org-wide app that several factories share
-
-      --org <ORG>
-          The organization that owns the app. A shared app needs one
-
-      --html <PATH>
-          Write the page for `--headless` to this file, for a machine that cannot reach the site
-
-      --save-key <PATH>
-          Also save the private key to this file, readable by you only
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-Global options:
-  -C, --directory <DIR>
-          Run as if started in this directory
-
-      --dir <PATH>
-          The factory directory [default: .millwright/agents/ at the repository root]
-          
-          [env: MW_DIR=]
-
-      --repo <NAME>
-          Override the target repository of the repository adapter
-          
-          [env: MW_REPO=]
-
-      --json
-          Print one machine-readable JSON document on stdout. Implies --no-input
-
-      --color <WHEN>
-          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
-
-          Possible values:
-          - auto:   Color when stdout is a terminal and the environment allows it
-          - always: Always use color
-          - never:  Never use color
-          
-          [default: auto]
-
-      --no-input
-          Never prompt. Also set when CI is set
-          
-          [env: MW_NO_INPUT=]
-
-      --offline
-          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
-          steps
-          
-          [env: MW_OFFLINE=]
-
-  -y, --yes
-          Answer yes to confirmations
-
-  -q, --quiet
-          Print only errors and results
-
-  -v, --verbose...
-          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
-
-Examples:
-  mw app create
-  mw app create --headless
-  mw app create --html app.html
-  mw app create --shared --org acme
-
-```
-
-```console
-$ mw app show --help
-Show the app, its permissions, and its installation
-
-Usage: mw app show [OPTIONS]
-
-Options:
-  -h, --help
-          Print help (see a summary with '-h')
-
-Global options:
-  -C, --directory <DIR>
-          Run as if started in this directory
-
-      --dir <PATH>
-          The factory directory [default: .millwright/agents/ at the repository root]
-          
-          [env: MW_DIR=]
-
-      --repo <NAME>
-          Override the target repository of the repository adapter
-          
-          [env: MW_REPO=]
-
-      --json
-          Print one machine-readable JSON document on stdout. Implies --no-input
-
-      --color <WHEN>
-          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
-
-          Possible values:
-          - auto:   Color when stdout is a terminal and the environment allows it
-          - always: Always use color
-          - never:  Never use color
-          
-          [default: auto]
-
-      --no-input
-          Never prompt. Also set when CI is set
-          
-          [env: MW_NO_INPUT=]
-
-      --offline
-          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
-          steps
-          
-          [env: MW_OFFLINE=]
-
-  -y, --yes
-          Answer yes to confirmations
-
-  -q, --quiet
-          Print only errors and results
-
-  -v, --verbose...
-          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
-
-Examples:
-  mw app show
-  mw app show --json
-
-```
-
-```console
-$ mw app rotate-key --help
-Replace the app's private key
-
-Usage: mw app rotate-key [OPTIONS]
-
-Options:
-  -h, --help
-          Print help (see a summary with '-h')
-
-Global options:
-  -C, --directory <DIR>
-          Run as if started in this directory
-
-      --dir <PATH>
-          The factory directory [default: .millwright/agents/ at the repository root]
-          
-          [env: MW_DIR=]
-
-      --repo <NAME>
-          Override the target repository of the repository adapter
-          
-          [env: MW_REPO=]
-
-      --json
-          Print one machine-readable JSON document on stdout. Implies --no-input
-
-      --color <WHEN>
-          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
-
-          Possible values:
-          - auto:   Color when stdout is a terminal and the environment allows it
-          - always: Always use color
-          - never:  Never use color
-          
-          [default: auto]
-
-      --no-input
-          Never prompt. Also set when CI is set
-          
-          [env: MW_NO_INPUT=]
-
-      --offline
-          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
-          steps
-          
-          [env: MW_OFFLINE=]
-
-  -y, --yes
-          Answer yes to confirmations
-
-  -q, --quiet
-          Print only errors and results
-
-  -v, --verbose...
-          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
-
-Examples:
-  mw app rotate-key
-
-```
-
-```console
 $ mw auth --help
 Manage local credentials
 
@@ -1855,6 +1581,7 @@ Commands:
   stage    Run one phase of one stage for one task
   signal   Route an event from the project tool or code host
   forward  Tell the factory repository about a pull request event in a target repository
+  token    Exchange a GitHub Actions OIDC token for a short-lived GitHub App token via the broker
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2072,6 +1799,81 @@ Global options:
 Examples:
   mw run signal
   mw run signal --local --dry-run
+
+```
+
+```console
+$ mw run token --help
+Exchange a GitHub Actions OIDC token for a short-lived GitHub App token via the broker
+
+Usage: mw run token [OPTIONS]
+
+Options:
+      --read-only
+          Request a read-only token (used by agent jobs that must not write to GitHub)
+
+      --out <PATH>
+          File to write the minted token to (mode 0600). Defaults to MW_TOKEN_FILE
+
+      --broker-url <URL>
+          Broker base URL. Defaults to MW_BROKER_URL or https://broker.millwright.liatr.io
+
+      --audience <AUDIENCE>
+          OIDC audience to request. Defaults to MW_BROKER_AUDIENCE or --broker-url
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+  -C, --directory <DIR>
+          Run as if started in this directory
+
+      --dir <PATH>
+          The factory directory [default: .millwright/agents/ at the repository root]
+          
+          [env: MW_DIR=]
+
+      --repo <NAME>
+          Override the target repository of the repository adapter
+          
+          [env: MW_REPO=]
+
+      --json
+          Print one machine-readable JSON document on stdout. Implies --no-input
+
+      --color <WHEN>
+          When to use color. NO_COLOR and CLICOLOR_FORCE are honored with `auto`
+
+          Possible values:
+          - auto:   Color when stdout is a terminal and the environment allows it
+          - always: Always use color
+          - never:  Never use color
+          
+          [default: auto]
+
+      --no-input
+          Never prompt. Also set when CI is set
+          
+          [env: MW_NO_INPUT=]
+
+      --offline
+          Make no network requests. Commands that need it exit 7; `doctor` and `validate` skip those
+          steps
+          
+          [env: MW_OFFLINE=]
+
+  -y, --yes
+          Answer yes to confirmations
+
+  -q, --quiet
+          Print only errors and results
+
+  -v, --verbose...
+          More detail on stderr. Repeat for more (-vv includes HTTP request lines)
+
+Examples:
+  mw run token
+  mw run token --read-only
 
 ```
 

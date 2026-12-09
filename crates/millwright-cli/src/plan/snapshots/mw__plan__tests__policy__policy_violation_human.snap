@@ -22,6 +22,10 @@ Policy
 
 mw will make these changes to acme/web:
 
+  Environments
+  + create environment mw-agents (generated workflow jobs run in this environment; deployment is
+    restricted to the default branch)
+
   Labels
   + create   label factory
   + create   label mw:stage:planner    #5319E7
@@ -41,7 +45,7 @@ mw will make these changes to acme/web:
   Files (written to your working tree; commit them with the workflows)
   + create   .millwright/agents/millwright.lock
 
-Plan: 17 to create, 0 to change, 0 to delete.
+Plan: 18 to create, 0 to change, 0 to delete.
 Blocked: org policy violations must be fixed before `mw apply`.
 
 Next: fix the org policy errors, then mw apply

@@ -9,6 +9,8 @@ fn spec() -> FactorySpec {
         digest: "sha256:aa".to_owned(),
         directory: ".millwright/agents".to_owned(),
         job_token: false,
+        broker_url: crate::broker::DEFAULT_BROKER_URL.to_owned(),
+        broker_audience: crate::broker::DEFAULT_BROKER_URL.to_owned(),
         agent_environment: "mw-agents".to_owned(),
         anthropic_variables: Vec::new(),
     }
@@ -139,20 +141,30 @@ fn no_job_has_more_than_its_stage_allows() {
 }
 
 #[test]
-fn every_job_can_read_attestations_for_the_setup_action() {
+fn every_job_can_read_attestations_and_mint_broker_tokens() {
     let stages = [stage("coder")];
     let workflows = generate(&spec(), &stages).expect("generates");
     for workflow in &workflows {
         let granted = workflow
             .text
             .lines()
-            .filter(|line| line.trim() == "permissions: { attestations: read, contents: read }")
+            .filter(|line| {
+                line.trim()
+                    == "permissions: { attestations: read, contents: read, id-token: write }"
+            })
             .count();
         assert_eq!(granted, workflow.jobs.len(), "{}", workflow.name);
         for job in &workflow.jobs {
             assert_eq!(
                 job.token.get("attestations").map(String::as_str),
                 Some("read"),
+                "{} {}",
+                workflow.name,
+                job.id
+            );
+            assert_eq!(
+                job.token.get("id-token").map(String::as_str),
+                Some("write"),
                 "{} {}",
                 workflow.name,
                 job.id
@@ -450,10 +462,15 @@ fn the_forwarding_workflow_is_the_same_bytes_every_time_and_holds_no_token() {
     assert_eq!(first.name, "mw-forward");
     assert_eq!(first.path, ".github/workflows/mw-forward.yml");
     assert_eq!(first.jobs.len(), 1);
-    assert!(first.jobs[0].token.is_empty());
+    assert_eq!(
+        first.jobs[0].token.get("id-token").map(String::as_str),
+        Some("write")
+    );
     assert!(first.text.contains("permissions: {}"));
     assert!(!first.text.contains("actions/checkout"));
     assert!(first.text.contains("mw run forward --home acme/factory"));
+    assert!(!first.text.contains("MW_APP_ID"));
+    assert!(!first.text.contains("MW_APP_PRIVATE_KEY"));
     insta::assert_snapshot!("forward_workflow", first.text);
 }
 
@@ -562,35 +579,42 @@ fn no_generated_step_passes_a_token_through_a_step_output() {
 }
 
 #[test]
-fn the_agent_token_is_minted_read_only_and_reads_ci_only_when_asked() {
-    let mut reader = stage("reviewer");
-    reader.agent = BTreeSet::from(["actions:read".to_owned(), "checks:read".to_owned()]);
-    let workflows = generate(&spec(), &[stage("coder"), reader]).expect("generates");
-    let token_step = |id: &str| {
-        let text = &workflows
-            .iter()
-            .find(|w| w.path.ends_with(&format!("mw-stage-{id}.yml")))
-            .expect("the stage workflow")
-            .text;
-        let start = text.find("- id: agent-token").expect("a token step");
-        let end = text[start..].find("- id: agent\n").expect("the agent step") + start;
-        text[start..end].to_owned()
-    };
-    for id in ["coder", "reviewer"] {
-        let step = token_step(id);
-        let permissions: Vec<&str> = step
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with("permission-"))
-            .collect();
+fn broker_mode_mints_read_only_tokens_in_agent_jobs_with_no_repo_secrets() {
+    let workflows = generate(&spec(), &[stage("coder"), stage("reviewer")]).expect("generates");
+    for workflow in &workflows {
+        assert!(!workflow.text.contains("MW_APP_ID"), "{}", workflow.name);
         assert!(
-            permissions.iter().all(|line| line.ends_with(": read")),
-            "{step}"
+            !workflow.text.contains("MW_APP_PRIVATE_KEY"),
+            "{}",
+            workflow.name
+        );
+        assert!(
+            !workflow.text.contains("create-github-app-token"),
+            "{}",
+            workflow.name
+        );
+        assert!(
+            workflow.text.contains("environment: mw-agents"),
+            "{}",
+            workflow.name
+        );
+        assert!(
+            workflow
+                .text
+                .contains("MW_TOKEN_FILE: ${{ runner.temp }}/mw-token"),
+            "{}",
+            workflow.name
         );
     }
-    assert!(!token_step("coder").contains("permission-actions"));
-    assert!(token_step("reviewer").contains("permission-actions: read"));
-    assert!(token_step("reviewer").contains("permission-checks: read"));
+    let coder = workflows
+        .iter()
+        .find(|w| w.name == "mw-stage-coder")
+        .expect("coder workflow");
+    let agent = &coder.text[coder.text.find("\n  agent:").expect("agent")
+        ..coder.text.find("\n  finish:").expect("finish")];
+    assert!(agent.contains("run: mw run token --read-only"), "{agent}");
+    let finish = &coder.text[coder.text.find("\n  finish:").expect("finish")..];
+    assert!(finish.contains("run: mw run token\n"), "{finish}");
 }
 
 fn managed_stage(id: &str) -> Stage {
@@ -634,11 +658,13 @@ fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_
         assert!(!agent.contains("agent-token"), "{agent}");
         assert!(!agent.contains("claude-code-action"), "{agent}");
         assert!(!text.contains("GITHUB_OUTPUT"));
-        let prepare = &text[..text.find("\n  agent:").expect("an agent job")];
-        assert!(
-            !prepare.contains("id-token"),
-            "only the agent job asks for OIDC"
-        );
+        if job_token {
+            let prepare = &text[..text.find("\n  agent:").expect("an agent job")];
+            assert!(
+                !prepare.contains("id-token"),
+                "in token-only mode only the managed agent job asks for OIDC"
+            );
+        }
         assert_eq!(excess(&workflows, &stages, job_token), []);
         let job = coder
             .jobs
@@ -647,7 +673,11 @@ fn a_claude_managed_agent_job_runs_in_its_environment_with_an_oidc_token_and_no_
             .expect("agent job");
         assert_eq!(job.token.get("id-token").map(String::as_str), Some("write"));
     }
-    let plain = generate(&spec(), &[stage("coder")]).expect("generates");
+    let token_only = FactorySpec {
+        job_token: true,
+        ..spec()
+    };
+    let plain = generate(&token_only, &[stage("coder")]).expect("generates");
     assert!(
         plain
             .iter()

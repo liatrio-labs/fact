@@ -196,6 +196,11 @@ pub(crate) fn prepare(
     let dir = fs::canonicalize(&found.dir).unwrap_or_else(|_| found.dir.clone());
     let root = root_of(&dir);
     let directory = within(&root, &dir);
+    let agent_environment = if shape.identity.uses_broker() {
+        shape.identity.environment.clone()
+    } else {
+        shape.anthropic.environment.clone()
+    };
     let spec = FactorySpec {
         name: name.clone(),
         mw_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -204,7 +209,9 @@ pub(crate) fn prepare(
         digest: actions::factory_digest(&parts),
         directory: directory.clone(),
         job_token: shape.identity.kind == IdentityKind::ActionsToken,
-        agent_environment: shape.anthropic.environment.clone(),
+        agent_environment,
+        broker_url: shape.identity.broker_url.clone(),
+        broker_audience: shape.identity.audience.clone(),
         anthropic_variables: anthropic_variables(shape),
     };
     let stages: Vec<Stage> = shape

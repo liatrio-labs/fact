@@ -1,7 +1,0 @@
----
-source: crates/millwright-adapters/src/app/tests.rs
-expression: say(&changes)
----
-Manual github-actions.app.acme-web-factory Blocked
-  why: GitHub did not accept the key for the app
-  help: check that MW_APP_ID is the id of the app and that the key belongs to it

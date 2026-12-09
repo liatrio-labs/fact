@@ -29,7 +29,7 @@ error[MW0416]: `stage-marker: project-field` needs a Projects field, and token-o
   |   ^^^^^^^^^^^^
   |
   = note: the job's own `GITHUB_TOKEN` cannot read or write an organization Project
-  = help: remove `stage-marker: project-field`, or set `identities.github.kind: github-app`
+  = help: remove `stage-marker: project-field`, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format mermaid --settings  (exit 3)
@@ -45,7 +45,7 @@ error[MW0416]: `stage-marker: project-field` needs a Projects field, and token-o
   |   ^^^^^^^^^^^^
   |
   = note: the job's own `GITHUB_TOKEN` cannot read or write an organization Project
-  = help: remove `stage-marker: project-field`, or set `identities.github.kind: github-app`
+  = help: remove `stage-marker: project-field`, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format dot --settings  (exit 3)
@@ -65,7 +65,7 @@ error[MW0416]: `stage-marker: project-field` needs a Projects field, and token-o
   |   ^^^^^^^^^^^^
   |
   = note: the job's own `GITHUB_TOKEN` cannot read or write an organization Project
-  = help: remove `stage-marker: project-field`, or set `identities.github.kind: github-app`
+  = help: remove `stage-marker: project-field`, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
 
 $ mw graph --format json --settings  (exit 3)
@@ -143,5 +143,5 @@ error[MW0416]: `stage-marker: project-field` needs a Projects field, and token-o
   |   ^^^^^^^^^^^^
   |
   = note: the job's own `GITHUB_TOKEN` cannot read or write an organization Project
-  = help: remove `stage-marker: project-field`, or set `identities.github.kind: github-app`
+  = help: remove `stage-marker: project-field`, or set `identities.github.mode: liatrio`
   = help: for the long form, run `mw explain MW0416`
