@@ -3,7 +3,7 @@ lock_version = 1
 format_version = 1
 
 [mw]
-version = "0.0.32"
+version = "0.0.33"
 
 [adapters.github-actions]
 generator = 1
