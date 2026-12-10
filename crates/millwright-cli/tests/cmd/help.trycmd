@@ -26,6 +26,7 @@ Commands:
   explain      Explain an error or lint code at length
   schema       Print the JSON Schema for agent files or _factory.md
   completions  Print shell completions
+  export       Export the factory to another specification format
   run          Run a stage or route a signal. Used by generated jobs
   reconcile    Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job
   self         Update mw itself
@@ -116,6 +117,7 @@ Commands:
   explain      Explain an error or lint code at length
   schema       Print the JSON Schema for agent files or _factory.md
   completions  Print shell completions
+  export       Export the factory to another specification format
   run          Run a stage or route a signal. Used by generated jobs
   reconcile    Handle timeouts, cooldowns, and stuck tasks. Used by the scheduled job
   self         Update mw itself

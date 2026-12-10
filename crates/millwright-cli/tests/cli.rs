@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "explain",
     "schema",
     "completions",
+    "export",
     "run",
     "reconcile",
     "self",
@@ -37,6 +38,7 @@ const NESTED_COMMANDS: &[&str] = &[
     "run signal",
     "run forward",
     "run token",
+    "export ofs",
     "self update",
 ];
 

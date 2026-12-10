@@ -12,6 +12,7 @@ mod commands;
 mod control;
 mod doctor;
 mod explain;
+mod export;
 mod forward;
 mod graph;
 mod init;

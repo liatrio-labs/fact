@@ -6,6 +6,7 @@ use crate::cli::{Command, GlobalArgs, RunCommand};
 use crate::control::{self, Verb};
 use crate::doctor;
 use crate::explain;
+use crate::export;
 use crate::forward;
 use crate::graph;
 use crate::init;
@@ -38,6 +39,7 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Auth(args) => auth::run(args, global, output),
         Command::Doctor => doctor::run(global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
+        Command::Export(args) => export::run(args, global, output),
         Command::Graph(args) => graph::run(args, global, output),
         Command::Schema(args) => schema::run(args, output),
         Command::Plan(args) => plan::run(args, global, output),
