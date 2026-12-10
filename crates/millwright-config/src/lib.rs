@@ -18,6 +18,7 @@ pub mod layers;
 pub mod lint;
 pub mod lock;
 pub mod node;
+pub mod ofs;
 pub mod outputs;
 pub mod parse;
 pub mod plan;

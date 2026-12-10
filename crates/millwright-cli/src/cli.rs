@@ -212,6 +212,16 @@ pub(crate) enum Command {
     #[command(display_order = 32, after_help = COMPLETIONS_EXAMPLES)]
     Completions(CompletionsArgs),
 
+    /// Export the factory to another specification format.
+    #[command(
+        display_order = 33,
+        subcommand_required = true,
+        arg_required_else_help = true,
+        after_help = EXPORT_GROUP_EXAMPLES
+    )]
+    #[command(subcommand)]
+    Export(ExportCommand),
+
     /// Run a stage or route a signal. Used by generated jobs.
     #[command(
         display_order = 40,
@@ -257,6 +267,7 @@ impl Command {
             Self::Explain(_) => "explain",
             Self::Schema(_) => "schema",
             Self::Completions(_) => "completions",
+            Self::Export(command) => command.path(),
             Self::Run(command) => command.path(),
             Self::Reconcile(_) => "reconcile",
             Self::SelfCommand(command) => command.path(),
@@ -332,6 +343,17 @@ const COMPLETIONS_EXAMPLES: &str = "\
 Examples:
   mw completions zsh > ~/.zfunc/_mw
   mw completions bash";
+
+const EXPORT_GROUP_EXAMPLES: &str = "\
+Examples:
+  mw export ofs --out ./ofs-factory
+  mw export ofs --out ./ofs-factory --json";
+
+const EXPORT_OFS_EXAMPLES: &str = "\
+Examples:
+  mw export ofs --out ./ofs-factory
+  mw export ofs --out ./ofs-factory --force
+  mw export ofs --out ./ofs-factory --json";
 
 const RECONCILE_EXAMPLES: &str = "\
 Examples:
@@ -970,6 +992,34 @@ pub(crate) enum Phase {
     Collect,
     /// Apply the writes the agent file allows.
     Finish,
+}
+
+/// Subcommands of `mw export`.
+#[derive(Debug, Subcommand)]
+pub(crate) enum ExportCommand {
+    /// Translate the factory into an Open Factory Spec (OFS) v0.1 directory.
+    #[command(after_help = EXPORT_OFS_EXAMPLES)]
+    Ofs(ExportOfsArgs),
+}
+
+impl ExportCommand {
+    fn path(&self) -> &'static str {
+        match self {
+            Self::Ofs(_) => "export ofs",
+        }
+    }
+}
+
+/// Flags of `mw export ofs`.
+#[derive(Debug, Args)]
+pub(crate) struct ExportOfsArgs {
+    /// Directory to write the OFS tree into.
+    #[arg(long, value_name = "DIR", default_value = "ofs-export")]
+    pub(crate) out: PathBuf,
+
+    /// Overwrite existing files in `--out` when the directory is not empty.
+    #[arg(long)]
+    pub(crate) force: bool,
 }
 
 /// Subcommands of `mw self`.

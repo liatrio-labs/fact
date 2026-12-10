@@ -91,6 +91,27 @@ jobs:
           args: --offline --include-fragments --no-progress README.md AGENTS.md 'docs/**/*.md'
           jobSummary: false
 
+  ofs-export:
+    name: OFS export schema check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Validates `mw export ofs` output for the dogfood factory and every valid fixture
+      # against the vendored OFS v0.1 JSON Schemas under schema/ofs/0.1/.
+      - name: Validate OFS export against vendored schemas
+        run: |
+          set -euo pipefail
+          cargo test --locked -p millwright-config --test ofs_export
+          cargo test --locked -p millwright-cli --test export
+          cargo run --locked -p millwright-cli -- export ofs --out "${RUNNER_TEMP}/ofs-dogfood" --json > "${RUNNER_TEMP}/ofs-summary.json"
+          test -f "${RUNNER_TEMP}/ofs-dogfood/factory.yaml"
+
   workflow-lint:
     name: actionlint, zizmor, cliff
     runs-on: ubuntu-latest

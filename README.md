@@ -216,6 +216,7 @@ Every release artifact has a SHA-256 checksum and a Sigstore signature (a GitHub
 | `mw secrets list\|set\|check` | Manage the secrets that agent files reference. Values never touch disk. |
 | `mw explain <code>` | Long explanation of an error or lint code, for example `mw explain MW0402`. |
 | `mw run stage\|signal\|forward\|token` | Run one phase of one stage, route an event, or exchange GitHub Actions OIDC for a broker token. Called by the generated jobs, not by hand. |
+| `mw export ofs` | Export the factory directory to an Open Factory Spec (OFS) v0.1 tree (`factory.yaml`, `workers/`, `stages/`, `automations/`). |
 | `mw reconcile` | Timeouts, cooldowns, stuck tasks, and provider polling. Called by the scheduled job. |
 | `mw audit --org <owner>` | Later (after v0.1). Report factories across an organization that break the org policy. |
 
@@ -236,6 +237,7 @@ All commands support `--json`, honour `NO_COLOR`, and never prompt without a TTY
 | [0008 Guardrails](docs/specs/0008-guardrails.md) | Org policy as code for platform teams, plus audit |
 | [0009 Testing and evals](docs/specs/0009-testing-and-evals.md) | Test layers, conformance suite, evals, CI cadence |
 | [0010 GitHub Identity Broker](docs/specs/0010-github-identity-broker.md) | OIDC token broker for the `millwright` GitHub App, threat model, and Cloud Run deployment |
+| [0011 Open Factory Spec](docs/specs/0011-open-factory-spec.md) | Decision record for OFS v0.1 interoperability, field mapping, and `mw export ofs` |
 | [Prior art](docs/prior-art.md) | What exists and what we borrow |
 | [Roadmap](docs/roadmap.md) | v0.1 slices with their tests, what comes next, decided and open questions |
 
