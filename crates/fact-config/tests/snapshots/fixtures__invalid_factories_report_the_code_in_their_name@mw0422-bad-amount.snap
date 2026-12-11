@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0422]: `budget` must be an amount like `5usd`, or `none`
+ --> .fact/agents/coder.md:3:19
+  |
+3 | limits: { budget: 5eur }
+  |                   ^^^^
+  |
+  = help: use a number of dollars and `usd`, for example `5usd` or `0.50usd`
+  = help: for the long form, run `fact explain MW0422`

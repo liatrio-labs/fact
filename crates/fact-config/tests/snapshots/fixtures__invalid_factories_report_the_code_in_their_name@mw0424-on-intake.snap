@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `on` cannot be `intake`
+ --> .fact/agents/coder.md:4:16
+  |
+4 | trigger: { on: intake }
+  |                ^^^^^^
+  |
+  = help: write `trigger: intake` on its own, without a map
+  = help: for the long form, run `fact explain MW0424`

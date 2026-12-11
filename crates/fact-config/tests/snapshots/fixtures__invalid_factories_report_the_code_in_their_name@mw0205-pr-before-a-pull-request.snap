@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `pr` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:12
+  |
+6 | Look at {{ pr.url }}.
+  |            ^^
+  |
+  = help: `pr` is defined only for stages on or after a pull request
+  = help: for the long form, run `fact explain MW0205`

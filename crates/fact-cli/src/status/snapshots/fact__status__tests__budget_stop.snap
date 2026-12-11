@@ -1,0 +1,18 @@
+---
+source: crates/fact-cli/src/status/tests.rs
+expression: versionless(&item.out)
+---
+acme/web · factory acme-web · fact X.Y.Z
+
+#30 Upgrade to Node 24
+  https://github.com/acme/web/issues/30
+  intake by @alice · 2h ago
+  ✓ planner   Write a spec with acceptance criteria on the task.
+              4m · $0.41 · wrote comment
+  ✗ coder     Turn the spec into a pull request.
+              intent: Turn an approved spec into the smallest change that meets its acceptance
+              criteria, with tests, so a maintainer reviews one focused pull request.
+              failed · approved by @bob · run 13800199 · coder: limit budget (8usd) · $8.42
+              may write: open-pr ≤1, comment ≤1
+              retry: fact retry 30
+  · reviewer  Review the pull request.

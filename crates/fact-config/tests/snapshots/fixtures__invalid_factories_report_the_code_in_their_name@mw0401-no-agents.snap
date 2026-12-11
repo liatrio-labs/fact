@@ -1,0 +1,8 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0401]: no agent file has `trigger: intake`
+ |
+ = help: set `trigger: intake` on the first stage; a task enters the factory there
+ = help: for the long form, run `fact explain MW0401`

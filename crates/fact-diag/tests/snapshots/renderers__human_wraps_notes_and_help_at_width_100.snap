@@ -1,0 +1,14 @@
+---
+source: crates/fact-diag/tests/renderers.rs
+expression: "human_wrapped(&long_lines(), Style::Plain, Some(100))"
+---
+warning[MW0415]: `cursor` cannot enforce `limits.max-turns`
+ --> .fact/agents/coder.md:4:11
+  |
+4 | limits: { max-turns: 10 }
+  |           ^^^^^^^^^
+  |
+  = note: the limit comes from this agent file, so the team set it on purpose and expects it to hold
+  = help: remove `max-turns`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
+  = help: for the long form, run `fact explain MW0415`

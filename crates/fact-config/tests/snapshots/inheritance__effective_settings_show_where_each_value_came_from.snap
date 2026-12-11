@@ -1,0 +1,32 @@
+---
+source: crates/fact-config/tests/inheritance.rs
+expression: rendered
+---
+coder (.fact/agents/coder.md)
+  description             = Implement the approved spec and open a draft pull request.  (.fact/agents/coder.md:2:1, agent file)
+  model                   = composer-2  (.fact/agents/coder.md:5:1, agent file)
+  tools                   = [Read, Grep]  (.fact/agents/_factory.md:7:3, defaults)
+  profile                 = cursor  (.fact/agents/coder.md:3:1, agent file)
+  provider                = cursor  (.fact/agents/_factory.md:18:5, profile `cursor`)
+  trigger                 = planner.done  (.fact/agents/coder.md:4:1, agent file)
+  outputs.open-pr.max     = 1  (.fact/agents/coder.md:7:14, agent file)
+  limits.timeout          = 20m  (.fact/agents/_factory.md:9:13, defaults)
+  limits.max-turns        = 50  (built-in)
+  limits.budget           = 5usd  (built-in)
+  limits.cooldown         = 5m  (.fact/agents/coder.md:9:11, agent file)
+  approval.after.wait-for = pr-merged  (.fact/agents/coder.md:11:12, agent file)
+
+planner (.fact/agents/planner.md)
+  description                   = Write a spec with acceptance criteria on the task.  (.fact/agents/planner.md:2:1, agent file)
+  model                         = sonnet  (.fact/agents/_factory.md:6:3, defaults)
+  tools                         = [Read, Grep, Glob, Bash]  (.fact/agents/_factory.md:13:5, profile `claude`)
+  profile                       = claude  (.fact/agents/_factory.md:5:3, defaults)
+  provider                      = claude-code-action  (.fact/agents/_factory.md:12:5, profile `claude`)
+  auth.anthropic-api-key.secret = FACT_ANTHROPIC_API_KEY  (.fact/agents/_factory.md:16:28, profile `claude`)
+  trigger                       = intake  (.fact/agents/planner.md:3:1, agent file)
+  context                       = [task]  (.fact/agents/_factory.md:8:3, defaults)
+  outputs.comment.max           = 1  (.fact/agents/planner.md:5:14, agent file)
+  limits.timeout                = 20m  (.fact/agents/_factory.md:9:13, defaults)
+  limits.max-turns              = 20  (.fact/agents/planner.md:6:11, agent file)
+  limits.budget                 = 8usd  (.fact/agents/_factory.md:14:15, profile `claude`)
+  limits.cooldown               = 1m  (built-in)

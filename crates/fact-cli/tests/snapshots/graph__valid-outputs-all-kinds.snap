@@ -1,0 +1,271 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+2 agents in .fact/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  claude-code-action
+  outputs:   comment ≤3, review ≤1, open-pr ≤1, add-labels ≤2
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
+  done → end
+  failed → end
+  needs-info → end
+  changes-requested → fixer (max 2 loops)
+  rejected → end
+  settings:
+    description = Do one job.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    outputs.comment.max = 3  (.fact/agents/coder.md:6:14, agent file)
+    outputs.review.max = 1  (.fact/agents/coder.md:7:13, agent file)
+    outputs.review.staged = true  (.fact/agents/coder.md:7:21, agent file)
+    outputs.open-pr.max = 1  (.fact/agents/coder.md:8:14, agent file)
+    outputs.open-pr.labels = [fact]  (.fact/agents/coder.md:8:22, agent file)
+    outputs.open-pr.draft = true  (.fact/agents/coder.md:8:38, agent file)
+    outputs.open-pr.branch = "fact/{item.key}-{item.slug}"  (.fact/agents/coder.md:8:51, agent file)
+    outputs.add-labels.max = 2  (.fact/agents/coder.md:9:17, agent file)
+    outputs.add-labels.labels = [needs-design, needs-tests]  (.fact/agents/coder.md:9:25, agent file)
+    outputs.add-labels.staged = true  (.fact/agents/coder.md:9:62, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.fact/agents/coder.md:11:12, agent file)
+
+fixer: Fix what the review found.
+  starts:    coder.changes-requested (max 2 loops)
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Fix what the review found.  (.fact/agents/fixer.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/fixer.md:3:1, agent file)
+    trigger.on = coder.changes-requested  (.fact/agents/fixer.md:4:12, agent file)
+    trigger.max-loops = 2  (.fact/agents/fixer.md:4:41, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  n_fixer["fixer<br/>Fix what the review found."]
+  t0(["intake"]) --> n_coder
+  n_coder -->|"changes-requested (max 2)"| n_fixer
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "stage:fixer" [label="fixer<br/>Fix what the review found."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+  "stage:coder" -> "stage:fixer" [label="changes-requested (max 2)"];
+}
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info",
+        "changes-requested",
+        "rejected"
+      ],
+      "description": "Do one job.",
+      "provider": "claude-code-action",
+      "outputs": {
+        "add-labels": "2",
+        "comment": "3",
+        "open-pr": "1",
+        "review": "1"
+      },
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.comment.max",
+          "value": "3",
+          "origin": ".fact/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "outputs.review.max",
+          "value": "1",
+          "origin": ".fact/agents/coder.md:7:13, agent file"
+        },
+        {
+          "key": "outputs.review.staged",
+          "value": "true",
+          "origin": ".fact/agents/coder.md:7:21, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".fact/agents/coder.md:8:14, agent file"
+        },
+        {
+          "key": "outputs.open-pr.labels",
+          "value": "[fact]",
+          "origin": ".fact/agents/coder.md:8:22, agent file"
+        },
+        {
+          "key": "outputs.open-pr.draft",
+          "value": "true",
+          "origin": ".fact/agents/coder.md:8:38, agent file"
+        },
+        {
+          "key": "outputs.open-pr.branch",
+          "value": "\"fact/{item.key}-{item.slug}\"",
+          "origin": ".fact/agents/coder.md:8:51, agent file"
+        },
+        {
+          "key": "outputs.add-labels.max",
+          "value": "2",
+          "origin": ".fact/agents/coder.md:9:17, agent file"
+        },
+        {
+          "key": "outputs.add-labels.labels",
+          "value": "[needs-design, needs-tests]",
+          "origin": ".fact/agents/coder.md:9:25, agent file"
+        },
+        {
+          "key": "outputs.add-labels.staged",
+          "value": "true",
+          "origin": ".fact/agents/coder.md:9:62, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".fact/agents/coder.md:11:12, agent file"
+        }
+      ]
+    },
+    {
+      "id": "fixer",
+      "path": ".fact/agents/fixer.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Fix what the review found.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Fix what the review found.",
+          "origin": ".fact/agents/fixer.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/fixer.md:3:1, agent file"
+        },
+        {
+          "key": "trigger.on",
+          "value": "coder.changes-requested",
+          "origin": ".fact/agents/fixer.md:4:12, agent file"
+        },
+        {
+          "key": "trigger.max-loops",
+          "value": "2",
+          "origin": ".fact/agents/fixer.md:4:41, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "coder",
+      "outcome": "changes-requested",
+      "to": "fixer",
+      "max_loops": 2,
+      "state": "valid"
+    }
+  ]
+}

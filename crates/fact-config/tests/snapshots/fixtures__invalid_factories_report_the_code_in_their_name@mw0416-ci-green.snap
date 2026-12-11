@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0416]: `coder` uses the `ci-green` check, which token-only mode cannot provide
+ --> .fact/agents/coder.md:6:3
+  |
+6 |   after:
+  |   ^^^^^
+  |
+  = note: it waits for checks that a pull request opened with `GITHUB_TOKEN` never starts
+  = help: remove it, or set `identities.github.mode: liatrio`
+  = help: for the long form, run `fact explain MW0416`

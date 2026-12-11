@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/user",
+        "headers": {
+          "authorization": "[REDACTED]"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1800003600"
+        },
+        "body": "{\"message\":\"Service temporarily unavailable\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/user",
+        "headers": {
+          "authorization": "[REDACTED]"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "2",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": "1800003600"
+        },
+        "body": "{\"message\":\"API rate limit temporarily throttled\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/user",
+        "headers": {
+          "authorization": "[REDACTED]"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "x-oauth-scopes": "repo, read:org",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4998",
+          "x-ratelimit-reset": "1800003600",
+          "x-ratelimit-used": "2"
+        },
+        "body": "{\"id\":7,\"login\":\"octo-factory\",\"name\":\"Fact Test\"}"
+      }
+    }
+  ]
+}

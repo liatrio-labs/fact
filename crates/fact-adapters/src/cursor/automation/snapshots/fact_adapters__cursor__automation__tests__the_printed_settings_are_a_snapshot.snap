@@ -1,0 +1,18 @@
+---
+source: crates/fact-adapters/src/cursor/automation/tests.rs
+expression: render_settings(&printed)
+---
+Cursor automation: fact acme-web reviewer
+  Trigger:    Issue label changed: fact:run:reviewer
+  Repository: acme/web
+  Run as:     a service account
+  Prompt:
+    Review the pull request against the spec.
+
+    When you finish, post one comment on the task (the issue)
+    that ends with a fenced json block holding your result:
+    {"outcome": ..., "summary": ...,
+    "writes": [...],
+    "prompt_digest": "sha256:95e61bbce25b25aebcc19ef6d81c00829ee3930dfb359befb3edc16de88fb70f"}
+
+    fact:prompt sha256:95e61bbce25b25aebcc19ef6d81c00829ee3930dfb359befb3edc16de88fb70f

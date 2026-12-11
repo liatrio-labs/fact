@@ -1,0 +1,11 @@
+---
+source: crates/fact-cli/src/status/tests.rs
+expression: versionless(&list.out)
+---
+acme/web · factory acme-web · fact X.Y.Z
+
+  STAGE     ITEM                     STATE   FOR  DETAIL
+  coder     #30  Upgrade to Node 24  failed  4h   coder: limit budget (8usd) · $8.42
+  reviewer  #31  Add billing export  failed  15m  reviewer: limit budget-per-day (50usd) · $50.15
+
+2 items · 2 failed (fact retry <item>)

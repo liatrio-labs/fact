@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+warning[MW0408]: `reviewer` can request changes, but no agent is triggered by `reviewer.changes-requested`
+ --> .fact/agents/reviewer.md:6:3
+  |
+6 |   review: { max: 1 }
+  |   ^^^^^^
+  |
+  = note: an unhandled `changes-requested` fails the task with reason `unhandled-changes`
+  = help: add an agent with `trigger: reviewer.changes-requested`, for example one that fixes what the review found
+  = help: for the long form, run `fact explain MW0408`

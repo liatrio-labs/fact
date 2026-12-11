@@ -1,0 +1,158 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+1 agents in .fact/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  cursor
+  outputs:   open-pr ≤1
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.fact/agents/coder.md:2:1, agent file)
+    tools = [Read]  (.fact/agents/coder.md:7:1, agent file)
+    provider = cursor  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    outputs.open-pr.max = 1  (.fact/agents/coder.md:6:14, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0411]: `cursor` cannot restrict `tools`
+ --> .fact/agents/coder.md:7:1
+  |
+7 | tools: [Read]
+  | ^^^^^
+  |
+  = note: the Cloud Agents API has no tool allowlist
+  = help: remove `tools`, or choose `claude-code-action`, which can restrict tools
+  = help: for the long form, run `fact explain MW0411`
+
+$ fact graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+--- stderr
+error[MW0411]: `cursor` cannot restrict `tools`
+ --> .fact/agents/coder.md:7:1
+  |
+7 | tools: [Read]
+  | ^^^^^
+  |
+  = note: the Cloud Agents API has no tool allowlist
+  = help: remove `tools`, or choose `claude-code-action`, which can restrict tools
+  = help: for the long form, run `fact explain MW0411`
+
+$ fact graph --format dot --settings  (exit 3)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+error[MW0411]: `cursor` cannot restrict `tools`
+ --> .fact/agents/coder.md:7:1
+  |
+7 | tools: [Read]
+  | ^^^^^
+  |
+  = note: the Cloud Agents API has no tool allowlist
+  = help: remove `tools`, or choose `claude-code-action`, which can restrict tools
+  = help: for the long form, run `fact explain MW0411`
+
+$ fact graph --format json --settings  (exit 3)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "cursor",
+      "outputs": {
+        "open-pr": "1"
+      },
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "tools",
+          "value": "[Read]",
+          "origin": ".fact/agents/coder.md:7:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "cursor",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".fact/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+error[MW0411]: `cursor` cannot restrict `tools`
+ --> .fact/agents/coder.md:7:1
+  |
+7 | tools: [Read]
+  | ^^^^^
+  |
+  = note: the Cloud Agents API has no tool allowlist
+  = help: remove `tools`, or choose `claude-code-action`, which can restrict tools
+  = help: for the long form, run `fact explain MW0411`

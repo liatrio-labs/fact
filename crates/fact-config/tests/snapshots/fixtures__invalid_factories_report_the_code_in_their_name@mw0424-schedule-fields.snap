@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `schedule: every day` is not valid
+ --> .fact/agents/coder.md:4:22
+  |
+4 | trigger: { schedule: "every day" }
+  |                      ^^^^^^^^^^^
+  |
+  = help: write a cron schedule with five fields, such as `0 9 * * 1`
+  = help: for the long form, run `fact explain MW0424`

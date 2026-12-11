@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `trigger` is an empty list
+ --> .fact/agents/coder.md:4:10
+  |
+4 | trigger: []
+  |          ^^
+  |
+  = help: list at least one trigger, or write a single trigger
+  = help: for the long form, run `fact explain MW0424`

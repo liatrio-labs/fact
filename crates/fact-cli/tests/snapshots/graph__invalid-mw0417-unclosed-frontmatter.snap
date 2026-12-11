@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0417]: the frontmatter of `coder.md` is not closed
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add a line that is exactly `---` after the last setting; the prompt goes after it
+  = help: for the long form, run `fact explain MW0417`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0417]: the frontmatter of `coder.md` is not closed
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add a line that is exactly `---` after the last setting; the prompt goes after it
+  = help: for the long form, run `fact explain MW0417`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0417]: the frontmatter of `coder.md` is not closed
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add a line that is exactly `---` after the last setting; the prompt goes after it
+  = help: for the long form, run `fact explain MW0417`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0417]: the frontmatter of `coder.md` is not closed
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add a line that is exactly `---` after the last setting; the prompt goes after it
+  = help: for the long form, run `fact explain MW0417`

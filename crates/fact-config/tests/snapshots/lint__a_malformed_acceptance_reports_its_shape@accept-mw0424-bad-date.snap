@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW0424]: `expires` is `next-spring`, which is not a date
+ --> .fact/agents/_factory.md:8:16
+  |
+8 |       expires: next-spring
+  |                ^^^^^^^^^^^
+  |
+  = help: write a real date as `YYYY-MM-DD`, for example `2027-03-31`
+  = help: for the long form, run `fact explain MW0424`

@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: unknown policy key `extends`
+ --> acme/.github/fact/policy.md:4:1
+  |
+4 | extends: org/base
+  | ^^^^^^^
+  |
+  = help: remove `extends`; the keys are `version`, `name`, `fact-version`, `applies-to`, `rules`, `waivers`
+  = help: for the long form, run `fact explain MW0501`

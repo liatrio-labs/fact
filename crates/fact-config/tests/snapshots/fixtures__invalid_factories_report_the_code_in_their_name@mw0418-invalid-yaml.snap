@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0418]: the frontmatter is not valid YAML
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: [unclosed
+  |              ^^^^^^^^^
+  |
+  = note: unclosed bracket '[' at line 2, column 14
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `fact explain MW0418`

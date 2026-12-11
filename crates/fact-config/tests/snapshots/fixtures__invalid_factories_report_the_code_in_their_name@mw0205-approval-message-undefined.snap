@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `pr` is not defined in `approval.after.message`
+ --> .fact/agents/planner.md:9:18
+  |
+9 |       Approve {{ pr.url }} to continue.
+  |                  ^^
+  |
+  = help: `pr` is defined only for stages on or after a pull request
+  = help: for the long form, run `fact explain MW0205`

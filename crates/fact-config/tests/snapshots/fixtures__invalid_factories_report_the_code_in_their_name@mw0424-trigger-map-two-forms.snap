@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: a trigger map takes only one of `on`, `command`, `event`, or `schedule`
+ --> .fact/agents/coder.md:4:10
+  |
+4 | trigger: { on: planner.done, command: "/fact go" }
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: split it into a list with one trigger for each
+  = help: for the long form, run `fact explain MW0424`

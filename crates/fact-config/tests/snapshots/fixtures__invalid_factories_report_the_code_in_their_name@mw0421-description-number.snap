@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: `description` must be text
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `fact explain MW0421`

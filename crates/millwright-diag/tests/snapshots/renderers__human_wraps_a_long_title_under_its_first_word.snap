@@ -1,9 +1,0 @@
----
-source: crates/millwright-diag/tests/renderers.rs
-expression: rendered
----
-warning[MW0502]: cannot read the policy `acme/.github//millwright/policy.md`: mw
-                 is offline and nothing is cached
- |
- = help: run `mw validate` online once
- = help: for the long form, run `mw explain MW0502`

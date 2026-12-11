@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `event: check_suite.complete` is not valid
+ --> .fact/agents/coder.md:4:19
+  |
+4 | trigger: { event: check_suite.complete }
+  |                   ^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: did you mean `check_suite.completed`?
+  = help: for the long form, run `fact explain MW0424`

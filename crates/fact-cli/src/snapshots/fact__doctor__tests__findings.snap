@@ -1,0 +1,34 @@
+---
+source: crates/fact-cli/src/doctor.rs
+expression: out
+---
+  ok    .fact/agents valid (2 agents)
+  skip  no fact.lock yet; `fact apply` writes it
+  skip  no generated workflows in the working tree yet; `fact apply` writes them
+  ok    GitHub: signed in as alice via GH_TOKEN (repo, read:org)
+  ok    acme/web: you have admin
+  warn  default GITHUB_TOKEN permission is write for every workflow
+        fix: set the default to read at https://github.com/acme/web/settings/actions
+        fix: generated jobs ask for the permissions that they need, so read is enough
+  warn  Actions cannot create pull requests (the setting is off)
+        fix: turn on "Allow GitHub Actions to create and approve pull requests" at https://github.com/acme/web/settings/actions
+        fix: this matters when pull requests are opened with GITHUB_TOKEN instead of a factory app
+  fail  secret FACT_CURSOR_API_KEY missing
+        fix: fact secrets set FACT_CURSOR_API_KEY
+  ok    limits: every limit that an agent sets is enforced by its adapter (emulated by fact: timeout for builder)
+  warn  main: no rule requires pull requests (MW-S009)
+        fix: add a ruleset that requires pull requests on main at https://github.com/acme/web/settings/rules/new?target=branch
+        see: fact explain MW-S009
+  warn  no push ruleset blocks .github/workflows/** for agents that push with their own GitHub identity: builder (cursor) (MW-S017)
+        fix: add a push ruleset at https://github.com/acme/web/settings/rules/new?target=push that restricts file paths `.github/workflows/**`
+        fix: put the people who run `fact apply` on the bypass list, and no apps
+        see: fact explain MW-S017
+  warn  .github/CODEOWNERS does not cover .github/workflows (MW-S010)
+        fix: add a line such as `/.github/workflows/ @your-org/platform` to CODEOWNERS
+        see: fact explain MW-S010
+  ok    GitHub App `fact` is installed on acme/web
+  ok    GitHub environment `fact-agents` deploys from `main` only
+  skip  builder: the Cursor key `FACT_CURSOR_API_KEY` is not in this environment, so it was not tried
+        fix: run `FACT_CURSOR_API_KEY=<key> fact doctor` to check the key and the model
+
+5 warnings, 1 failure.

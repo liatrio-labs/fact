@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0413]: `description` is missing
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add `description: <one line>` to the frontmatter
+  = help: for the long form, run `fact explain MW0413`

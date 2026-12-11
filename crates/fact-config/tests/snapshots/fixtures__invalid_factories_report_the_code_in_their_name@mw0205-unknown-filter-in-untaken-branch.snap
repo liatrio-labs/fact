@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: filter `misspelled` does not exist in the prompt of `planner`
+ --> .fact/agents/planner.md:6:49
+  |
+6 | {% if item.title == "release" %}{{ item.title | misspelled }}{% endif %}
+  |                                                 ^^^^^^^^^^
+  |
+  = help: fact adds the `untrusted` filter; the other filters and tests are the MiniJinja built-ins
+  = help: for the long form, run `fact explain MW0205`

@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `planner` is not a trigger
+ --> .fact/agents/coder.md:4:10
+  |
+4 | trigger: planner
+  |          ^^^^^^^
+  |
+  = help: write `intake`, or `<agent>.<outcome>` such as `planner.done`
+  = help: for the long form, run `fact explain MW0424`

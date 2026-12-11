@@ -1,0 +1,9 @@
+---
+source: crates/fact-diag/tests/renderers.rs
+expression: rendered
+---
+warning[MW0502]: cannot read the policy `acme/.github//fact/policy.md`: fact is
+                 offline and nothing is cached
+ |
+ = help: run `fact validate` online once
+ = help: for the long form, run `fact explain MW0502`

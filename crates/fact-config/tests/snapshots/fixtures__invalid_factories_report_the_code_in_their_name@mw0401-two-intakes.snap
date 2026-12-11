@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0401]: `planner` is a second agent with `trigger: intake`
+ --> .fact/agents/planner.md:4:10
+  |
+4 | trigger: intake
+  |          ^^^^^^
+  |
+  = note: `coder.md` has `trigger: intake` too
+  = help: keep `trigger: intake` on one agent, and start the others from `<agent>.<outcome>`
+  = help: for the long form, run `fact explain MW0401`

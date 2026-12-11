@@ -1,0 +1,55 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: the intake label `fact:repo:web` is also the label that marks `acme/web` as a task's
+               target
+ --> .fact/agents/_factory.md:8:11
+  |
+8 |   repos: [acme/web, acme/api]
+  |           ^^^^^^^^
+  |
+  = help: choose another `project-tool.intake.label`; one label cannot both start a task and choose
+          its repository
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: the intake label `fact:repo:web` is also the label that marks `acme/web` as a task's
+               target
+ --> .fact/agents/_factory.md:8:11
+  |
+8 |   repos: [acme/web, acme/api]
+  |           ^^^^^^^^
+  |
+  = help: choose another `project-tool.intake.label`; one label cannot both start a task and choose
+          its repository
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: the intake label `fact:repo:web` is also the label that marks `acme/web` as a task's
+               target
+ --> .fact/agents/_factory.md:8:11
+  |
+8 |   repos: [acme/web, acme/api]
+  |           ^^^^^^^^
+  |
+  = help: choose another `project-tool.intake.label`; one label cannot both start a task and choose
+          its repository
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: the intake label `fact:repo:web` is also the label that marks `acme/web` as a task's
+               target
+ --> .fact/agents/_factory.md:8:11
+  |
+8 |   repos: [acme/web, acme/api]
+  |           ^^^^^^^^
+  |
+  = help: choose another `project-tool.intake.label`; one label cannot both start a task and choose
+          its repository
+  = help: for the long form, run `fact explain MW0424`

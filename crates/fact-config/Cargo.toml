@@ -1,0 +1,32 @@
+[package]
+name = "fact-config"
+description = "Agent files and _factory.md: discovery, frontmatter, parsing, and validation layers 1 to 3."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
+publish = false
+
+[dependencies]
+fact-diag = { version = "0.0.34", path = "../fact-diag" }
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "macros", "serde", "unstable_machinery"] }
+schemars = "1.2.3"
+semver = "1.0.28"
+serde = { version = "1.0.229", features = ["derive"] }
+serde-saphyr = "2.2.0"
+serde_json = "1.0.154"
+thiserror = "2.0.18"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+
+[dev-dependencies]
+insta = "1.49.0"
+jsonschema = { version = "0.64.1", default-features = false }
+fact-adapters = { path = "../fact-adapters" }
+fact-testkit = { path = "../fact-testkit" }
+proptest = "1"
+
+[lints]
+workspace = true

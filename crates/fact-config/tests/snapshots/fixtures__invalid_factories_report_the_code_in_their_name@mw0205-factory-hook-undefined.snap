@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `stage.nope` is not defined in `defaults.hooks.after[0].comment`
+ --> .fact/agents/_factory.md:7:22
+  |
+7 |       - comment: "{{ stage.nope }}"
+  |                      ^^^^^^^^^^
+  |
+  = help: defined here: id, description, intent, attempt, branch, outcome
+  = help: for the long form, run `fact explain MW0205`

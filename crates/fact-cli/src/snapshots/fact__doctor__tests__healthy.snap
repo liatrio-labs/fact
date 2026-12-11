@@ -1,0 +1,19 @@
+---
+source: crates/fact-cli/src/doctor.rs
+expression: out
+---
+  ok    .fact/agents valid (1 agent)
+  skip  no fact.lock yet; `fact apply` writes it
+  skip  no generated workflows in the working tree yet; `fact apply` writes them
+  ok    GitHub: signed in as alice via GH_TOKEN (repo, read:org)
+  ok    acme/web: you have admin
+  ok    Actions enabled; default GITHUB_TOKEN permission is read
+  ok    every secret and variable that agents name exists (1)
+  ok    limits: every limit that an agent sets is enforced by its adapter
+  ok    main: a ruleset requires pull requests
+  ok    push ruleset: not needed, no agent pushes with its own GitHub identity
+  ok    .github/CODEOWNERS covers .fact/agents and .github/workflows
+  ok    GitHub App `fact` is installed on acme/web
+  ok    GitHub environment `fact-agents` deploys from `main` only
+
+all checks passed.

@@ -23,7 +23,7 @@ profiles:
     provider: claude-code-action
     model: sonnet
     auth:
-      anthropic-api-key: { secret: MW_ANTHROPIC_API_KEY }
+      anthropic-api-key: { secret: FACT_ANTHROPIC_API_KEY }
     limits: { max-turns: 50, budget: 5usd }
 
 defaults:
@@ -37,4 +37,4 @@ limits:
 ---
 The web factory. Add the `factory` label to an issue to start it.
 
-The planner writes a spec on the task. A maintainer approves it with `/mw approve`. The coder opens a draft pull request, and the reviewer reviews it. A maintainer merges.
+The planner writes a spec on the task. A maintainer approves it with `/fact approve`. The coder opens a draft pull request, and the reviewer reviews it. A maintainer merges.

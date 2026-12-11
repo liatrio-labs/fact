@@ -11,15 +11,15 @@ iso() { date -u -d "$1 hours ago" +%Y-%m-%dT%H:%M:%SZ; }
 
 cat >"$work/repos.json" <<JSON
 [
-  {"name": "mw-sandbox-100", "createdAt": "$(iso 30)"},
-  {"name": "mw-sandbox-101", "createdAt": "$(iso 25)"},
-  {"name": "mw-sandbox-production", "createdAt": "$(iso 400)"},
-  {"name": "mw-sandbox-101-b", "createdAt": "$(iso 25)"},
-  {"name": "mw-sandbox-102", "createdAt": "$(iso 2)"},
-  {"name": "mw-sandbox-notes.old", "createdAt": "$(iso 90)"},
-  {"name": "mw-sandbox-", "createdAt": "$(iso 90)"},
-  {"name": "mw-sandboxed", "createdAt": "$(iso 90)"},
-  {"name": "millwright", "createdAt": "$(iso 9000)"}
+  {"name": "fact-sandbox-100", "createdAt": "$(iso 30)"},
+  {"name": "fact-sandbox-101", "createdAt": "$(iso 25)"},
+  {"name": "fact-sandbox-production", "createdAt": "$(iso 400)"},
+  {"name": "fact-sandbox-101-b", "createdAt": "$(iso 25)"},
+  {"name": "fact-sandbox-102", "createdAt": "$(iso 2)"},
+  {"name": "fact-sandbox-notes.old", "createdAt": "$(iso 90)"},
+  {"name": "fact-sandbox-", "createdAt": "$(iso 90)"},
+  {"name": "fact-sandboxed", "createdAt": "$(iso 90)"},
+  {"name": "fact", "createdAt": "$(iso 9000)"}
 ]
 JSON
 
@@ -41,11 +41,11 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 DRY_RUN=1 "$here/sweep-sandbox.sh" acme 24 >"$work/dry.out"
 [[ ! -s "$STUB_DELETED" ]] || fail "a dry run deleted something"
-grep -q "would delete acme/mw-sandbox-100 " "$work/dry.out" || fail "dry run does not list the old repository"
+grep -q "would delete acme/fact-sandbox-100 " "$work/dry.out" || fail "dry run does not list the old repository"
 
 "$here/sweep-sandbox.sh" acme 24 >"$work/real.out"
 sort "$STUB_DELETED" >"$work/deleted.sorted"
-printf '%s\n' acme/mw-sandbox-100 acme/mw-sandbox-101 >"$work/expected"
+printf '%s\n' acme/fact-sandbox-100 acme/fact-sandbox-101 >"$work/expected"
 diff "$work/expected" "$work/deleted.sorted" || fail "deleted the wrong repositories"
 grep -q "sweep: 2 older than 24h, 1 newer and kept" "$work/real.out" || fail "wrong summary: $(cat "$work/real.out")"
 

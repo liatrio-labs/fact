@@ -1,0 +1,152 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+1 agents in .fact/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
+  done → end
+  failed → end
+  needs-info → end
+  rejected → end
+  settings:
+    description = Do one job.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.fact/agents/coder.md:6:12, agent file)
+--- stderr
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
+ --> .fact/agents/coder.md:6:12
+  |
+6 |   after: { wait-for: pr-merged }
+  |            ^^^^^^^^
+  |
+  = help: add an `open-pr` output to the stage that writes the change, or choose another `wait-for`
+  = help: for the long form, run `fact explain MW0408`
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+--- stderr
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
+ --> .fact/agents/coder.md:6:12
+  |
+6 |   after: { wait-for: pr-merged }
+  |            ^^^^^^^^
+  |
+  = help: add an `open-pr` output to the stage that writes the change, or choose another `wait-for`
+  = help: for the long form, run `fact explain MW0408`
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
+ --> .fact/agents/coder.md:6:12
+  |
+6 |   after: { wait-for: pr-merged }
+  |            ^^^^^^^^
+  |
+  = help: add an `open-pr` output to the stage that writes the change, or choose another `wait-for`
+  = help: for the long form, run `fact explain MW0408`
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info",
+        "rejected"
+      ],
+      "description": "Do one job.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".fact/agents/coder.md:6:12, agent file"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+warning[MW0408]: `coder` waits for a merged pull request, but no stage up to it has an `open-pr`
+                 output
+ --> .fact/agents/coder.md:6:12
+  |
+6 |   after: { wait-for: pr-merged }
+  |            ^^^^^^^^
+  |
+  = help: add an `open-pr` output to the stage that writes the change, or choose another `wait-for`
+  = help: for the long form, run `fact explain MW0408`

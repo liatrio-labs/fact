@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0414]: `add-labels` needs a `labels` allowlist
+ --> .fact/agents/coder.md:6:3
+  |
+6 |   add-labels: { max: 2 }
+  |   ^^^^^^^^^^
+  |
+  = help: list the labels the agent may choose, for example `labels: [needs-design]`
+  = help: for the long form, run `fact explain MW0414`

@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: `profile` cannot be set in profile `fast`
+ --> .fact/agents/_factory.md:5:5
+  |
+5 |     profile: other
+  |     ^^^^^^^
+  |
+  = help: a profile cannot select another profile; set `profile` in an agent file, or `defaults.profile`
+  = help: for the long form, run `fact explain MW0410`

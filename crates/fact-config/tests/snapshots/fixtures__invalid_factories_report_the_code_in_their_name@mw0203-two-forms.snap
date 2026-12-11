@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `auth.anthropic-api-key` must have exactly one of `secret`, `variable`, or `env`
+ --> .fact/agents/planner.md:6:22
+  |
+6 |   anthropic-api-key: { secret: FACT_KEY, variable: FACT_KEY }
+  |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: found 2 of them
+  = help: write `{ secret: NAME }`
+  = help: for the long form, run `fact explain MW0203`

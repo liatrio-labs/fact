@@ -1,0 +1,6 @@
+bin.name = "fact"
+args = ["--help"]
+status.code = 0
+
+[env.add]
+NO_COLOR = "1"

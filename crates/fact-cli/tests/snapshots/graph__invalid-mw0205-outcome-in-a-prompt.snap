@@ -1,0 +1,139 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+1 agents in .fact/agents
+
+planner: Write a spec.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 20m, max-turns 40, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Write a spec.  (.fact/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/planner.md:3:1, agent file)
+    trigger = intake  (.fact/agents/planner.md:4:1, agent file)
+    limits.timeout = 20m  (.fact/agents/_factory.md:5:13, defaults)
+    limits.max-turns = 40  (.fact/agents/_factory.md:5:27, defaults)
+    limits.budget = 5usd  (.fact/agents/_factory.md:5:42, defaults)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0205]: `stage.outcome` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:25
+  |
+6 | The last outcome was {{ stage.outcome }}.
+  |                         ^^^^^^^^^^^^^
+  |
+  = help: `stage.outcome` is defined only in `hooks.after` templates
+  = help: for the long form, run `fact explain MW0205`
+
+$ fact graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_planner["planner<br/>Write a spec."]
+  t0(["intake"]) --> n_planner
+--- stderr
+error[MW0205]: `stage.outcome` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:25
+  |
+6 | The last outcome was {{ stage.outcome }}.
+  |                         ^^^^^^^^^^^^^
+  |
+  = help: `stage.outcome` is defined only in `hooks.after` templates
+  = help: for the long form, run `fact explain MW0205`
+
+$ fact graph --format dot --settings  (exit 3)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:planner" [label="planner<br/>Write a spec."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+}
+--- stderr
+error[MW0205]: `stage.outcome` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:25
+  |
+6 | The last outcome was {{ stage.outcome }}.
+  |                         ^^^^^^^^^^^^^
+  |
+  = help: `stage.outcome` is defined only in `hooks.after` templates
+  = help: for the long form, run `fact explain MW0205`
+
+$ fact graph --format json --settings  (exit 3)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "planner",
+      "path": ".fact/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Write a spec.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "40",
+        "timeout": "20m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Write a spec.",
+          "origin": ".fact/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "20m",
+          "origin": ".fact/agents/_factory.md:5:13, defaults"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "40",
+          "origin": ".fact/agents/_factory.md:5:27, defaults"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": ".fact/agents/_factory.md:5:42, defaults"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+error[MW0205]: `stage.outcome` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:25
+  |
+6 | The last outcome was {{ stage.outcome }}.
+  |                         ^^^^^^^^^^^^^
+  |
+  = help: `stage.outcome` is defined only in `hooks.after` templates
+  = help: for the long form, run `fact explain MW0205`

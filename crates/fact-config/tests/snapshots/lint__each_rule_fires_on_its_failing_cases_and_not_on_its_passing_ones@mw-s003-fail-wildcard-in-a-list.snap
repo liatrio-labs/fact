@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S003]: `allowed_bots` allows every bot with a wildcard
+ --> .fact/agents/_factory.md:4:30
+  |
+4 | x-allowed_bots: [dependabot, "release-*"]
+  |                              ^^^^^^^^^^^
+  |
+  = note: any GitHub App or bot account could then start a stage, and a bot is not a person who agreed to start it
+  = help: list the bots by name
+  = help: for the long form, run `fact explain MW-S003`

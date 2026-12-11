@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW0424]: `MW0402` is not a security rule
+ --> .fact/agents/_factory.md:6:13
+  |
+6 |     - rule: MW0402
+  |             ^^^^^^
+  |
+  = help: write a rule id such as `MW-S001`; `fact explain` lists the rules
+  = help: for the long form, run `fact explain MW0424`

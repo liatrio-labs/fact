@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the release binary of `mw` twice, from two copies of the repository in two directories with
+# Builds the release binary of `fact` twice, from two copies of the repository in two directories with
 # different names and depths, each with its own CARGO_HOME, and fails when the two binaries differ. The build is the release build
-# (`cargo build --release --locked --package millwright-cli --target <target>`); the only additions
+# (`cargo build --release --locked --package fact-cli --target <target>`); the only additions
 # are the flags that make a build independent of where it runs:
 #
 #   --remap-path-prefix  the build directory, CARGO_HOME, and the toolchain become fixed names, so
@@ -11,17 +11,17 @@
 #   SOURCE_DATE_EPOCH    the time of the last commit, for any build script that embeds a time
 #   CARGO_INCREMENTAL=0  no incremental state between the two builds
 #
-# Anyone who wants to check a published `mw` rebuilds the tag with the same flags. The script does
+# Anyone who wants to check a published `fact` rebuilds the tag with the same flags. The script does
 # not change the repository and uploads nothing.
 #
 # Usage: .github/scripts/check-reproducible.sh
-#   MW_REPRO_TARGET  the target triple to build; the host triple when unset
+#   FACT_REPRO_TARGET  the target triple to build; the host triple when unset
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-target="${MW_REPRO_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+target="${FACT_REPRO_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 if [[ -z "${target}" ]]; then
-  echo "error: cannot work out the target triple; set MW_REPRO_TARGET" >&2
+  echo "error: cannot work out the target triple; set FACT_REPRO_TARGET" >&2
   exit 2
 fi
 exe=""
@@ -56,13 +56,13 @@ build() {
     export CARGO_INCREMENTAL=0
     export SOURCE_DATE_EPOCH="${epoch}"
     export RUSTFLAGS="--remap-path-prefix=${dir}=/build --remap-path-prefix=${home}=/cargo --remap-path-prefix=${sysroot}=/rust"
-    cargo build --release --locked --package millwright-cli --target "${target}" "$@" >&2
+    cargo build --release --locked --package fact-cli --target "${target}" "$@" >&2
   )
-  sha256sum "${dir}/target/${target}/release/mw${exe}" | cut -d' ' -f1
+  sha256sum "${dir}/target/${target}/release/fact${exe}" | cut -d' ' -f1
 }
 
-first="${work}/a/mw"
-second="${work}/second-build/with/a/deeper/path/mw"
+first="${work}/a/fact"
+second="${work}/second-build/with/a/deeper/path/fact"
 second_home="${work}/another/cargo/home"
 
 echo "downloading the dependencies into ${cargo_home}" >&2
@@ -91,7 +91,7 @@ echo "error: the two builds of ${target} differ" >&2
 echo "  ${first}: ${hash_one}" >&2
 echo "  ${second}: ${hash_two}" >&2
 echo "first differing bytes (offset, byte in the first, byte in the second; octal):" >&2
-cmp -l "${first}/target/${target}/release/mw${exe}" "${second}/target/${target}/release/mw${exe}" \
+cmp -l "${first}/target/${target}/release/fact${exe}" "${second}/target/${target}/release/fact${exe}" \
   | head -n 20 >&2 || true
 echo "help: find what put the build path or the time in the binary; \`strings\` on both binaries and a diff show it" >&2
 exit 1

@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .fact/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `fact explain MW0410`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .fact/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `fact explain MW0410`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .fact/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `fact explain MW0410`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0410]: unknown limit `timout`
+ --> .fact/agents/coder.md:5:11
+  |
+5 | limits: { timout: 5m }
+  |           ^^^^^^
+  |
+  = help: did you mean `timeout`?
+  = help: for the long form, run `fact explain MW0410`

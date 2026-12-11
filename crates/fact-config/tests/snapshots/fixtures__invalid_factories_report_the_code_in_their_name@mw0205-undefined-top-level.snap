@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0205]: `ticket` is not defined in the prompt of `planner`
+ --> .fact/agents/planner.md:6:23
+  |
+6 | Write the spec for {{ ticket.title }}.
+  |                       ^^^^^^
+  |
+  = help: defined here: factory, repo, stage, item, handoffs
+  = help: for the long form, run `fact explain MW0205`

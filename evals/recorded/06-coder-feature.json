@@ -7,7 +7,7 @@
       "kind": "open-pr",
       "title": "feat(greet): add --shout option",
       "body": "Add `--shout` support in `greet.sh` with a test case in `test.sh`.",
-      "branch": "mw/gh-102-add-shout-flag"
+      "branch": "fact/gh-102-add-shout-flag"
     },
     {
       "kind": "comment",

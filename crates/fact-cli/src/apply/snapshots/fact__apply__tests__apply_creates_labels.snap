@@ -1,0 +1,46 @@
+---
+source: crates/fact-cli/src/apply/tests.rs
+expression: first.out
+---
+Flow:  intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done
+
+Authority (new factory: what each agent may write and spend)
+  planner   writes  comment ≤1
+            limits  30m · 50 turns · 5usd · cooldown 1m
+  coder     writes  open-pr ≤1 [fact, draft] · comment ≤1
+            limits  45m · 60 turns · 8usd · cooldown 5m
+            gates   approval before by @acme/web-maintainers
+  reviewer  writes  review ≤1 · comment ≤2
+            limits  20m · 40 turns · 5usd · cooldown 1m
+            gates   approval after: pull request merged
+
+fact will make these changes to acme/web:
+
+  Environments
+  + create environment fact-agents (generated workflow jobs run in this environment; deployment is
+    restricted to the default branch)
+
+  Labels
+  + create   label factory
+  + create   label fact:stage:planner    #5319E7
+  + create   label fact:stage:coder      #1D76DB
+  + create   label fact:stage:reviewer   #FBCA04
+  + create   label fact:stage:queued     #C5DEF5
+  + create   label fact:running, fact:waiting, fact:failed, fact:done, fact:paused
+  + create   label fact                  (coder: open-pr labels)
+
+Plan: 12 to create, 0 to change, 0 to delete.
+  ✓ create   label factory               created
+  ✓ create   label fact:stage:planner    created
+  ✓ create   label fact:stage:coder      created
+  ✓ create   label fact:stage:reviewer   created
+  ✓ create   label fact:stage:queued     created
+  ✓ create   label fact:running          created
+  ✓ create   label fact:waiting          created
+  ✓ create   label fact:failed           created
+  ✓ create   label fact:done             created
+  ✓ create   label fact:paused           created
+  ✓ create   label fact                  created
+  ✓ create   environment fact-agents     environment fact-agents (main only)
+
+Applied 12 changes in 0.0 s.

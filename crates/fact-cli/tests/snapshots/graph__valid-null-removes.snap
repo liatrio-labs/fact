@@ -1,0 +1,96 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+1 agents in .fact/agents
+
+coder: Implement the approved spec.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    max-turns 12, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Implement the approved spec.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:4:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:5:1, agent file)
+    limits.max-turns = 12  (.fact/agents/coder.md:6:26, agent file)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Implement the approved spec."]
+  t0(["intake"]) --> n_coder
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Implement the approved spec."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Implement the approved spec.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "12"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Implement the approved spec.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:5:1, agent file"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "12",
+          "origin": ".fact/agents/coder.md:6:26, agent file"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}

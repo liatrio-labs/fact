@@ -1,6 +1,6 @@
 name: reproducible-build
 
-# Builds the release binary of mw twice, in two directories with two cargo homes, and fails when the
+# Builds the release binary of fact twice, in two directories with two cargo homes, and fails when the
 # two binaries differ (docs/specs/0009-testing-and-evals.md, "Release hardening"). The release
 # workflow calls it before it publishes; it also runs weekly, on demand, and for a change to the
 # check or to the dependencies.

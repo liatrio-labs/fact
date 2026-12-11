@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0202]: this looks like an Anthropic API key
+ --> .fact/agents/_factory.md:4:9
+  |
+4 | x-note: sk-ant-******************************
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: remove the value and rotate it if it was real, then use a secret reference such as `{ secret: NAME }`; store the value with `fact secrets set NAME`
+  = help: for the long form, run `fact explain MW0202`

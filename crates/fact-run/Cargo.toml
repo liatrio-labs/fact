@@ -1,0 +1,24 @@
+[package]
+name = "fact-run"
+description = "The run-time state machines of fact: task status and stage phase."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+fact-config = { version = "0.0.34", path = "../fact-config" }
+fact-diag = { version = "0.0.34", path = "../fact-diag" }
+
+[dev-dependencies]
+insta = "1.49.0"
+proptest = "1"
+
+[lints]
+workspace = true

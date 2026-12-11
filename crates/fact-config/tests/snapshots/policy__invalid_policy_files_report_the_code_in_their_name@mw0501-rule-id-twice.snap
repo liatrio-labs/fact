@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: rule id `providers` is used twice
+ --> acme/.github/fact/policy.md:8:9
+  |
+8 |   - id: providers
+  |         ^^^^^^^^^
+  |
+  = help: give each rule its own id; waivers name rules by id
+  = help: for the long form, run `fact explain MW0501`

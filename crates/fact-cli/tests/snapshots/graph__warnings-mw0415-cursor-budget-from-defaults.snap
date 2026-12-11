@@ -1,0 +1,161 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+1 agents in .fact/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  cursor
+  outputs:   open-pr ≤1
+  limits:    timeout 30m, max-turns 50, budget 8usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
+  done → end
+  failed → end
+  needs-info → end
+  rejected → end
+  settings:
+    description = Do one job.  (.fact/agents/coder.md:2:1, agent file)
+    provider = cursor  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    outputs.open-pr.max = 1  (.fact/agents/coder.md:6:14, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 8usd  (.fact/agents/_factory.md:5:13, defaults)
+    limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.fact/agents/coder.md:8:12, agent file)
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .fact/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
+  = help: for the long form, run `fact explain MW0415`
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .fact/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
+  = help: for the long form, run `fact explain MW0415`
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .fact/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
+  = help: for the long form, run `fact explain MW0415`
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info",
+        "rejected"
+      ],
+      "description": "Do one job.",
+      "provider": "cursor",
+      "outputs": {
+        "open-pr": "1"
+      },
+      "limits": {
+        "budget": "8usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "cursor",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".fact/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "8usd",
+          "origin": ".fact/agents/_factory.md:5:13, defaults"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".fact/agents/coder.md:8:12, agent file"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
+--- stderr
+warning[MW0415]: `cursor` cannot enforce `limits.budget`
+ --> .fact/agents/_factory.md:5:13
+  |
+5 |   limits: { budget: 8usd }
+  |             ^^^^^^
+  |
+  = help: remove `budget`, or choose a provider that enforces it; `claude-code-action` enforces
+          every limit
+  = help: for the long form, run `fact explain MW0415`

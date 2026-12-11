@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0407]: `coder.md` has no prompt
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: write the agent's prompt after the closing `---`
+  = help: for the long form, run `fact explain MW0407`

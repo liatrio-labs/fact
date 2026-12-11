@@ -1,3 +1,0 @@
-bin.name = "mw"
-args = ["--directory", "tests/fixtures/doctor/invalid", "--offline", "doctor"]
-status.code = 3

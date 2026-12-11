@@ -1,0 +1,55 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: the label `fact:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` for
+               `acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` is 55 characters; GitHub accepts
+               at most 50
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: the label `fact:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` for
+               `acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` is 55 characters; GitHub accepts
+               at most 50
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: the label `fact:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` for
+               `acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` is 55 characters; GitHub accepts
+               at most 50
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: the label `fact:repo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` for
+               `acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` is 55 characters; GitHub accepts
+               at most 50
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: rename the repository, or shorten `project-tool.labels.prefix`
+  = help: for the long form, run `fact explain MW0424`

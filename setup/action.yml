@@ -1,13 +1,13 @@
-name: Setup mw
-description: Install a pinned mw binary and verify its SHA-256 checksum and Sigstore build provenance attestation.
+name: Setup fact
+description: Install a pinned fact binary and verify its SHA-256 checksum and Sigstore build provenance attestation.
 
 # The caller job needs `contents: read` and `attestations: read`. Verifying the build provenance of a
-# private `repo` (default `liatrio-labs/millwright`) fails without `attestations: read`. The scope is
-# read only and does nothing harmful on a public repository. The workflows that `mw` generates grant it.
+# private `repo` (default `liatrio-labs/fact`) fails without `attestations: read`. The scope is
+# read only and does nothing harmful on a public repository. The workflows that `fact` generates grant it.
 
 inputs:
   version:
-    description: Release version of mw to install (for example 0.1.0 or v0.1.0).
+    description: Release version of fact to install (for example 0.1.0 or v0.1.0).
     required: true
   sha256:
     description: Expected SHA-256 hex digest of the release archive. When omitted, reads the release .sha256 file.
@@ -17,22 +17,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install mw (Unix)
+    - name: Install fact (Unix)
       if: runner.os != 'Windows'
       shell: sh
       env:
-        MW_VERSION: ${{ inputs.version }}
-        MW_SHA256: ${{ inputs.sha256 }}
-        MW_DEFAULT_TOKEN: ${{ github.token }}
-        MW_ACTION_PATH: ${{ github.action_path }}
-      run: sh "$MW_ACTION_PATH/setup.sh"
+        FACT_VERSION: ${{ inputs.version }}
+        FACT_SHA256: ${{ inputs.sha256 }}
+        FACT_DEFAULT_TOKEN: ${{ github.token }}
+        FACT_ACTION_PATH: ${{ github.action_path }}
+      run: sh "$FACT_ACTION_PATH/setup.sh"
 
-    - name: Install mw (Windows)
+    - name: Install fact (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
       env:
-        MW_VERSION: ${{ inputs.version }}
-        MW_SHA256: ${{ inputs.sha256 }}
-        MW_DEFAULT_TOKEN: ${{ github.token }}
-        MW_ACTION_PATH: ${{ github.action_path }}
-      run: '& (Join-Path $env:MW_ACTION_PATH "setup.ps1")'
+        FACT_VERSION: ${{ inputs.version }}
+        FACT_SHA256: ${{ inputs.sha256 }}
+        FACT_DEFAULT_TOKEN: ${{ github.token }}
+        FACT_ACTION_PATH: ${{ github.action_path }}
+      run: '& (Join-Path $env:FACT_ACTION_PATH "setup.ps1")'

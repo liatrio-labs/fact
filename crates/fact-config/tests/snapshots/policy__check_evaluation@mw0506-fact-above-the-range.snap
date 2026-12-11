@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0506]: the running fact is 0.3.0, which is outside acme-baseline/fact-version >=0.1.0, <0.3.0
+ --> acme/.github/fact/policy.md:4:15
+  |
+4 | fact-version: ">=0.1.0, <0.3.0"
+  |               ^^^^^^^^^^^^^^^^^
+  |
+  = help: install a version in the range (`fact self update`), or ask the policy owner to widen it
+  = help: for the long form, run `fact explain MW0506`

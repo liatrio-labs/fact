@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0403]: `planner` cannot end with `rejected`
+ --> .fact/agents/coder.md:4:10
+  |
+4 | trigger: planner.rejected
+  |          ^^^^^^^^^^^^^^^^
+  |
+  = note: `planner` can end with: done, failed, needs-info
+  = help: add an `approval` gate to `planner`; only an approver can reject
+  = help: for the long form, run `fact explain MW0403`

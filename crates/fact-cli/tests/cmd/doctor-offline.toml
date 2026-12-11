@@ -1,0 +1,2 @@
+bin.name = "fact"
+args = ["--directory", "tests/fixtures/doctor/findings", "--offline", "doctor"]

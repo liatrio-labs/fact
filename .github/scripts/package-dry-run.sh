@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages every crate that a crates.io upload of millwright-cli needs, and builds each one from its
+# Packages every crate that a crates.io upload of fact-cli needs, and builds each one from its
 # own tarball. Nothing is uploaded and the repository is not changed.
 #
 # Cargo does not verify a package whose crate says `publish = false`, and it leaves such crates out of
@@ -27,12 +27,12 @@ done
 cd "${work}"
 export CARGO_TARGET_DIR="${work}/target"
 # The publish set. The test `the_dry_run_script_packages_the_publish_set` keeps this list equal to the
-# crates that millwright-cli needs. The dev-only crates (millwright-testkit, millwright-evals) are not in it.
+# crates that fact-cli needs. The dev-only crates (fact-testkit, fact-evals) are not in it.
 cargo package --locked \
-  --package millwright-diag \
-  --package millwright-config \
-  --package millwright-run \
-  --package millwright-adapters \
-  --package millwright-cli
+  --package fact-diag \
+  --package fact-config \
+  --package fact-run \
+  --package fact-adapters \
+  --package fact-cli
 
 echo "package dry run: ok"

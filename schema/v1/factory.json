@@ -337,7 +337,7 @@
     },
     "identities": {
       "default": null,
-      "description": "The identities mw acts as.",
+      "description": "The identities fact acts as.",
       "type": [
         "object",
         "null"
@@ -407,7 +407,7 @@
       ]
     },
     "version": {
-      "description": "The format version. This mw reads `1`.",
+      "description": "The format version. This fact reads `1`.",
       "format": "uint64",
       "maximum": 1,
       "minimum": 1,
@@ -417,6 +417,6 @@
   "required": [
     "version"
   ],
-  "title": "millwright factory frontmatter",
+  "title": "fact factory frontmatter",
   "type": "object"
 }

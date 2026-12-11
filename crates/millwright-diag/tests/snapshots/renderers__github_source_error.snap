@@ -1,5 +1,0 @@
----
-source: crates/millwright-diag/tests/renderers.rs
-expression: github(&unknown_agent())
----
-::error file=.millwright/agents/coder.md,line=9,col=5,endLine=9,endColumn=16,title=MW0402::unknown agent `planer` in trigger%0Ahelp: did you mean `planner.done`? (.millwright/agents/planner.md)

@@ -1,0 +1,2 @@
+Next: run `fact validate`, then `fact plan`. `fact graph` shows the flow.
+Install the `fact` GitHub App on acme/web: https://github.com/apps/fact/installations/new

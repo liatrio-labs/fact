@@ -13,26 +13,26 @@ function Fail([string]$Message) {
 
 $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 if ($architecture -notin @('X64', 'Arm64')) {
-    Fail "no mw build for Windows on $architecture. The build is for x86_64, which Windows on Arm runs by emulation."
+    Fail "no fact build for Windows on $architecture. The build is for x86_64, which Windows on Arm runs by emulation."
 }
 $target = 'x86_64-pc-windows-msvc'
 
 $gh = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $gh) {
-    Fail 'gh is required to verify the build provenance attestation of mw'
+    Fail 'gh is required to verify the build provenance attestation of fact'
 }
 
-$repo = Get-Setting 'MW_REPO' 'liatrio-labs/millwright'
-$signerWorkflow = Get-Setting 'MW_SIGNER_WORKFLOW' "$repo/.github/workflows/release.yml"
+$repo = Get-Setting 'FACT_REPO' 'liatrio-labs/fact'
+$signerWorkflow = Get-Setting 'FACT_SIGNER_WORKFLOW' "$repo/.github/workflows/release.yml"
 $runnerTemp = Get-Setting 'RUNNER_TEMP'
 $defaultInstallDir = if ($runnerTemp) {
-    Join-Path $runnerTemp 'mw-bin'
+    Join-Path $runnerTemp 'fact-bin'
 } else {
-    Join-Path (Get-Setting 'LOCALAPPDATA' $HOME) 'millwright\bin'
+    Join-Path (Get-Setting 'LOCALAPPDATA' $HOME) 'fact\bin'
 }
-$installDir = Get-Setting 'MW_INSTALL_DIR' $defaultInstallDir
+$installDir = Get-Setting 'FACT_INSTALL_DIR' $defaultInstallDir
 
-$version = Get-Setting 'MW_VERSION'
+$version = Get-Setting 'FACT_VERSION'
 if ([string]::IsNullOrEmpty($version)) {
     Fail 'version input is required'
 }
@@ -41,24 +41,24 @@ if ($version -notmatch '^v\d+\.\d+\.\d+([+-][0-9A-Za-z.+-]+)?$') {
     Fail "'$version' is not a pinned release version such as 0.1.0 or v0.1.0"
 }
 
-$expected = (Get-Setting 'MW_SHA256').Trim().ToLowerInvariant()
+$expected = (Get-Setting 'FACT_SHA256').Trim().ToLowerInvariant()
 if (-not [string]::IsNullOrEmpty($expected) -and $expected -notmatch '^[0-9a-f]{64}$') {
     Fail "sha256 input '$expected' must be 64 hexadecimal characters"
 }
 
 $hadGhToken = Test-Path Env:GH_TOKEN
 $previousGhToken = $env:GH_TOKEN
-$effectiveToken = Get-Setting 'GH_TOKEN' (Get-Setting 'GITHUB_TOKEN' (Get-Setting 'MW_DEFAULT_TOKEN'))
+$effectiveToken = Get-Setting 'GH_TOKEN' (Get-Setting 'GITHUB_TOKEN' (Get-Setting 'FACT_DEFAULT_TOKEN'))
 if (-not (Get-Setting 'GH_TOKEN') -and -not (Get-Setting 'GITHUB_TOKEN') -and $effectiveToken) {
     $env:GH_TOKEN = $effectiveToken
 }
 
-$package = "millwright-cli-$version-$target"
+$package = "fact-cli-$version-$target"
 $archive = "$package.zip"
-$customBase = Get-Setting 'MW_BASE_URL'
+$customBase = Get-Setting 'FACT_BASE_URL'
 $base = if ($customBase) { $customBase } else { "https://github.com/$repo/releases/download/$version" }
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("mw-setup-" + [System.Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("fact-setup-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 
 function Fetch-Asset([string]$Name, [string]$OutPath) {
@@ -83,7 +83,7 @@ function Fetch-Asset([string]$Name, [string]$OutPath) {
 }
 
 try {
-    Write-Host "Setting up mw $version for $target"
+    Write-Host "Setting up fact $version for $target"
     $archivePath = Join-Path $work $archive
     Fetch-Asset $archive $archivePath
 
@@ -109,17 +109,17 @@ try {
     Write-Host "Attestation ok (built by $signerWorkflow)"
 
     Expand-Archive -Path $archivePath -DestinationPath $work -Force
-    $binary = Join-Path $work "$package\mw.exe"
-    if (-not (Test-Path $binary)) { Fail "$archive does not hold $package\mw.exe" }
+    $binary = Join-Path $work "$package\fact.exe"
+    if (-not (Test-Path $binary)) { Fail "$archive does not hold $package\fact.exe" }
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-    $staged = Join-Path $installDir 'mw.exe.new'
+    $staged = Join-Path $installDir 'fact.exe.new'
     Copy-Item -Path $binary -Destination $staged -Force
-    Move-Item -Path $staged -Destination (Join-Path $installDir 'mw.exe') -Force
+    Move-Item -Path $staged -Destination (Join-Path $installDir 'fact.exe') -Force
     $githubPath = Get-Setting 'GITHUB_PATH'
     if ($githubPath) {
         Add-Content -Path $githubPath -Value $installDir
     }
-    Write-Host "Installed $(Join-Path $installDir 'mw.exe')"
+    Write-Host "Installed $(Join-Path $installDir 'fact.exe')"
 } finally {
     if ($hadGhToken) {
         $env:GH_TOKEN = $previousGhToken

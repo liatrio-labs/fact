@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `auth.anthropic-api-key` has a `scope`, which only goes with `secret`
+ --> .fact/agents/planner.md:6:51
+  |
+6 |   anthropic-api-key: { variable: FACT_KEY, scope: org }
+  |                                                   ^^^
+  |
+  = help: remove `scope`, or use `secret`
+  = help: for the long form, run `fact explain MW0203`

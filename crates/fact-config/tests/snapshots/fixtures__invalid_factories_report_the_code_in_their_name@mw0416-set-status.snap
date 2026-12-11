@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0416]: `coder` uses the `set-status` hook, which token-only mode cannot provide
+ --> .fact/agents/coder.md:6:3
+  |
+6 |   after:
+  |   ^^^^^
+  |
+  = note: it writes a Projects field
+  = help: remove it, or set `identities.github.mode: liatrio`
+  = help: for the long form, run `fact explain MW0416`

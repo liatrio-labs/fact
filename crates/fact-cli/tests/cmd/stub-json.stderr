@@ -1,0 +1,4 @@
+error[MW0002]: `fact destroy` is not yet implemented
+ |
+ = help: fact v0.1 is built one slice at a time; see docs/roadmap.md
+ = help: for the long form, run `fact explain MW0002`

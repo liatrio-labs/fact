@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0407]: `coder` has no `trigger` after inheritance
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = note: checked, in order: built-in defaults, no `_factory.md`, `coder.md`
+  = help: set `trigger` in `coder.md`; it is not inherited
+  = help: for the long form, run `fact explain MW0407`

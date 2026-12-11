@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":77,\"full_name\":\"acme/web\",\"default_branch\":\"main\",\"private\":true,\"visibility\":\"private\",\"archived\":false,\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/ref/fact/inventory"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"object\":{\"sha\":\"c0\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/commits/c0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"tree\":{\"sha\":\"t0\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/trees/t0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"tree\":[{\"path\":\"inventory.json\",\"sha\":\"b0\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/git/blobs/b0"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"eyJpbnZlbnRvcnlfdmVyc2lvbiI6MSwiZmFjdG9yeSI6ImFjbWUtd2ViIiwidXBkYXRlZF9ieSI6ImFsaWNlIiwicmVzb3VyY2VzIjpbeyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnN0YWdlOnBsYW5uZXIiLCJvd25lcnNoaXAiOiJvd25lZCIsImlkIjoiTEFfZmFjdDpzdGFnZTpwbGFubmVyIiwiZGlnZXN0Ijoic2hhMjU2OmU0Y2Q4YTdiY2Q3MWY1MzJmN2ZjZmIzYzEwZDlmNDJiNGE5MTRhZGY5YmJmM2JlNzRjNzNlMDVlZGQwNGYyODYifSx7ImFkZHJlc3MiOiJnaXRodWItaXNzdWVzLmxhYmVsLmZhY3Q6c3RhZ2U6Y29kZXIiLCJvd25lcnNoaXAiOiJvd25lZCIsImlkIjoiTEFfZmFjdDpzdGFnZTpjb2RlciIsImRpZ2VzdCI6InNoYTI1NjpmOGZlYzMzNWE2YzViZmQzNmEzODYyMzY3ZmViZDY4MTY0NDUzYzAwNWY4MWYwZmI1NzNmNzlmZmU4NTUwNzUxIn0seyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnN0YWdlOnF1ZXVlZCIsIm93bmVyc2hpcCI6Im93bmVkIiwiaWQiOiJMQV9mYWN0OnN0YWdlOnF1ZXVlZCIsImRpZ2VzdCI6InNoYTI1NjpmOTUzY2I0ZTE5NWZmOGNiMTg5NTM0M2JhYzIxNmRkOTA1Nzg1MjdmNTViMjFmNTYwOTllMTVjNDhkZWFjOTFhIn0seyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnJ1bm5pbmciLCJvd25lcnNoaXAiOiJvd25lZCIsImlkIjoiTEFfZmFjdDpydW5uaW5nIiwiZGlnZXN0Ijoic2hhMjU2OjExOWI5YjExYThhNWVlMWQ0NTg2NzYyMjViOGRkMGU0NDE4ZmI5NmQxZWMyZmEzY2QxODg4Yzk4MzgxYmFiYjMifSx7ImFkZHJlc3MiOiJnaXRodWItaXNzdWVzLmxhYmVsLmZhY3Q6d2FpdGluZyIsIm93bmVyc2hpcCI6Im93bmVkIiwiaWQiOiJMQV9mYWN0OndhaXRpbmciLCJkaWdlc3QiOiJzaGEyNTY6OGQ4Y2QzZGI2MjYwNjdlNDZkZTI2NjkwZDhhMjA0YTg5M2ZlNzQ3N2VlZGNjNzY0YTBhOTFjNDQ5OWE1YzJiZSJ9LHsiYWRkcmVzcyI6ImdpdGh1Yi1pc3N1ZXMubGFiZWwuZmFjdDpmYWlsZWQiLCJvd25lcnNoaXAiOiJvd25lZCIsImlkIjoiTEFfZmFjdDpmYWlsZWQiLCJkaWdlc3QiOiJzaGEyNTY6MjkyYmJiN2UxMDZiY2FjY2RmNjg0YWIzYTM3YTkyZjgyYWEyNThlYzhmMDEwY2NlMGNhZjEwYTEwYzBhOTRmOSJ9LHsiYWRkcmVzcyI6ImdpdGh1Yi1pc3N1ZXMubGFiZWwuZmFjdDpkb25lIiwib3duZXJzaGlwIjoib3duZWQiLCJpZCI6IkxBX2ZhY3Q6ZG9uZSIsImRpZ2VzdCI6InNoYTI1Njo3MjI1MjE4MWQxOWJlYTI1ZDYxNTMzZmE3MTRmYzA2Y2E2MjVkMjM2YTE0NmI5OGI5YmIzNDZlYWI0YWFjOGRhIn0seyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnBhdXNlZCIsIm93bmVyc2hpcCI6Im93bmVkIiwiaWQiOiJMQV9mYWN0OnBhdXNlZCIsImRpZ2VzdCI6InNoYTI1Njo0ZDJmZTNiMmQ2OWY5OTc5OTkzM2NhZjdkN2VmMTQ2NTIxNTE1ZDgyZTkyNTU0MDUxZjRkZmI4MzlhYjA4YWZhIn0seyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnN0YWdlOnJldmlld2VyIiwib3duZXJzaGlwIjoib3duZWQiLCJpZCI6IkxBX2ZhY3Q6c3RhZ2U6cmV2aWV3ZXIifSx7ImFkZHJlc3MiOiJnaXRodWItaXNzdWVzLmxhYmVsLmZhY3RvcnkiLCJvd25lcnNoaXAiOiJhZG9wdGVkIiwiaWQiOiJMQV9mYWN0b3J5In0seyJhZGRyZXNzIjoiZ2l0aHViLWlzc3Vlcy5sYWJlbC5mYWN0OnN0YWdlOmxlZ2FjeSIsIm93bmVyc2hpcCI6Im93bmVkIiwiaWQiOiJMQV9sZWdhY3kifV19\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/labels?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"name\":\"factory\",\"color\":\"ededed\",\"description\":\"Hands an issue to the factory (managed by fact)\"},{\"name\":\"fact:stage:planner\",\"color\":\"5319e7\",\"description\":\"Task is at agent planner (managed by fact)\"},{\"name\":\"fact:stage:coder\",\"color\":\"1d76db\",\"description\":\"edited by hand\"},{\"name\":\"fact:stage:reviewer\",\"color\":\"000000\",\"description\":\"Task is at agent reviewer (managed by fact)\"},{\"name\":\"fact:running\",\"color\":\"0e8a16\",\"description\":\"A stage is running (managed by fact)\"},{\"name\":\"fact:waiting\",\"color\":\"fbca04\",\"description\":\"Task waits for a person (managed by fact)\"},{\"name\":\"fact:failed\",\"color\":\"d73a4a\",\"description\":\"The last stage failed (managed by fact)\"},{\"name\":\"fact:done\",\"color\":\"6f42c1\",\"description\":\"The pipeline finished (managed by fact)\"},{\"name\":\"fact:paused\",\"color\":\"8b949e\",\"description\":\"Task is paused (managed by fact)\"},{\"name\":\"fact:stage:legacy\",\"color\":\"cccccc\",\"description\":\"Task is at agent legacy (managed by fact)\"},{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"enhancement\",\"color\":\"a2eeef\",\"description\":\"New feature\"}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.fact/agents?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"name\":\"_factory.md\",\"path\":\".fact/agents/_factory.md\",\"type\":\"file\"},{\"name\":\"coder.md\",\"path\":\".fact/agents/coder.md\",\"type\":\"file\"},{\"name\":\"planner.md\",\"path\":\".fact/agents/planner.md\",\"type\":\"file\"},{\"name\":\"reviewer.md\",\"path\":\".fact/agents/reviewer.md\",\"type\":\"file\"}]"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.fact/agents/_factory.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCnZlcnNpb246IDEKbmFtZTogYWNtZS13ZWIKLS0tClRoZSB3ZWIgZmFjdG9yeS4K\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.fact/agents/coder.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBUdXJuIHRoZSBzcGVjIGludG8gYSBwdWxsIHJlcXVlc3QuCnByb3ZpZGVyOiBjbGF1ZGUtY29kZS1hY3Rpb24KYXV0aDoKICBhbnRocm9waWMtYXBpLWtleTogeyBzZWNyZXQ6IEZBQ1RfQU5USFJPUElDX0FQSV9LRVkgfQp0b29sczogW1JlYWQsIEVkaXQsIEJhc2hdCnRyaWdnZXI6CiAgLSBwbGFubmVyLmRvbmUKICAtIHsgb246IHJldmlld2VyLmNoYW5nZXMtcmVxdWVzdGVkLCBtYXgtbG9vcHM6IDIgfQpvdXRwdXRzOgogIG9wZW4tcHI6IHsgbWF4OiAxLCBsYWJlbHM6IFtmYWN0XSwgZHJhZnQ6IHRydWUgfQogIGNvbW1lbnQ6IHsgbWF4OiAxIH0KbGltaXRzOiB7IHRpbWVvdXQ6IDQ1bSwgbWF4LXR1cm5zOiA2MCwgYnVkZ2V0OiA4dXNkLCBjb29sZG93bjogNW0gfQphcHByb3ZhbDoKICBiZWZvcmU6IHsgd2FpdC1mb3I6IGNvbW1hbmQsIGFwcHJvdmVyczogWyJAYWNtZS93ZWItbWFpbnRhaW5lcnMiXSB9Ci0tLQpJbXBsZW1lbnQgdGhlIHNwZWMgZm9yIHt7IGl0ZW0udGl0bGUgfX0gaW4ge3sgcmVwby5mdWxsX25hbWUgfX0uCg==\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.fact/agents/planner.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBXcml0ZSBhIHNwZWMgd2l0aCBhY2NlcHRhbmNlIGNyaXRlcmlhIG9uIHRoZSB0YXNrLgpwcm92aWRlcjogY2xhdWRlLWNvZGUtYWN0aW9uCmF1dGg6CiAgYW50aHJvcGljLWFwaS1rZXk6IHsgc2VjcmV0OiBGQUNUX0FOVEhST1BJQ19BUElfS0VZIH0KdG9vbHM6IFtSZWFkLCBHcmVwXQp0cmlnZ2VyOiBpbnRha2UKb3V0cHV0czoKICBjb21tZW50OiB7IG1heDogMSB9CmxpbWl0czogeyB0aW1lb3V0OiAzMG0sIG1heC10dXJuczogNTAsIGJ1ZGdldDogNXVzZCwgY29vbGRvd246IDFtIH0KLS0tCldyaXRlIHRoZSBzcGVjIGZvciB7eyBpdGVtLnRpdGxlIH19IGluIHt7IHJlcG8uZnVsbF9uYW1lIH19Lgo=\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/contents/.fact/agents/reviewer.md?ref=main"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"content\":\"LS0tCmRlc2NyaXB0aW9uOiBSZXZpZXcgdGhlIHB1bGwgcmVxdWVzdC4KcHJvdmlkZXI6IGNsYXVkZS1jb2RlLWFjdGlvbgphdXRoOgogIGFudGhyb3BpYy1hcGkta2V5OiB7IHNlY3JldDogRkFDVF9BTlRIUk9QSUNfQVBJX0tFWSB9CnRvb2xzOiBbUmVhZCwgR3JlcF0KdHJpZ2dlcjogY29kZXIuZG9uZQpvdXRwdXRzOgogIHJldmlldzogeyBtYXg6IDEgfQogIGNvbW1lbnQ6IHsgbWF4OiAyIH0KbGltaXRzOiB7IHRpbWVvdXQ6IDIwbSwgbWF4LXR1cm5zOiA0MCwgYnVkZ2V0OiA1dXNkLCBjb29sZG93bjogMW0gfQphcHByb3ZhbDoKICBhZnRlcjogeyB3YWl0LWZvcjogcHItbWVyZ2VkIH0KLS0tClJldmlldyB0aGUgcHVsbCByZXF1ZXN0IGZvciB7eyBpdGVtLnRpdGxlIH19Lgo=\",\"encoding\":\"base64\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":1,\"secrets\":[{\"name\":\"FACT_ANTHROPIC_API_KEY\"}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/actions/organization-secrets?per_page=100&page=1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"total_count\":0,\"secrets\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/web/environments/fact-agents"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/repos/acme/.github/contents/fact/policy.md"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"Not Found\"}"
+      }
+    }
+  ]
+}

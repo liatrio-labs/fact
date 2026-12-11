@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: a rule has no `field`
+ --> acme/.github/fact/policy.md:5:5
+  |
+5 |   - id: providers
+  |     ^^^^^^^^^^^^^
+  |
+  = help: add `field:`, one of `agent.provider`, `agent.model`, `agent.limits.budget`, `factory.limits.budget-per-day`, `graph.approval-after-open-pr`
+  = help: for the long form, run `fact explain MW0501`

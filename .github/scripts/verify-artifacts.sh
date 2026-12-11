@@ -5,7 +5,7 @@
 # Nothing is uploaded and nothing is changed.
 #
 # `gh attestation verify` reads the attestation from the GitHub API, which can lag a few seconds behind
-# the step that wrote it, so each archive is tried up to MW_VERIFY_ATTEMPTS times, MW_VERIFY_DELAY
+# the step that wrote it, so each archive is tried up to FACT_VERIFY_ATTEMPTS times, FACT_VERIFY_DELAY
 # seconds apart. The caller needs GH_TOKEN and the `attestations: read` permission.
 #
 # Usage: .github/scripts/verify-artifacts.sh <dist-dir> <owner/repo> <tag>
@@ -18,15 +18,15 @@ fi
 dist="$1"
 repo="$2"
 tag="$3"
-attempts="${MW_VERIFY_ATTEMPTS:-5}"
-delay="${MW_VERIFY_DELAY:-6}"
+attempts="${FACT_VERIFY_ATTEMPTS:-5}"
+delay="${FACT_VERIFY_DELAY:-6}"
 
 if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "error: tag '${tag}' must match vX.Y.Z" >&2
   exit 2
 fi
 if [[ ! "${attempts}" =~ ^[1-9][0-9]*$ || ! "${delay}" =~ ^[0-9]+$ ]]; then
-  echo "error: MW_VERIFY_ATTEMPTS and MW_VERIFY_DELAY must be numbers" >&2
+  echo "error: FACT_VERIFY_ATTEMPTS and FACT_VERIFY_DELAY must be numbers" >&2
   exit 2
 fi
 if [[ ! -f "${dist}/sha256.sum" ]]; then

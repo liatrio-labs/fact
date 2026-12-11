@@ -1,0 +1,21 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW0410]: unknown key `reson` in an acceptance
+ --> .fact/agents/_factory.md:7:7
+  |
+7 |       reson: "Typo."
+  |       ^^^^^
+  |
+  = help: did you mean `reason`?
+  = help: for the long form, run `fact explain MW0410`
+
+error[MW-S016]: the acceptance of `MW-S015` has no reason
+ --> .fact/agents/_factory.md:6:7
+  |
+6 |     - rule: MW-S015
+  |       ^^^^^^^^^^^^^
+  |
+  = help: add `reason:` with why the risk is accepted and who agreed
+  = help: for the long form, run `fact explain MW-S016`

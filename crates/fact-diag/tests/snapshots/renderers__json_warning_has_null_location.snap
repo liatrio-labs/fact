@@ -1,0 +1,16 @@
+---
+source: crates/fact-diag/tests/renderers.rs
+expression: to_pretty(&cycle_warning())
+---
+{
+  "code": "MW0412",
+  "severity": "warning",
+  "summary": "trigger cycle coder → reviewer → coder has an agent without team-set limits",
+  "location": null,
+  "notes": [
+    "reviewer.md and _factory.md set no `limits`; built-in defaults apply"
+  ],
+  "help": [
+    "set `limits` in reviewer.md, or `defaults.limits` in _factory.md"
+  ]
+}
