@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fact-adapters", "crates/fact-broker", "crates/fact-cli", "crates/fact-config", "crates/fact-diag", "crates/fact-evals", "crates/fact-run", "crates/fact-testkit"]
 
 [workspace.package]
-version = "0.0.34"
+version = "0.0.35"
 edition = "2024"
 rust-version = "1.89"
 repository = "https://github.com/liatrio-labs/fact"

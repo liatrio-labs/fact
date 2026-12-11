@@ -68,7 +68,7 @@ error[MW0202]: this looks like a GitHub personal access token
 $ fact graph --format json --settings  (exit 3)
 {
   "schema": "fact.graph/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "directory": ".fact/agents",
   "stages": [
     {

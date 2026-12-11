@@ -13,7 +13,7 @@ publish = false
 [dependencies]
 fact-adapters = { path = "../fact-adapters" }
 fact-diag = { path = "../fact-diag" }
-fact-run = { version = "0.0.34", path = "../fact-run" }
+fact-run = { version = "0.0.35", path = "../fact-run" }
 aws-lc-rs = "1"
 base64 = "0.23"
 dryoc = { version = "2", default-features = false }

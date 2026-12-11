@@ -110,7 +110,7 @@ warning[MW0412]: trigger cycle reviewer → coder → reviewer has `limits.budge
 $ fact graph --format json --settings  (exit 0)
 {
   "schema": "fact.graph/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "directory": ".fact/agents",
   "stages": [
     {

@@ -54,7 +54,7 @@ pub const CLAUDE_CODE_ACTION: Pin = Pin {
 /// The setup action of this repository, which installs a verified `fact`.
 pub const SETUP: Pin = Pin {
     action: "liatrio-labs/fact/setup",
-    sha: "b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e",
+    sha: "d354deb56c63549aeb43f4b1a664d7f46e34de25",
     tag: "v0.0.14",
 };
 

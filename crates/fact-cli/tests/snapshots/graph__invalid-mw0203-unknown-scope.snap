@@ -67,7 +67,7 @@ error[MW0203]: `auth.anthropic-api-key` has a `scope` that is not one of repo, o
 $ fact graph --format json --settings  (exit 3)
 {
   "schema": "fact.graph/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "directory": ".fact/agents",
   "stages": [
     {
