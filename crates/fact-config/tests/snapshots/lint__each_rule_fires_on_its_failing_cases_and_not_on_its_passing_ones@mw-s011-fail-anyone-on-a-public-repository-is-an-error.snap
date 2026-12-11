@@ -1,0 +1,15 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S011]: comments from anyone reach the agents
+ --> .fact/agents/_factory.md:6:19
+  |
+6 |     include-from: anyone
+  |                   ^^^^^^
+  |
+  = note: anyone who can comment can write text that an agent reads as part of the task
+  = note: the repository is public, so anyone on the internet can comment
+  = help: set `include-from: collaborators`
+  = help: or accept the risk under `security.accept`, with a reason and an expiry date
+  = help: for the long form, run `fact explain MW-S011`

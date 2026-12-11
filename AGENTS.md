@@ -6,11 +6,11 @@ This file uses ASD-STE100 Simplified Technical English. Each sentence is short. 
 
 ## 1. Know the product
 
-millwright is a Rust CLI. The binary name is `mw`. The crate name is `millwright-cli`.
+fact (Factory As Code Tool) is a Rust CLI. The binary name is `fact`. The crate name is `fact-cli`.
 
-A team defines its software factory as a directory of Markdown files. The default directory is `.millwright/agents/`. Each file is one agent. The frontmatter holds the settings of the agent. The body is the prompt. An optional `_factory.md` file holds shared settings. There is no other config file.
+A team defines its software factory as a directory of Markdown files. The default directory is `.fact/agents/`. Each file is one agent. The frontmatter holds the settings of the agent. The body is the prompt. An optional `_factory.md` file holds shared settings. There is no other config file.
 
-`mw` reads the files and infers the flow graph from the triggers. `mw` validates the files, shows a plan, and applies it to the systems of the team. The team chooses the project tool, the event source, and the agents. At run time, jobs on the event source of the team call `mw` to run each stage.
+`fact` reads the files and infers the flow graph from the triggers. `fact` validates the files, shows a plan, and applies it to the systems of the team. The team chooses the project tool, the event source, and the agents. At run time, jobs on the event source of the team call `fact` to run each stage.
 
 Read `docs/specs/0001-overview.md` before you start work. Read `docs/specs/0002-agent-files.md` before you change the file format. Read the spec for the area that you change.
 
@@ -21,14 +21,14 @@ These rules are requirements. Do not break them. If a task needs you to break on
 1. Do not add a control plane. Do not add a server, a daemon, a hosted service, or a database.
 2. Keep all factory state in the systems of the team. Read and write that state only through adapters.
 3. Keep the core neutral. Put vendor logic only in adapter code. Do not put a vendor name in a core type.
-4. Keep generated jobs thin. A generated job contains triggers, permissions, concurrency, setup, and a call to `mw`. Put all logic in Rust code.
+4. Keep generated jobs thin. A generated job contains triggers, permissions, concurrency, setup, and a call to `fact`. Put all logic in Rust code.
 5. Do not add a config file. The factory is the agent files and `_factory.md` only.
 6. Reject unknown keys in frontmatter. Keep the schema small. Give the reason for each new key in the PR description.
 7. Do not give an agent a write token. The agent proposes writes. A separate step applies only the writes that the `outputs` key of the file allows.
 8. Make a missing `outputs` key mean "no writes". Do not let `outputs` come from `_factory.md`.
 9. Apply limits to each agent run. Give each run a timeout, or an explicit `none` that lint `MW-S015` reports. Do not add a code path that runs an agent with no timeout and no `none`.
-10. Do not let `mw` change or delete a resource that it did not create. Check the ownership marker or the inventory first.
-11. Keep `mw plan` read-only. Do not write to a remote system in a plan code path.
+10. Do not let `fact` change or delete a resource that it did not create. Check the ownership marker or the inventory first.
+11. Keep `fact plan` read-only. Do not write to a remote system in a plan code path.
 12. Make each apply step idempotent. A second run of the same step must make no change.
 13. Do not put secret values in agent files, in code, in tests, or in logs. Use secret references.
 14. Do not give a factory identity permission to change workflows, secrets, or repository administration.
@@ -43,7 +43,7 @@ Cargo.toml                    Workspace manifest. Lints and shared package data 
 LICENSE                       MIT.
 deny.toml                     cargo-deny policy: advisories, licenses, bans, sources.
 clippy.toml                   Clippy settings. Tests may use unwrap, expect, and panic.
-crates/millwright-cli/        The `mw` binary.
+crates/fact-cli/        The `fact` binary.
 docs/prfaq.md                 The product narrative.
 docs/specs/                   Design specs, numbered 0001 and up.
 docs/prior-art.md             Other projects and what we borrow.
@@ -54,19 +54,19 @@ docs/roadmap.md               v0.1 slices with their tests, next items, and open
 Planned crates (see `docs/roadmap.md`):
 
 ```text
-crates/millwright-cli/        Command tree, output, exit codes. Thin.
-crates/millwright-config/     Agent file and _factory.md types, parsing, inheritance, graph, schema, lint.
-crates/millwright-diag/       Diagnostic type and renderers.
-crates/millwright-core/       Plan, diff, apply engine, task and stage state machines, outputs checks.
-crates/millwright-adapters/   Adapter traits. One module or crate for each adapter.
-crates/millwright-testkit/    Fixture directories, HTTP record and replay, the conformance suite.
+crates/fact-cli/        Command tree, output, exit codes. Thin.
+crates/fact-config/     Agent file and _factory.md types, parsing, inheritance, graph, schema, lint.
+crates/fact-diag/       Diagnostic type and renderers.
+crates/fact-core/       Plan, diff, apply engine, task and stage state machines, outputs checks.
+crates/fact-adapters/   Adapter traits. One module or crate for each adapter.
+crates/fact-testkit/    Fixture directories, HTTP record and replay, the conformance suite.
 schema/v1/agent.json          Generated JSON Schema for agent files. Do not edit by hand.
 schema/v1/factory.json        Generated JSON Schema for _factory.md. Do not edit by hand.
 evals/                        The shared eval corpus. Synthetic tasks only. Do not add customer code.
-setup/                        The setup action that installs and verifies `mw` in jobs.
+setup/                        The setup action that installs and verifies `fact` in jobs.
 ```
 
-Set `publish = false` on every crate. Remove it from `millwright-cli` only at the first release.
+Set `publish = false` on every crate. Remove it from `fact-cli` only at the first release.
 
 Do not add a new crate without a reason in the PR description.
 
@@ -108,7 +108,7 @@ TRYCMD=overwrite cargo test --workspace # update trycmd transcripts
 
 - Do not use `unwrap()`, `expect()`, `panic!()`, `todo!()`, or `unimplemented!()` in non-test code. The lints deny them.
 - Use `thiserror` for error types in library crates.
-- Use `anyhow` only in `main` and in the command layer of `millwright-cli`.
+- Use `anyhow` only in `main` and in the command layer of `fact-cli`.
 - Give each user-facing error a stable code, for example `MW0402`. Register the code in the diagnostics crate.
 - Point each agent file error at the file, the line, and the column.
 - Write each error message with three parts: what went wrong, where, and how to fix it. See `docs/specs/0003-cli-ux.md`.
@@ -141,7 +141,7 @@ These rules are requirements. See `docs/specs/0009-testing-and-evals.md` for the
 
 More rules:
 
-- Use `insta` snapshots for rendered output: plans, diagnostics, `mw graph`, generated workflows, and status views.
+- Use `insta` snapshots for rendered output: plans, diagnostics, `fact graph`, generated workflows, and status views.
 - Use `trycmd` for end-to-end CLI transcripts.
 - Use `proptest` for graph inference, inheritance, and parsers.
 - Add a fixture directory under `tests/fixtures/` for each new agent file rule. Add one valid case and one invalid case.
@@ -185,7 +185,7 @@ More rules:
 - Set `permissions: {}` at the workflow level. Give each job only the permissions that it needs.
 - Do not give the agent job a write token. Give the write token only to the job that applies outputs.
 - Do not use `pull_request_target`.
-- Do not put untrusted event fields in a `run:` script with `${{ }}` expressions. Read the event from `GITHUB_EVENT_PATH` in `mw`.
+- Do not put untrusted event fields in a `run:` script with `${{ }}` expressions. Read the event from `GITHUB_EVENT_PATH` in `fact`.
 - Give each stage job only the secrets that its agent file references.
 
 ## 11. When you are not sure

@@ -1,0 +1,5 @@
+bin.name = "fact"
+args = ["--repo", "acme/web", "init", "--no-input", "--dir", "factory", "--template", "code-review", "--agent", "claude", "--agent", "cursor"]
+status.code = 0
+fs.sandbox = true
+env.add = { FACT_OFFLINE = "1" }

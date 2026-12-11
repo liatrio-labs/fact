@@ -1,4 +1,0 @@
-  fail  .millwright/agents has 1 error
-        fix: run `mw validate` and fix the errors first
-
-0 warnings, 1 failure.

@@ -1,0 +1,153 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+1 agents in .fact/agents
+
+loop: Run again after itself.
+  starts:    intake, loop.done
+  provider:  claude-code-action
+  limits:    timeout 20m, max-turns 40, budget 5usd, cooldown 1m
+  done → loop
+  failed → end
+  needs-info → end
+  settings:
+    description = Run again after itself.  (.fact/agents/loop.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/loop.md:3:1, agent file)
+    trigger = [intake, loop.done]  (.fact/agents/loop.md:4:1, agent file)
+    limits.timeout = 20m  (.fact/agents/_factory.md:5:13, defaults)
+    limits.max-turns = 40  (.fact/agents/_factory.md:5:27, defaults)
+    limits.budget = 5usd  (.fact/agents/_factory.md:5:42, defaults)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0406]: trigger cycle loop → loop has no `max-loops`
+ --> .fact/agents/loop.md:4:19
+  |
+4 | trigger: [intake, loop.done]
+  |                   ^^^^^^^^^
+  |
+  = note: the cycle runs through `loop.done` starting `loop`
+  = help: bound one edge: in `loop.md`, write that trigger as `{ on: loop.done, max-loops: 3 }`
+  = help: for the long form, run `fact explain MW0406`
+
+$ fact graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_loop["loop<br/>Run again after itself."]
+  t0(["intake"]) --> n_loop
+  n_loop -->|"done"| n_loop
+--- stderr
+error[MW0406]: trigger cycle loop → loop has no `max-loops`
+ --> .fact/agents/loop.md:4:19
+  |
+4 | trigger: [intake, loop.done]
+  |                   ^^^^^^^^^
+  |
+  = note: the cycle runs through `loop.done` starting `loop`
+  = help: bound one edge: in `loop.md`, write that trigger as `{ on: loop.done, max-loops: 3 }`
+  = help: for the long form, run `fact explain MW0406`
+
+$ fact graph --format dot --settings  (exit 3)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:loop" [label="loop<br/>Run again after itself."];
+  "start:intake:loop" [label="intake", shape=oval];
+  "start:intake:loop" -> "stage:loop";
+  "stage:loop" -> "stage:loop" [label="done"];
+}
+--- stderr
+error[MW0406]: trigger cycle loop → loop has no `max-loops`
+ --> .fact/agents/loop.md:4:19
+  |
+4 | trigger: [intake, loop.done]
+  |                   ^^^^^^^^^
+  |
+  = note: the cycle runs through `loop.done` starting `loop`
+  = help: bound one edge: in `loop.md`, write that trigger as `{ on: loop.done, max-loops: 3 }`
+  = help: for the long form, run `fact explain MW0406`
+
+$ fact graph --format json --settings  (exit 3)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "loop",
+      "path": ".fact/agents/loop.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Run again after itself.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "40",
+        "timeout": "20m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Run again after itself.",
+          "origin": ".fact/agents/loop.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/loop.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "[intake, loop.done]",
+          "origin": ".fact/agents/loop.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "20m",
+          "origin": ".fact/agents/_factory.md:5:13, defaults"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "40",
+          "origin": ".fact/agents/_factory.md:5:27, defaults"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": ".fact/agents/_factory.md:5:42, defaults"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "loop",
+      "outcome": "done",
+      "to": "loop",
+      "max_loops": null,
+      "state": "valid"
+    }
+  ]
+}
+--- stderr
+error[MW0406]: trigger cycle loop → loop has no `max-loops`
+ --> .fact/agents/loop.md:4:19
+  |
+4 | trigger: [intake, loop.done]
+  |                   ^^^^^^^^^
+  |
+  = note: the cycle runs through `loop.done` starting `loop`
+  = help: bound one edge: in `loop.md`, write that trigger as `{ on: loop.done, max-loops: 3 }`
+  = help: for the long form, run `fact explain MW0406`

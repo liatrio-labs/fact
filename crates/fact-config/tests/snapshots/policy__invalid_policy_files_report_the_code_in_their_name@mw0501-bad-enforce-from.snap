@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `enforce-from` is `2027-02-30`, which is not a date
+ --> acme/.github/fact/policy.md:8:19
+  |
+8 |     enforce-from: 2027-02-30
+  |                   ^^^^^^^^^^
+  |
+  = help: write a real date as `YYYY-MM-DD`, for example `2027-03-01`
+  = help: for the long form, run `fact explain MW0501`

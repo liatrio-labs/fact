@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: the policy frontmatter is not valid YAML
+ --> acme/.github/fact/policy.md:3:7
+  |
+3 | name: [acme
+  |       ^^^^^
+  |
+  = note: unclosed bracket '[' at line 3, column 7
+  = help: fix the syntax where the parser stopped
+  = help: for the long form, run `fact explain MW0501`

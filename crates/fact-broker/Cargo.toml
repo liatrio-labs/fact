@@ -1,0 +1,37 @@
+[package]
+name = "fact-broker"
+description = "OIDC token broker for the fact GitHub App."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "healthz"
+path = "api/healthz.rs"
+
+[[bin]]
+name = "token"
+path = "api/token.rs"
+
+[dependencies]
+aws-lc-rs = "1"
+base64 = "0.23"
+bytes = "1"
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "system-proxy"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.18"
+tokio = { version = "1.50", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+vercel_runtime = "2"
+zeroize = "1"
+
+[lints]
+workspace = true

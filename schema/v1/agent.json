@@ -120,8 +120,8 @@
       "properties": {
         "branch": {
           "default": null,
-          "description": "Branch name template. It must start with `mw/`.",
-          "pattern": "^mw/",
+          "description": "Branch name template. It must start with `fact/`.",
+          "pattern": "^fact/",
           "type": [
             "string",
             "null"
@@ -135,7 +135,7 @@
           ]
         },
         "labels": {
-          "description": "Labels that mw adds to the pull request.",
+          "description": "Labels that fact adds to the pull request.",
           "items": {
             "type": "string"
           },
@@ -146,7 +146,7 @@
         },
         "max": {
           "default": null,
-          "description": "Pull requests per run. mw opens one in v1.",
+          "description": "Pull requests per run. fact opens one in v1.",
           "maximum": 1,
           "minimum": 1,
           "type": [
@@ -202,7 +202,7 @@
               "type": "null"
             }
           ],
-          "description": "A pull request from an `mw/` branch."
+          "description": "A pull request from an `fact/` branch."
         },
         "review": {
           "anyOf": [
@@ -248,7 +248,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Frontmatter of an agent file under `.millwright/agents/`.",
+  "description": "Frontmatter of an agent file under `.fact/agents/`.",
   "patternProperties": {
     "^x-": true
   },
@@ -434,15 +434,15 @@
                 "command": {
                   "not": {
                     "enum": [
-                      "/mw approve",
-                      "/mw reject",
-                      "/mw retry",
-                      "/mw pause",
-                      "/mw resume",
-                      "/mw cancel"
+                      "/fact approve",
+                      "/fact reject",
+                      "/fact retry",
+                      "/fact pause",
+                      "/fact resume",
+                      "/fact cancel"
                     ]
                   },
-                  "pattern": "^/mw [a-z][a-z0-9-]*$",
+                  "pattern": "^/fact [a-z][a-z0-9-]*$",
                   "type": "string"
                 }
               },
@@ -528,15 +528,15 @@
                   "command": {
                     "not": {
                       "enum": [
-                        "/mw approve",
-                        "/mw reject",
-                        "/mw retry",
-                        "/mw pause",
-                        "/mw resume",
-                        "/mw cancel"
+                        "/fact approve",
+                        "/fact reject",
+                        "/fact retry",
+                        "/fact pause",
+                        "/fact resume",
+                        "/fact cancel"
                       ]
                     },
-                    "pattern": "^/mw [a-z][a-z0-9-]*$",
+                    "pattern": "^/fact [a-z][a-z0-9-]*$",
                     "type": "string"
                   }
                 },
@@ -594,6 +594,6 @@
     "description",
     "trigger"
   ],
-  "title": "millwright agent file frontmatter",
+  "title": "fact agent file frontmatter",
   "type": "object"
 }

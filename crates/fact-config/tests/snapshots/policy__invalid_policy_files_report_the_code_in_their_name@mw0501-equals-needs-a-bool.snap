@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `equals` must be `true` or `false`
+ --> acme/.github/fact/policy.md:7:13
+  |
+7 |     equals: yes please
+  |             ^^^^^^^^^^
+  |
+  = help: write `equals` as `true` or `false`
+  = help: for the long form, run `fact explain MW0501`

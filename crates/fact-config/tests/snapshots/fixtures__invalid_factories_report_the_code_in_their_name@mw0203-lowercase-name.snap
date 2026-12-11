@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0203]: `fact_anthropic_key` is not a valid name for a `secret` reference
+ --> .fact/agents/planner.md:6:32
+  |
+6 |   anthropic-api-key: { secret: fact_anthropic_key }
+  |                                ^^^^^^^^^^^^^^^^^^
+  |
+  = help: a name has upper-case letters, digits, and `_`, and does not start with a digit
+  = help: for the long form, run `fact explain MW0203`

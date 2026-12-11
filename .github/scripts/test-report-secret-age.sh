@@ -14,8 +14,8 @@ cat >"$work/secrets.json" <<JSON
 {
   "total_count": 2,
   "secrets": [
-    {"name": "MW_SANDBOX_TOKEN", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 15)"},
-    {"name": "MW_SANDBOX_APP_KEY", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 105)"}
+    {"name": "FACT_SANDBOX_TOKEN", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 15)"},
+    {"name": "FACT_SANDBOX_APP_KEY", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 105)"}
   ]
 }
 JSON
@@ -31,14 +31,14 @@ cat >"$work/paged.json" <<JSON
 {
   "total_count": 3,
   "secrets": [
-    {"name": "MW_SANDBOX_TOKEN", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 15)"},
-    {"name": "MW_SANDBOX_APP_KEY", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 105)"}
+    {"name": "FACT_SANDBOX_TOKEN", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 15)"},
+    {"name": "FACT_SANDBOX_APP_KEY", "created_at": "$(iso_days_ago 120)", "updated_at": "$(iso_days_ago 105)"}
   ]
 }
 {
   "total_count": 3,
   "secrets": [
-    {"name": "MW_SANDBOX_ON_PAGE_TWO", "created_at": "$(iso_days_ago 400)", "updated_at": "$(iso_days_ago 200)"}
+    {"name": "FACT_SANDBOX_ON_PAGE_TWO", "created_at": "$(iso_days_ago 400)", "updated_at": "$(iso_days_ago 200)"}
   ]
 }
 JSON
@@ -81,14 +81,14 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Fresh threshold: 120d warns on none when warn_days=120, warns on 105d when warn_days=90.
 GITHUB_STEP_SUMMARY="$work/summary.md" STUB_MODE=ok "$here/report-secret-age.sh" acme/web sandbox 90 >"$work/age.out"
-grep -q "MW_SANDBOX_TOKEN: 15d old" "$work/age.out" || fail "missing fresh credential age"
-grep -q "MW_SANDBOX_APP_KEY: 105d old" "$work/age.out" || fail "missing stale credential age"
-grep -q "^::warning::Credential MW_SANDBOX_APP_KEY .* is 105d old" "$work/age.out" || fail "expected warning for stale credential"
-if grep -q "::warning::Credential MW_SANDBOX_TOKEN" "$work/age.out"; then
+grep -q "FACT_SANDBOX_TOKEN: 15d old" "$work/age.out" || fail "missing fresh credential age"
+grep -q "FACT_SANDBOX_APP_KEY: 105d old" "$work/age.out" || fail "missing stale credential age"
+grep -q "^::warning::Credential FACT_SANDBOX_APP_KEY .* is 105d old" "$work/age.out" || fail "expected warning for stale credential"
+if grep -q "::warning::Credential FACT_SANDBOX_TOKEN" "$work/age.out"; then
   fail "fresh credential should not emit warning"
 fi
 grep -q "credential-age: 2 checked, 1 at or over 90d" "$work/age.out" || fail "wrong summary counts"
-grep -q "MW_SANDBOX_APP_KEY: 105d old" "$work/summary.md" || fail "step summary missing credential line"
+grep -q "FACT_SANDBOX_APP_KEY: 105d old" "$work/summary.md" || fail "step summary missing credential line"
 
 # Higher threshold emits no warning.
 STUB_MODE=ok "$here/report-secret-age.sh" acme/web sandbox 120 >"$work/high.out"
@@ -96,7 +96,7 @@ grep -q "credential-age: 2 checked, 0 at or over 120d" "$work/high.out" || fail 
 
 # Secrets on later pages are reported too.
 STUB_MODE=paged "$here/report-secret-age.sh" acme/web sandbox 90 >"$work/paged.out"
-grep -q "MW_SANDBOX_ON_PAGE_TWO: 200d old" "$work/paged.out" || fail "missing secret from second page"
+grep -q "FACT_SANDBOX_ON_PAGE_TWO: 200d old" "$work/paged.out" || fail "missing secret from second page"
 grep -q "credential-age: 3 checked, 2 at or over 90d" "$work/paged.out" || fail "paged counts wrong"
 
 # Empty environment exits cleanly without crashing.

@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0419]: `description` is set twice in the frontmatter
+ --> .fact/agents/coder.md:3:1
+  |
+3 | description: Implement it again.
+  | ^^^^^^^^^^^
+  |
+  = help: remove one of the two `description` entries
+  = help: for the long form, run `fact explain MW0419`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0419]: `description` is set twice in the frontmatter
+ --> .fact/agents/coder.md:3:1
+  |
+3 | description: Implement it again.
+  | ^^^^^^^^^^^
+  |
+  = help: remove one of the two `description` entries
+  = help: for the long form, run `fact explain MW0419`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0419]: `description` is set twice in the frontmatter
+ --> .fact/agents/coder.md:3:1
+  |
+3 | description: Implement it again.
+  | ^^^^^^^^^^^
+  |
+  = help: remove one of the two `description` entries
+  = help: for the long form, run `fact explain MW0419`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0419]: `description` is set twice in the frontmatter
+ --> .fact/agents/coder.md:3:1
+  |
+3 | description: Implement it again.
+  | ^^^^^^^^^^^
+  |
+  = help: remove one of the two `description` entries
+  = help: for the long form, run `fact explain MW0419`

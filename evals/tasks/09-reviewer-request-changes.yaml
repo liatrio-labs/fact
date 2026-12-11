@@ -22,7 +22,7 @@ task:
   pr:
     number: 13
     url: https://github.com/acme/eval-fixture/pull/13
-    head: mw/gh-102-add-shout-flag
+    head: fact/gh-102-add-shout-flag
     base: main
 expected:
   outcome: changes-requested

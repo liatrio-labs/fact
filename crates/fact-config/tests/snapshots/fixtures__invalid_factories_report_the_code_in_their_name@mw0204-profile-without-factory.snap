@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0204]: profile `claude` is not defined
+ --> .fact/agents/planner.md:5:10
+  |
+5 | profile: claude
+  |          ^^^^^^
+  |
+  = help: there is no `_factory.md`; define `profiles.claude` there, or remove `profile`
+  = help: for the long form, run `fact explain MW0204`

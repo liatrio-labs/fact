@@ -1,0 +1,110 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+1 agents in .fact/agents
+
+coder: Do one job.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  hook:      hooks.after = [{set-status: Done}]
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Do one job.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+    hooks.after = [{set-status: Done}]  (.fact/agents/coder.md:6:3, agent file)
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_coder["coder<br/>Do one job."]
+  t0(["intake"]) --> n_coder
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Do one job."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+}
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Do one job.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Do one job.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        },
+        {
+          "key": "hooks.after",
+          "value": "[{set-status: Done}]",
+          "origin": ".fact/agents/coder.md:6:3, agent file"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}

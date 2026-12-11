@@ -1,0 +1,55 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: `other/web` and `acme/web` have the same repository name, so they would share one
+               label
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, other/web]
+  |                     ^^^^^^^^^
+  |
+  = help: fact marks a task's target with `fact:repo:<name>`; list repositories whose names differ,
+          or run two factories
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: `other/web` and `acme/web` have the same repository name, so they would share one
+               label
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, other/web]
+  |                     ^^^^^^^^^
+  |
+  = help: fact marks a task's target with `fact:repo:<name>`; list repositories whose names differ,
+          or run two factories
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: `other/web` and `acme/web` have the same repository name, so they would share one
+               label
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, other/web]
+  |                     ^^^^^^^^^
+  |
+  = help: fact marks a task's target with `fact:repo:<name>`; list repositories whose names differ,
+          or run two factories
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: `other/web` and `acme/web` have the same repository name, so they would share one
+               label
+ --> .fact/agents/_factory.md:5:21
+  |
+5 |   repos: [acme/web, other/web]
+  |                     ^^^^^^^^^
+  |
+  = help: fact marks a task's target with `fact:repo:<name>`; list repositories whose names differ,
+          or run two factories
+  = help: for the long form, run `fact explain MW0424`

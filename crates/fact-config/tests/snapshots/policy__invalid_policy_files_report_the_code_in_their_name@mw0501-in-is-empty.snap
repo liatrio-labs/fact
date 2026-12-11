@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `in` needs at least one value
+ --> acme/.github/fact/policy.md:7:9
+  |
+7 |     in: []
+  |         ^^
+  |
+  = help: list the values, for example `in: [a, b]`
+  = help: for the long form, run `fact explain MW0501`

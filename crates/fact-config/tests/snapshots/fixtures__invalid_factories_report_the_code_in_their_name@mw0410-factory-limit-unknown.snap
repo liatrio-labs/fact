@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: unknown factory limit `max-items`
+ --> .fact/agents/_factory.md:4:3
+  |
+4 |   max-items: 3
+  |   ^^^^^^^^^
+  |
+  = help: factory limits are `max-items-in-flight`, `max-runs-per-item`, `max-runs-per-day`, `budget-per-day`
+  = help: for the long form, run `fact explain MW0410`

@@ -6,4 +6,4 @@
 - License: MIT (see `LICENSE` in this directory)
 - Vendored on: `2026-12-10`
 
-These files are copied verbatim from `schemas/` in the upstream repository and are used by unit tests and CI to validate the output of `mw export ofs`. Do not edit them by hand.
+These files are copied verbatim from `schemas/` in the upstream repository and are used by unit tests and CI to validate the output of `fact export ofs`. Do not edit them by hand.

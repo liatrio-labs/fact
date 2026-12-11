@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: `agent: coder` cannot narrow a rule on a factory setting
+  --> acme/.github/fact/policy.md:11:5
+   |
+11 |     agent: coder
+   |     ^^^^^
+   |
+   = help: remove `agent`; a factory setting is not in one agent file
+   = help: for the long form, run `fact explain MW0501`

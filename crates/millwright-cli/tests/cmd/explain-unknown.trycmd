@@ -1,9 +1,0 @@
-```console
-$ mw explain MW9999
-? 2
-error[MW0001]: unknown code `MW9999`
- |
- = help: codes look like `MW0402` or `MW-S001`
- = help: for the long form, run `mw explain MW0001`
-
-```

@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: unknown `applies-to` key `organisations`
+ --> acme/.github/fact/policy.md:5:3
+  |
+5 |   organisations: [acme]
+  |   ^^^^^^^^^^^^^
+  |
+  = help: remove `organisations`; the keys are `repos`, `exclude`, `custom-properties`
+  = help: for the long form, run `fact explain MW0501`

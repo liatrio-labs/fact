@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW0424]: `security.accept` must be a list of acceptances
+ --> .fact/agents/_factory.md:6:5
+  |
+6 |     rule: MW-S015
+  |     ^^^^^^^^^^^^^
+  |
+  = help: write each acceptance as `- rule: MW-S001`, with `reason` and `expires`
+  = help: for the long form, run `fact explain MW0424`

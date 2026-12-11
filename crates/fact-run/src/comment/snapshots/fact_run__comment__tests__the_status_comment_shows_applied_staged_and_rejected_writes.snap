@@ -1,0 +1,16 @@
+---
+source: crates/fact-run/src/comment/tests.rs
+expression: "render(&record, &view())"
+---
+**fact** · factory `acme-web` · now at **coder**: Implement the approved spec and open a draft pull request.
+> Turn an approved spec into the smallest change that meets its acceptance criteria.
+
+| Stage | What it does | Status | Detail |
+| --- | --- | --- | --- |
+| planner | Write a spec with acceptance criteria on the task. | done | 1 applied · $0.41 |
+| coder | Implement the approved spec and open a draft pull request. | running | approved by @bob · run 13800104 · 1 applied · 1 staged · rejected comment: the file's `max` for this output is used up · rejected add-labels: the label `admin` is not in the allowlist · rejected open-pr: the branch `main` does not match the template `fact/{item.key}-{item.slug}` |
+| reviewer | Review the pull request against the spec. | — |  |
+
+<!-- fact:state v1
+{"factory":"acme-web","item":"38","stage":"coder","phase":"agent","status":"running","attempt":1,"stages":{"coder":{"attempts":0,"writes":[{"kind":"comment","id":"2291","applied":true},{"kind":"add-labels","applied":false,"staged":true},{"kind":"comment","applied":false,"rejected":"the file's `max` for this output is used up"},{"kind":"add-labels","applied":false,"rejected":"the label `admin` is not in the allowlist"},{"kind":"open-pr","applied":false,"rejected":"the branch `main` does not match the template `fact/{item.key}-{item.slug}`"}],"approval_before":{"by":"bob","at":"2026-12-02T00:11:40Z"},"run":"13800104"},"planner":{"outcome":"done","attempts":0,"writes":[{"kind":"comment","id":"2291","applied":true}],"cost_usd":0.41}},"agent_runs":0,"cost_usd_today":0.0,"events":[]}
+-->

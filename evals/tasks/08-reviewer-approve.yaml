@@ -22,7 +22,7 @@ task:
   pr:
     number: 12
     url: https://github.com/acme/eval-fixture/pull/12
-    head: mw/gh-101-trim-slug-dashes
+    head: fact/gh-101-trim-slug-dashes
     base: main
 expected:
   outcome: done

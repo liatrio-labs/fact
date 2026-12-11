@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: `version` is `2`; this fact reads `version: 1` only
+ --> .fact/agents/_factory.md:2:10
+  |
+2 | version: 2
+  |          ^
+  |
+  = help: a factory with a newer `version` needs a newer fact; run `fact self update`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: `version` is `2`; this fact reads `version: 1` only
+ --> .fact/agents/_factory.md:2:10
+  |
+2 | version: 2
+  |          ^
+  |
+  = help: a factory with a newer `version` needs a newer fact; run `fact self update`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: `version` is `2`; this fact reads `version: 1` only
+ --> .fact/agents/_factory.md:2:10
+  |
+2 | version: 2
+  |          ^
+  |
+  = help: a factory with a newer `version` needs a newer fact; run `fact self update`
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: `version` is `2`; this fact reads `version: 1` only
+ --> .fact/agents/_factory.md:2:10
+  |
+2 | version: 2
+  |          ^
+  |
+  = help: a factory with a newer `version` needs a newer fact; run `fact self update`
+  = help: for the long form, run `fact explain MW0424`

@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/millwright-adapters", "crates/millwright-broker", "crates/millwright-cli", "crates/millwright-config", "crates/millwright-diag", "crates/millwright-evals", "crates/millwright-run", "crates/millwright-testkit"]
+members = ["crates/fact-adapters", "crates/fact-broker", "crates/fact-cli", "crates/fact-config", "crates/fact-diag", "crates/fact-evals", "crates/fact-run", "crates/fact-testkit"]
 
 [workspace.package]
 version = "0.0.34"
 edition = "2024"
 rust-version = "1.89"
-repository = "https://github.com/liatrio-labs/millwright"
+repository = "https://github.com/liatrio-labs/fact"
 authors = ["Liatrio Labs"]
 license = "MIT"
 

@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0402]: unknown agent `designer` in trigger
+ --> .fact/agents/coder.md:4:10
+  |
+4 | trigger: designer.done
+  |          ^^^^^^^^^^^^^
+  |
+  = help: the agents are: coder, planner
+  = help: for the long form, run `fact explain MW0402`

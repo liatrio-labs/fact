@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0406]: trigger cycle coder → reviewer → coder has no `max-loops`
+ --> .fact/agents/coder.md:4:25
+  |
+4 | trigger: [planner.done, reviewer.changes-requested]
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: the cycle runs through `coder.done` starting `reviewer`, then `reviewer.changes-requested` starting `coder`
+  = help: bound one edge: in `coder.md`, write that trigger as `{ on: reviewer.changes-requested, max-loops: 3 }`
+  = help: for the long form, run `fact explain MW0406`

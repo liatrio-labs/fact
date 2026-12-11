@@ -1,0 +1,24 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0504]: the waiver of acme-baseline/budget-cap for acme/web expired on 2026-12-01
+  --> acme/.github/fact/policy.md:12:14
+   |
+12 |     expires: 2026-12-01
+   |              ^^^^^^^^^^
+   |
+   = note: an expired waiver is not honored, so the rule is checked again
+   = help: fix the violation, or ask the policy owner for a new waiver with a new expiry
+   = help: for the long form, run `fact explain MW0504`
+
+error[MW0500]: `coder` breaks policy rule acme-baseline/budget-cap
+ --> .fact/agents/coder.md:8:11
+  |
+8 | limits: { budget: 12usd }
+  |           ^^^^^^^^^^^^^ at most 10usd allowed
+  |
+  = note: `agent.limits.budget` is 12usd
+  = note: policy acme/.github/fact/policy.md
+  = help: change the setting, or ask the policy owner for a waiver (see the policy's notes)
+  = help: for the long form, run `fact explain MW0500`

@@ -1,0 +1,55 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0424]: `repository.repos` and `repository.repo` are both set
+ --> .fact/agents/_factory.md:6:3
+  |
+6 |   repos: [acme/api]
+  |   ^^^^^
+  |
+  = note: `repo` is at line 4
+  = help: use `repo` for a factory that works on the repository that holds it, or `repos` for a
+          factory repository; not both
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0424]: `repository.repos` and `repository.repo` are both set
+ --> .fact/agents/_factory.md:6:3
+  |
+6 |   repos: [acme/api]
+  |   ^^^^^
+  |
+  = note: `repo` is at line 4
+  = help: use `repo` for a factory that works on the repository that holds it, or `repos` for a
+          factory repository; not both
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0424]: `repository.repos` and `repository.repo` are both set
+ --> .fact/agents/_factory.md:6:3
+  |
+6 |   repos: [acme/api]
+  |   ^^^^^
+  |
+  = note: `repo` is at line 4
+  = help: use `repo` for a factory that works on the repository that holds it, or `repos` for a
+          factory repository; not both
+  = help: for the long form, run `fact explain MW0424`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0424]: `repository.repos` and `repository.repo` are both set
+ --> .fact/agents/_factory.md:6:3
+  |
+6 |   repos: [acme/api]
+  |   ^^^^^
+  |
+  = note: `repo` is at line 4
+  = help: use `repo` for a factory that works on the repository that holds it, or `repos` for a
+          factory repository; not both
+  = help: for the long form, run `fact explain MW0424`

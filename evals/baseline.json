@@ -1,5 +1,5 @@
 {
-  "schema": "mw.eval/v1-baseline",
+  "schema": "fact.eval/v1-baseline",
   "suite": "full",
   "recorded_at": "2026-12-03T00:00:00Z",
   "judge_model": "claude-sonnet-4-5",

@@ -1,10 +1,10 @@
 # Prior art
 
-What exists, what millwright borrows, and where it differs. Links were checked on 2026-12-02. Product details change quickly; each entry says what was observed and where.
+What exists, what fact borrows, and where it differs. Links were checked on 2026-12-02. Product details change quickly; each entry says what was observed and where.
 
 ## The short version
 
-Most tools in this space are either **a runtime** (a service or agent process that watches a project tool and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). millwright is neither. It is a deploy tool: it takes one declarative definition and wires the team's existing project tool, event source, and agents together, keeps state in those systems, and has no runtime of its own. The first-release adapters target GitHub Issues, GitHub Actions, Cursor, and Claude. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
+Most tools in this space are either **a runtime** (a service or agent process that watches a project tool and runs agents: Foreman, Symphony, Cyrus, Open SWE/Robin) or **a single-vendor automation surface** (Cursor Automations, Devin Automations, Claude cloud tasks, Copilot coding agent, gh-aw). fact is neither. It is a deploy tool: it takes one declarative definition and wires the team's existing project tool, event source, and agents together, keeps state in those systems, and has no runtime of its own. The first-release adapters target GitHub Issues, GitHub Actions, Cursor, and Claude. The closest relatives in spirit are Terraform-style "as code" tools for agents (OpenAgentPack, AgenTopology) and GitHub's own gh-aw.
 
 ## Comparison
 
@@ -34,7 +34,7 @@ Borrow (implementation inspiration, not naming):
 - **Labeler permission check.** Its `.github/ARCHITECTURE.md` notes that GitHub fires `labeled` for labels attached at issue creation, which issue templates let anyone do, so the hook verifies the labeler holds at least triage. Adopted as `intake.require-permission` and lint `MW-S002`.
 - **Stations with structured outputs.** Each station returns JSON validated against a schema; the orchestrator acts on fields, not prose. Adopted as the schema-validated agent result document and fixed outcome sets.
 - **Draft PRs as the unattended ceiling; merge not available at all.** Adopted: drafts by default, no merge in v0.1.
-- **Branch prefix for agent pushes**, refusing `main`/`master`, and the explicit statement that branch protection is still required because the prefix rule lives in the factory's own code. Adopted as the `mw/` prefix and `MW-S009`.
+- **Branch prefix for agent pushes**, refusing `main`/`master`, and the explicit statement that branch protection is still required because the prefix rule lives in the factory's own code. Adopted as the `fact/` prefix and `MW-S009`.
 - **Per-command, narrowly scoped installation tokens** (`repo-read`, `repo-triage`, `repo-push`) that fail closed. Adopted in spirit as per-stage token narrowing.
 - **No workflow-file writes by default** (`FACTORY_ALLOW_WORKFLOW_CHANGES` is off). Adopted: the factory app never gets `workflows`.
 - **Bounded review loop** (at most two revision cycles) and CI-fix attempts counted from the thread. Adopted as `max-loops` and per-item budgets.
@@ -44,10 +44,10 @@ Borrow (implementation inspiration, not naming):
 
 Contrast:
 
-- Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). millwright deploys onto **the team's own event source (first: GitHub Actions) + vendor cloud agents** and runs nothing of its own.
-- Foreman's agents run in sandboxes it controls, so it can broker credentials at a firewall. millwright delegates execution to vendors and can only bound credentials it issues (the app token) and GitHub-side settings.
-- Foreman keeps a "factory brain" memory. millwright keeps state only in the team's project tool and code host; long-lived memory is out of scope for v0.1.
-- Foreman's pipeline is code in the template. millwright's pipeline is data: a directory of agent files whose triggers define the flow.
+- Foreman is a running service (a Vercel deployment with webhooks, sandboxes, Blob memory). fact deploys onto **the team's own event source (first: GitHub Actions) + vendor cloud agents** and runs nothing of its own.
+- Foreman's agents run in sandboxes it controls, so it can broker credentials at a firewall. fact delegates execution to vendors and can only bound credentials it issues (the app token) and GitHub-side settings.
+- Foreman keeps a "factory brain" memory. fact keeps state only in the team's project tool and code host; long-lived memory is out of scope for v0.1.
+- Foreman's pipeline is code in the template. fact's pipeline is data: a directory of agent files whose triggers define the flow.
 
 ## GitHub Agentic Workflows (gh-aw)
 
@@ -56,27 +56,27 @@ Contrast:
 
 Borrow:
 
-- **Compile to committed Actions YAML.** Same decision as millwright's generated workflows.
+- **Compile to committed Actions YAML.** Same decision as fact's generated workflows.
 - **Separate the agent from the write.** Adopted as `outputs:`; see [Agent files, safe outputs, and limits](#agent-files-safe-outputs-and-limits).
 - **Markdown + frontmatter**, one file per workflow. Adopted as one file per agent.
 - **Limits in frontmatter** (`timeout-minutes`, `max-turns`). Adopted as `limits:`.
 
 Contrast:
 
-- gh-aw is a set of independent agentic workflows. millwright is a **staged pipeline** with item state that spans many workflows and many vendors.
-- gh-aw runs the agent engine inside the Actions job. millwright also dispatches to vendor cloud agents (Cursor, Claude cloud) that run elsewhere.
-- gh-aw's lock file is the compiled workflow. millwright's lock pins the `mw` version and action SHAs; logic stays in the binary, so the generated YAML stays thin and stable across mw upgrades.
-- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what millwright's GitHub adapters do. millwright's differentiators would remain project tool choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
+- gh-aw is a set of independent agentic workflows. fact is a **staged pipeline** with item state that spans many workflows and many vendors.
+- gh-aw runs the agent engine inside the Actions job. fact also dispatches to vendor cloud agents (Cursor, Claude cloud) that run elsewhere.
+- gh-aw's lock file is the compiled workflow. fact's lock pins the `fact` version and action SHAs; logic stays in the binary, so the generated YAML stays thin and stable across fact upgrades.
+- Overlap risk: if gh-aw grows pipelines and cross-workflow item state, it covers more of what fact's GitHub adapters do. fact's differentiators would remain project tool choice (Linear, Jira, GitHub Issues), multi-vendor cloud agents, and plan/apply of the whole factory.
 
 ## Agent files, safe outputs, and limits
 
 Three ideas in the agent file format ([0002](specs/0002-agent-files.md)) come straight from GitHub Agentic Workflows and Claude Code subagents.
 
-**One Markdown file per agent, settings in frontmatter, prompt in the body.** gh-aw workflows ([frontmatter reference](https://github.github.com/gh-aw/reference/frontmatter/)) and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) both use this shape, and many developers already write it. millwright reuses the subagent keys that apply, with the same meaning: `name`, `description`, `model`, and `tools` (as a list or a comma-separated string). Two differences: a subagent's `name` need not match its file name, while millwright requires it to, so the file name is the one id; and Claude's `maxTurns` and `hooks` do not carry over (millwright has `limits.max-turns`, and its `hooks` are deterministic project tool actions, not tool-use hooks).
+**One Markdown file per agent, settings in frontmatter, prompt in the body.** gh-aw workflows ([frontmatter reference](https://github.github.com/gh-aw/reference/frontmatter/)) and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) both use this shape, and many developers already write it. fact reuses the subagent keys that apply, with the same meaning: `name`, `description`, `model`, and `tools` (as a list or a comma-separated string). Two differences: a subagent's `name` need not match its file name, while fact requires it to, so the file name is the one id; and Claude's `maxTurns` and `hooks` do not carry over (fact has `limits.max-turns`, and its `hooks` are deterministic project tool actions, not tool-use hooks).
 
-**Safe outputs.** gh-aw's [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) give the agent no write permissions. The agent requests writes through structured output, and separate permission-controlled jobs apply permitted requests, with a `max` per output type (default 1), configured labels, and a `staged: true` preview mode that skips every write. millwright adopts the model as `outputs:` with the same `max`, `labels`, and `staged` options and a smaller set of kinds (`comment`, `open-pr`, `review`, `add-labels`). One deliberate difference: when gh-aw has no `safe-outputs:` section it enables `create-issue` with conservative defaults; millwright enables nothing, so a missing `outputs:` means no writes.
+**Safe outputs.** gh-aw's [safe outputs](https://github.github.com/gh-aw/reference/safe-outputs/) give the agent no write permissions. The agent requests writes through structured output, and separate permission-controlled jobs apply permitted requests, with a `max` per output type (default 1), configured labels, and a `staged: true` preview mode that skips every write. fact adopts the model as `outputs:` with the same `max`, `labels`, and `staged` options and a smaller set of kinds (`comment`, `open-pr`, `review`, `add-labels`). One deliberate difference: when gh-aw has no `safe-outputs:` section it enables `create-issue` with conservative defaults; fact enables nothing, so a missing `outputs:` means no writes.
 
-**Limits.** gh-aw puts `timeout-minutes` (default 20) and `max-turns` in frontmatter, and adds budget and per-user rate limits; Claude subagents have `maxTurns`. millwright groups them under `limits:` (`timeout`, `max-turns`, `budget`, `cooldown`), because a millwright stage is usually started by another stage's outcome, and those chains need bounds per run as well as per loop.
+**Limits.** gh-aw puts `timeout-minutes` (default 20) and `max-turns` in frontmatter, and adds budget and per-user rate limits; Claude subagents have `maxTurns`. fact groups them under `limits:` (`timeout`, `max-turns`, `budget`, `cooldown`), because a fact stage is usually started by another stage's outcome, and those chains need bounds per run as well as per loop.
 
 Not adopted yet, but next on the [roadmap](roadmap.md#next-after-v01): gh-aw's `network:` allowlist, `imports:`, and safe-output authorization gates.
 
@@ -88,15 +88,15 @@ Not adopted yet, but next on the [roadmap](roadmap.md#next-after-v01): gh-aw's `
 Borrow:
 
 - **Workflow policy in the repository**, versioned with the code. Same idea as the factory directory.
-- **Front matter + prompt body** in one `WORKFLOW.md`. millwright splits it into one file per agent.
+- **Front matter + prompt body** in one `WORKFLOW.md`. fact splits it into one file per agent.
 - **A run can end at a handoff state** (for example "Human Review"), not only "Done". Same as approval gates.
-- **Restart recovery from project tool state without a database.** Same principle as millwright's state-in-the-project-tool rule.
-- **Explicit trust posture**: the spec requires implementations to document theirs. millwright does this in 0007.
+- **Restart recovery from project tool state without a database.** Same principle as fact's state-in-the-project-tool rule.
+- **Explicit trust posture**: the spec requires implementations to document theirs. fact does this in 0007.
 
 Contrast:
 
-- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. millwright has no daemon; project tool and code host events and the team's own jobs drive everything.
-- Symphony ignores unknown front matter keys for forward compatibility. millwright rejects unknown keys (except `x-*`) because silent typos in security settings are worse than a version error.
+- Symphony is a daemon with an in-memory orchestrator, polling loop, and local workspaces. fact has no daemon; project tool and code host events and the team's own jobs drive everything.
+- Symphony ignores unknown front matter keys for forward compatibility. fact rejects unknown keys (except `x-*`) because silent typos in security settings are worse than a version error.
 
 ## AgenTopology
 
@@ -112,7 +112,7 @@ Borrow:
 Contrast:
 
 - A custom language versus plain YAML with a JSON Schema. YAML gets editor support everywhere for free; a custom grammar needs its own tooling.
-- AgenTopology describes agent teams inside a coding session. millwright deploys a delivery pipeline onto the team's project tool, code host, and vendor clouds, with state, identity, and secrets.
+- AgenTopology describes agent teams inside a coding session. fact deploys a delivery pipeline onto the team's project tool, code host, and vendor clouds, with state, identity, and secrets.
 
 ## OpenAgentPack
 
@@ -121,15 +121,15 @@ Contrast:
 
 Borrow:
 
-- **Capability contract** (native/emulated/unsupported). millwright adds `manual` for vendor setup that only exists in a UI but can be verified.
+- **Capability contract** (native/emulated/unsupported). fact adds `manual` for vendor setup that only exists in a UI but can be verified.
 - **Refresh by default in plan**, `--refresh-only` for drift-only reports.
 - **Content-hash comparison on normalized fields**, so read-only fields never cause false drift.
 - **Adoption of existing remote resources** as an explicit operation.
 
 Contrast:
 
-- OpenAgentPack keeps a local state file. millwright keeps no local state: markers on resources and an inventory in the team's own systems, so teammates share the same view without passing a file around.
-- OpenAgentPack manages agent definitions on agent platforms. millwright manages a delivery pipeline whose agents are dispatched per item at run time.
+- OpenAgentPack keeps a local state file. fact keeps no local state: markers on resources and an inventory in the team's own systems, so teammates share the same view without passing a file around.
+- OpenAgentPack manages agent definitions on agent platforms. fact manages a delivery pipeline whose agents are dispatched per item at run time.
 
 ## Cursor Automations and the Cursor Terraform provider
 
@@ -138,13 +138,13 @@ Contrast:
 
 Borrow:
 
-- **Client-supplied ids for idempotent dispatch** (`agentId` → `409` on repeat). Central to millwright's retry safety.
-- **Team-scoped service accounts** for billing and identity. Recommended for `MW_CURSOR_API_KEY`.
+- **Client-supplied ids for idempotent dispatch** (`agentId` → `409` on repeat). Central to fact's retry safety.
+- **Team-scoped service accounts** for billing and identity. Recommended for `FACT_CURSOR_API_KEY`.
 - **Triggers + prompt as code** (the Terraform resource) validates that teams want this managed declaratively.
 
 Contrast:
 
-- An automation moves the trigger into Cursor. By default millwright keeps triggers in the team's own event source so the whole pipeline, across vendors, is visible and ordered in one place. For teams that want Cursor to own the trigger, [automation mode](specs/0004-providers.md#cursor-automation-mode) keeps the graph and gates in mw and lets the automation fire on a marker mw sets. mw configures nothing through the Terraform provider; the automation is a `manual` step.
+- An automation moves the trigger into Cursor. By default fact keeps triggers in the team's own event source so the whole pipeline, across vendors, is visible and ordered in one place. For teams that want Cursor to own the trigger, [automation mode](specs/0004-providers.md#cursor-automation-mode) keeps the graph and gates in fact and lets the automation fire on a marker fact sets. fact configures nothing through the Terraform provider; the automation is a `manual` step.
 
 ## Claude Code Action and Claude cloud scheduled tasks
 
@@ -154,7 +154,7 @@ Contrast:
 
 Borrow:
 
-- **Bot allow-listing by exact name** rather than allowing all bots; the action's docs warn that `*` on public repositories lets external apps run it with prompts they control. mw sets exactly the factory app.
+- **Bot allow-listing by exact name** rather than allowing all bots; the action's docs warn that `*` on public repositories lets external apps run it with prompts they control. fact sets exactly the factory app.
 - **A custom app token as `github_token`** so the agent acts as the factory identity.
 - **Structured output** for decisions.
 
@@ -169,7 +169,7 @@ Contrast:
 
 Borrow:
 
-- **Preflight checks** before spending an agent run. millwright's equivalent is a deterministic stage before an agent stage.
+- **Preflight checks** before spending an agent run. fact's equivalent is a deterministic stage before an agent stage.
 - **Spend limits** as a first-class setting. Same as `limits`.
 
 Contrast: single vendor; triggers live in Devin.
@@ -179,21 +179,21 @@ Contrast: single vendor; triggers live in Devin.
 - Docs: [kick off a task](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/kick-off-a-task), [use via the API](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-via-the-api).
 - What it is: assign an issue to Copilot (or a third-party coding agent on GitHub) and it opens a draft PR. The REST and GraphQL assignment APIs accept an `agent_assignment` (target repo, base branch, custom instructions, custom agent, model).
 
-Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A millwright Copilot adapter cannot dispatch as the factory app. Deferred past v0.1 (Q-COPILOT-IDENTITY); see [0004](specs/0004-providers.md#later-adapters).
+Relevant constraint: the agent tasks API and assignment need **user-to-server** tokens; GitHub App installation tokens are not supported. A fact Copilot adapter cannot dispatch as the factory app. Deferred past v0.1 (Q-COPILOT-IDENTITY); see [0004](specs/0004-providers.md#later-adapters).
 
 ## Open SWE (now "Robin")
 
 - Repository: [langchain-ai/open-swe](https://github.com/langchain-ai/open-swe). The README now presents the project as **Robin**, "an open-source software factory built on Deep Agents by LangChain".
 - What it is: an agent application that investigates, implements in an isolated sandbox, validates, opens a PR, and then reviews PRs, monitors CI, and responds to feedback. Deploying it as is requires LangChain's managed Deep Agents runtime.
 
-Borrow: the loop shape (plan, implement, validate, deliver, review, follow-up) matches millwright's default pipeline. Contrast: it is a runtime; millwright is not.
+Borrow: the loop shape (plan, implement, validate, deliver, review, follow-up) matches fact's default pipeline. Contrast: it is a runtime; fact is not.
 
 ## Cyrus
 
 - Repository: [ceedaragents/cyrus](https://github.com/ceedaragents/cyrus).
 - What it is: an agent service that watches issues assigned to it (Linear, GitHub, GitLab, Slack), creates a Git worktree per issue, and runs Claude Code, Codex, Cursor, Gemini, or OpenCode sessions. Self-hosted or a hosted dashboard. Bring your own keys.
 
-Borrow: multi-vendor agents behind one project-tool-driven flow; assignment as a trigger. Contrast: a host process with worktrees; millwright delegates execution to vendor clouds and Actions.
+Borrow: multi-vendor agents behind one project-tool-driven flow; assignment as a trigger. Contrast: a host process with worktrees; fact delegates execution to vendor clouds and Actions.
 
 ## safe-settings
 
@@ -202,30 +202,30 @@ Borrow: multi-vendor agents behind one project-tool-driven flow; assignment as a
 
 Borrow:
 
-- **Dry-run on PRs** (`nop` mode posts what would change). millwright: `mw plan --format markdown` for a PR comment, and a future required check.
-- **Additive mode**: `additive_plugins` keeps labels, collaborators, and similar resources that are not declared, instead of deleting them. millwright goes further with explicit ownership markers per resource.
+- **Dry-run on PRs** (`nop` mode posts what would change). fact: `fact plan --format markdown` for a PR comment, and a future required check.
+- **Additive mode**: `additive_plugins` keeps labels, collaborators, and similar resources that are not declared, instead of deleting them. fact goes further with explicit ownership markers per resource.
 - **Override validators** that check a lower level does not weaken a higher level (for example required approvals). The model for org policy in [0008](specs/0008-guardrails.md).
 
-Contrast: safe-settings needs a running app server; millwright does not.
+Contrast: safe-settings needs a running app server; fact does not.
 
 ## Patterns and where they come from
 
-| Pattern | Sources | millwright |
+| Pattern | Sources | fact |
 | --- | --- | --- |
 | validate → plan → apply | Terraform, Pulumi, OpenAgentPack | [0003](specs/0003-cli-ux.md), [0005](specs/0005-state-and-reconcile.md) |
 | Capability contract | OpenAgentPack | native/emulated/manual/unsupported, [0004](specs/0004-providers.md) |
 | Reconcile and drift detection | Terraform refresh, OpenAgentPack, Kubernetes controllers | `plan` refresh, `reconcile` drift issue |
 | Ownership markers, never delete the unknown | safe-settings additive mode | markers + an inventory in a hidden Git ref |
-| One Markdown file with frontmatter per agent | gh-aw, Claude Code subagents, Symphony | `.millwright/agents/*.md`, [0002](specs/0002-agent-files.md) |
+| One Markdown file with frontmatter per agent | gh-aw, Claude Code subagents, Symphony | `.fact/agents/*.md`, [0002](specs/0002-agent-files.md) |
 | Safe outputs: agent proposes, separate job writes | gh-aw | `outputs:` with `max`, `labels`, `staged` |
 | Per-run limits in frontmatter | gh-aw (`timeout-minutes`, `max-turns`), Claude Code subagents (`maxTurns`) | `limits:` |
-| JSON Schema from Rust types | schemars ecosystem; SchemaStore | `mw schema`, SchemaStore entry |
-| Lockfile | Cargo, Terraform | `millwright.lock` |
+| JSON Schema from Rust types | schemars ecosystem; SchemaStore | `fact schema`, SchemaStore entry |
+| Lockfile | Cargo, Terraform | `fact.lock` |
 | Org policy evaluated by a required check | Conftest/OPA, safe-settings override validators | Org policy file ([0008](specs/0008-guardrails.md)) |
 | Per-stage security lint (lethal trifecta) | [Simon Willison](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/) | `MW-S001` |
-| Labeler permission check, draft-PR ceiling, branch prefix | eve Software Factory | intake gate, drafts, `mw/` |
-| Thin generated workflows | gh-aw lock files | `mw-*.yml` call `mw` |
-| `import` existing setup | Terraform import, OpenAgentPack `sync`/`migrate` | `mw import`, later |
+| Labeler permission check, draft-PR ceiling, branch prefix | eve Software Factory | intake gate, drafts, `fact/` |
+| Thin generated workflows | gh-aw lock files | `fact-*.yml` call `fact` |
+| `import` existing setup | Terraform import, OpenAgentPack `sync`/`migrate` | `fact import`, later |
 | CLI design | [clig.dev](https://clig.dev/), uv, jj, gh, Railway CLI | [0003](specs/0003-cli-ux.md) |
 
 ## Rust crates evaluated
@@ -241,10 +241,10 @@ Versions and dates from crates.io on 2026-12-02.
 | Diffs | [similar](https://github.com/mitsuhiko/similar) | 3.2.1 | Use. |
 | JSON Schema generation | [schemars](https://github.com/GREsau/schemars) | 1.2.3 | Use. |
 | JSON Schema validation | [jsonschema](https://github.com/Stranger6667/jsonschema) | 0.64.0 | Use to validate agent result documents and proposed writes. |
-| GitHub API | [octocrab](https://github.com/XAMPPRocky/octocrab) / [reqwest](https://github.com/seanmonstar/reqwest) | 0.54.9 / 0.13.5 | Chose a thin `reqwest` client behind an `HttpTransport` trait over `octocrab`. mw needs direct control over strict record-and-replay matching, exponential backoff and jitter with `Retry-After` honoring, rate-limit header tracking, credential redaction before errors leave the client, GitHub App JWT/installation tokens with narrowed permissions, OAuth device flow on `github.com`, and Projects v2 GraphQL; `octocrab`'s `tower` middleware and error types hide retry/redaction boundaries and pull duplicate TLS/JWT crypto stacks. |
+| GitHub API | [octocrab](https://github.com/XAMPPRocky/octocrab) / [reqwest](https://github.com/seanmonstar/reqwest) | 0.54.9 / 0.13.5 | Chose a thin `reqwest` client behind an `HttpTransport` trait over `octocrab`. fact needs direct control over strict record-and-replay matching, exponential backoff and jitter with `Retry-After` honoring, rate-limit header tracking, credential redaction before errors leave the client, GitHub App JWT/installation tokens with narrowed permissions, OAuth device flow on `github.com`, and Projects v2 GraphQL; `octocrab`'s `tower` middleware and error types hide retry/redaction boundaries and pull duplicate TLS/JWT crypto stacks. |
 | Snapshot tests | [insta](https://github.com/mitsuhiko/insta), [trycmd](https://github.com/assert-rs/trycmd), [assert_cmd](https://github.com/assert-rs/assert_cmd) | 1.49.0 / 1.2.1 / 2.2.2 | insta for rendered plans, workflows, diagnostics; trycmd for end-to-end CLI transcripts in Markdown; assert_cmd for exit codes and env behaviour. |
 | Release | [cargo-dist](https://github.com/axodotdev/cargo-dist) / GitHub Actions matrix | 0.34.0 | Evaluated `cargo-dist` 0.34.0; chose a hand-written SHA-pinned GitHub Actions matrix with `cargo-zigbuild` (`musl`), `git-cliff`, and `actions/attest-build-provenance` so the workflow passes `zizmor`, honors `permissions: {}`, avoids ARM Linux runner limits on private repos, and supports pre-1.0 `publish = false` releases. |
-| Keychain | [keyring](https://github.com/open-source-cooperative/keyring-rs) | 4.2.0 | Use for `mw auth login` tokens only. |
+| Keychain | [keyring](https://github.com/open-source-cooperative/keyring-rs) | 4.2.0 | Use for `fact auth login` tokens only. |
 | YAML | [serde-saphyr](https://github.com/bourumir-wyngs/serde-saphyr) | 2.2.0 (2026-11) | Use. `serde_yaml` (0.9.34+deprecated) is archived; `serde_yml` is deprecated by its author. Rationale in [0002](specs/0002-agent-files.md#parser-choice). |
 | Diagnostics | [annotate-snippets](https://github.com/rust-lang/annotate-snippets-rs) | 0.12.18 (2026-11) | Use. [miette](https://github.com/zkat/miette) 7.6.0 was last released 2025-04-27; [ariadne](https://github.com/zesterer/ariadne) is 0.6.0. Rationale in [0003](specs/0003-cli-ux.md#errors). |
 | Templates | [minijinja](https://github.com/mitsuhiko/minijinja) | — | Use for prompt bodies, strict undefined. |
@@ -253,4 +253,4 @@ Versions and dates from crates.io on 2026-12-02.
 | Secret encryption | `dryoc` (pure-Rust libsodium port) | — | Sealed boxes for GitHub secrets without C libsodium. `crypto_box` was dropped: its lock entry trips gitleaks and it pins a `curve25519-dalek` with an advisory. |
 | JWT | jsonwebtoken | 12.0.0 | Use for GitHub App JWTs (RS256). |
 
-Name availability: the crates `millwright` (an ML framework) and `mw` (a workspace manager) are taken. The package is `millwright-cli`; the binary is `mw`.
+Name availability: the crates `fact` (an ML framework) and `fact` (a workspace manager) are taken. The package is `fact-cli`; the binary is `fact`.

@@ -1,5 +1,0 @@
----
-source: crates/millwright-diag/tests/renderers.rs
-expression: rendered
----
-::error file=.millwright/agents/coder.md,line=3,col=10,endLine=3,endColumn=49,title=MW0202::found a token (ghp_***********************************) in a file%0Anote: the value starts with ghp_***********************************%0Ahelp: use a secret reference: `api-key: { secret: MW_API_KEY }`

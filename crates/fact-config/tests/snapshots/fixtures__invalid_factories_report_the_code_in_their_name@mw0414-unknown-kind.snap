@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0414]: unknown output kind `create-pr`
+ --> .fact/agents/coder.md:6:3
+  |
+6 |   create-pr: {}
+  |   ^^^^^^^^^
+  |
+  = help: the kinds are comment, open-pr, review, add-labels
+  = help: for the long form, run `fact explain MW0414`

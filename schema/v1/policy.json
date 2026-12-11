@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "millwright org policy",
+  "title": "fact org policy",
   "description": "The frontmatter of an org policy file.",
   "type": "object",
   "properties": {
@@ -15,8 +15,8 @@
         }
       ]
     },
-    "mw-version": {
-      "description": "A Cargo-style version requirement for `mw`, for example `>=0.1.0, <0.3.0`.",
+    "fact-version": {
+      "description": "A Cargo-style version requirement for `fact`, for example `>=0.1.0, <0.3.0`.",
       "type": [
         "string",
         "null"

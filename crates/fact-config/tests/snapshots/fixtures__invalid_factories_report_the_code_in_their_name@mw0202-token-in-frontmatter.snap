@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0202]: this looks like a GitHub personal access token
+ --> .fact/agents/planner.md:5:9
+  |
+5 | x-note: ghp_****************************************
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: remove the value and rotate it if it was real, then use a secret reference such as `{ secret: NAME }`; store the value with `fact secrets set NAME`
+  = help: for the long form, run `fact explain MW0202`

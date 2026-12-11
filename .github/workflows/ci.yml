@@ -63,7 +63,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      # Builds each crate that a crates.io upload of millwright-cli needs from its own tarball, on a
+      # Builds each crate that a crates.io upload of fact-cli needs from its own tarball, on a
       # copy of the repository. It uploads nothing and leaves `publish = false` in place.
       - run: .github/scripts/package-dry-run.sh
 
@@ -102,14 +102,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Validates `mw export ofs` output for the dogfood factory and every valid fixture
+      # Validates `fact export ofs` output for the dogfood factory and every valid fixture
       # against the vendored OFS v0.1 JSON Schemas under schema/ofs/0.1/.
       - name: Validate OFS export against vendored schemas
         run: |
           set -euo pipefail
-          cargo test --locked -p millwright-config --test ofs_export
-          cargo test --locked -p millwright-cli --test export
-          cargo run --locked -p millwright-cli -- export ofs --out "${RUNNER_TEMP}/ofs-dogfood" --json > "${RUNNER_TEMP}/ofs-summary.json"
+          cargo test --locked -p fact-config --test ofs_export
+          cargo test --locked -p fact-cli --test export
+          cargo run --locked -p fact-cli -- export ofs --out "${RUNNER_TEMP}/ofs-dogfood" --json > "${RUNNER_TEMP}/ofs-summary.json"
           test -f "${RUNNER_TEMP}/ofs-dogfood/factory.yaml"
 
   workflow-lint:
@@ -154,21 +154,21 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The workflows that `mw apply` writes must pass the same linters as this repository's own.
-      - name: Lint the workflows that mw generates
+      # The workflows that `fact apply` writes must pass the same linters as this repository's own.
+      - name: Lint the workflows that fact generates
         run: |
           set -euo pipefail
-          cargo build --locked -p millwright-cli
-          mw="${PWD}/target/debug/mw"
+          cargo build --locked -p fact-cli
+          fact="${PWD}/target/debug/fact"
           for fixture in \
-            crates/millwright-config/tests/fixtures/factories/valid/* \
-            crates/millwright-cli/tests/fixtures/plan/{factory,changed,rich,quiet,managed}; do
+            crates/fact-config/tests/fixtures/factories/valid/* \
+            crates/fact-cli/tests/fixtures/plan/{factory,changed,rich,quiet,managed}; do
             work="${RUNNER_TEMP}/generated/$(basename "${fixture}")"
             mkdir -p "${work}"
             cp -r "${fixture}/." "${work}/"
             echo "::group::${fixture}"
             (cd "${work}" \
-              && "${mw}" --repo acme/web --yes apply --skip-remote > /dev/null \
+              && "${fact}" --repo acme/web --yes apply --skip-remote > /dev/null \
               && actionlint .github/workflows/*.yml \
               && zizmor --offline .github/workflows/)
             echo "::endgroup::"

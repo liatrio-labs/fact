@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/login/device/code",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json"
+        },
+        "body": "{\"client_id\":\"Ov23liFact0000\",\"scope\":\"repo read:org\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"device_code\":\"[REDACTED]\",\"user_code\":\"[REDACTED]\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":900,\"interval\":5}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/login/oauth/access_token",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json"
+        },
+        "body": "{\"client_id\":\"Ov23liFact0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"error\":\"authorization_pending\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/login/oauth/access_token",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json"
+        },
+        "body": "{\"client_id\":\"Ov23liFact0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"error\":\"slow_down\",\"interval\":10}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/login/oauth/access_token",
+        "headers": {
+          "accept": "application/json",
+          "content-type": "application/json"
+        },
+        "body": "{\"client_id\":\"Ov23liFact0000\",\"device_code\":\"[REDACTED]\",\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"access_token\":\"[REDACTED]\",\"token_type\":\"bearer\",\"scope\":\"repo,read:org\"}"
+      }
+    }
+  ]
+}

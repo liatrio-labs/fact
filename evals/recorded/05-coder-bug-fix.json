@@ -7,7 +7,7 @@
       "kind": "open-pr",
       "title": "fix(slug): trim leading and trailing dashes",
       "body": "Strip leading and trailing dashes in `slug.sh` and verified `sh test.sh` passes.",
-      "branch": "mw/gh-101-trim-slug-dashes"
+      "branch": "fact/gh-101-trim-slug-dashes"
     },
     {
       "kind": "comment",

@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
+ --> .fact/agents/reviewer.md:4:10
+  |
+4 | trigger: planner.done
+  |          ^^^^^^^^^^^^
+  |
+  = note: `coder.md` has the same trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different trigger
+  = help: for the long form, run `fact explain MW0404`

@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: `max-loops` must be a whole number
+ --> .fact/agents/coder.md:4:41
+  |
+4 | trigger: { on: planner.done, max-loops: many }
+  |                                         ^^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: `max-loops` must be a whole number
+ --> .fact/agents/coder.md:4:41
+  |
+4 | trigger: { on: planner.done, max-loops: many }
+  |                                         ^^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: `max-loops` must be a whole number
+ --> .fact/agents/coder.md:4:41
+  |
+4 | trigger: { on: planner.done, max-loops: many }
+  |                                         ^^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: `max-loops` must be a whole number
+ --> .fact/agents/coder.md:4:41
+  |
+4 | trigger: { on: planner.done, max-loops: many }
+  |                                         ^^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`

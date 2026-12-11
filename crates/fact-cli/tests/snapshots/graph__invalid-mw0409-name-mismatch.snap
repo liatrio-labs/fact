@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0409]: `name` is `coder`, but the file is `planner.md`
+ --> .fact/agents/planner.md:2:7
+  |
+2 | name: coder
+  |       ^^^^^
+  |
+  = help: set `name` to the file name without `.md`, or remove `name`
+  = help: for the long form, run `fact explain MW0409`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0409]: `name` is `coder`, but the file is `planner.md`
+ --> .fact/agents/planner.md:2:7
+  |
+2 | name: coder
+  |       ^^^^^
+  |
+  = help: set `name` to the file name without `.md`, or remove `name`
+  = help: for the long form, run `fact explain MW0409`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0409]: `name` is `coder`, but the file is `planner.md`
+ --> .fact/agents/planner.md:2:7
+  |
+2 | name: coder
+  |       ^^^^^
+  |
+  = help: set `name` to the file name without `.md`, or remove `name`
+  = help: for the long form, run `fact explain MW0409`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0409]: `name` is `coder`, but the file is `planner.md`
+ --> .fact/agents/planner.md:2:7
+  |
+2 | name: coder
+  |       ^^^^^
+  |
+  = help: set `name` to the file name without `.md`, or remove `name`
+  = help: for the long form, run `fact explain MW0409`

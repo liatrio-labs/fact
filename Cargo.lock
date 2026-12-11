@@ -915,6 +915,145 @@ dependencies = [
 ]
 
 [[package]]
+name = "fact-adapters"
+version = "0.0.34"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "dryoc",
+ "fact-diag",
+ "fact-run",
+ "getrandom 0.4.3",
+ "insta",
+ "keyring",
+ "proptest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "fact-broker"
+version = "0.0.34"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "vercel_runtime",
+ "zeroize",
+]
+
+[[package]]
+name = "fact-cli"
+version = "0.0.34"
+dependencies = [
+ "anstream",
+ "assert_cmd",
+ "clap",
+ "cliclack",
+ "fact-adapters",
+ "fact-config",
+ "fact-diag",
+ "fact-run",
+ "fact-testkit",
+ "insta",
+ "minijinja",
+ "predicates",
+ "proptest",
+ "serde",
+ "serde_json",
+ "terminal_size",
+ "trycmd",
+ "zeroize",
+]
+
+[[package]]
+name = "fact-config"
+version = "0.0.34"
+dependencies = [
+ "fact-adapters",
+ "fact-diag",
+ "fact-testkit",
+ "insta",
+ "jsonschema",
+ "minijinja",
+ "proptest",
+ "schemars",
+ "semver",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "fact-diag"
+version = "0.0.34"
+dependencies = [
+ "annotate-snippets",
+ "insta",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fact-evals"
+version = "0.0.34"
+dependencies = [
+ "clap",
+ "fact-config",
+ "fact-diag",
+ "fact-run",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "fact-run"
+version = "0.0.34"
+dependencies = [
+ "fact-config",
+ "fact-diag",
+ "insta",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fact-testkit"
+version = "0.0.34"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "dryoc",
+ "fact-adapters",
+ "fact-diag",
+ "fact-run",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "fancy-regex"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1761,145 +1900,6 @@ name = "micromap"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
-
-[[package]]
-name = "millwright-adapters"
-version = "0.0.34"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "dryoc",
- "getrandom 0.4.3",
- "insta",
- "keyring",
- "millwright-diag",
- "millwright-run",
- "proptest",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "millwright-broker"
-version = "0.0.34"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
- "vercel_runtime",
- "zeroize",
-]
-
-[[package]]
-name = "millwright-cli"
-version = "0.0.34"
-dependencies = [
- "anstream",
- "assert_cmd",
- "clap",
- "cliclack",
- "insta",
- "millwright-adapters",
- "millwright-config",
- "millwright-diag",
- "millwright-run",
- "millwright-testkit",
- "minijinja",
- "predicates",
- "proptest",
- "serde",
- "serde_json",
- "terminal_size",
- "trycmd",
- "zeroize",
-]
-
-[[package]]
-name = "millwright-config"
-version = "0.0.34"
-dependencies = [
- "insta",
- "jsonschema",
- "millwright-adapters",
- "millwright-diag",
- "millwright-testkit",
- "minijinja",
- "proptest",
- "schemars",
- "semver",
- "serde",
- "serde-saphyr",
- "serde_json",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "millwright-diag"
-version = "0.0.34"
-dependencies = [
- "annotate-snippets",
- "insta",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "millwright-evals"
-version = "0.0.34"
-dependencies = [
- "clap",
- "millwright-config",
- "millwright-diag",
- "millwright-run",
- "serde",
- "serde-saphyr",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "millwright-run"
-version = "0.0.34"
-dependencies = [
- "insta",
- "millwright-config",
- "millwright-diag",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "millwright-testkit"
-version = "0.0.34"
-dependencies = [
- "aws-lc-rs",
- "base64 0.23.1",
- "dryoc",
- "millwright-adapters",
- "millwright-diag",
- "millwright-run",
- "serde",
- "serde_json",
- "thiserror",
-]
 
 [[package]]
 name = "minijinja"

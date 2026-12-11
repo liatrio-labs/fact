@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: unknown factory key `webhook`
+ --> .fact/agents/_factory.md:3:1
+  |
+3 | webhook: x
+  | ^^^^^^^
+  |
+  = help: remove `webhook`, or rename it to a factory key; a key that starts with `x-` is ignored
+  = help: for the long form, run `fact explain MW0410`

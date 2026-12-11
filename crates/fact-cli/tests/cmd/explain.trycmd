@@ -1,0 +1,9 @@
+```console
+$ fact explain MW0402
+MW0402 (error): unknown agent in trigger
+
+Every trigger names an agent file that exists, in the form `<id>.<outcome>`. A misspelled id leaves
+a stage that never starts. fact suggests the closest id. Fix the spelling, or add the missing agent
+file.
+
+```

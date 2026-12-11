@@ -1,0 +1,11 @@
+---
+source: crates/fact-config/src/plan.rs
+expression: "permissions_of(&[(\"solo.md\", &reads)])"
+---
+actions: write
+checks: read
+contents: read
+issues: write
+metadata: read
+pull_requests: read
+statuses: read

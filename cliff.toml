@@ -2,7 +2,7 @@
 header = """
 # Changelog
 
-All notable changes to millwright (`mw`) are documented in this file.
+All notable changes to fact (`fact`) are documented in this file.
 
 <!-- git-cliff: end of header -->
 """
@@ -17,7 +17,7 @@ body = """
 {% for commit in commits %}
 - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
 {% if commit.breaking %}[**breaking**] {% endif %}\
-{{ commit.message | upper_first }} ([`{{ commit.id | truncate(length=7, end="") }}`](https://github.com/liatrio-labs/millwright/commit/{{ commit.id }}))\
+{{ commit.message | upper_first }} ([`{{ commit.id | truncate(length=7, end="") }}`](https://github.com/liatrio-labs/fact/commit/{{ commit.id }}))\
 {% endfor %}
 {% endfor %}
 """
@@ -30,7 +30,7 @@ filter_unconventional = false
 require_conventional = false
 split_commits = false
 commit_preprocessors = [
-  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/liatrio-labs/millwright/pull/${1}))" },
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/liatrio-labs/fact/pull/${1}))" },
 ]
 commit_parsers = [
   { message = "^feat", group = "<!-- 0 -->Features" },

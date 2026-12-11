@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: unknown rule key `severity`
+ --> acme/.github/fact/policy.md:8:5
+  |
+8 |     severity: high
+  |     ^^^^^^^^
+  |
+  = help: remove `severity`; the keys are `id`, `field`, `in`, `not-in`, `equals`, `at-most`, `at-least`, `required`, `mode`, `enforce-from`
+  = help: for the long form, run `fact explain MW0501`

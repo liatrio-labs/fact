@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: `limits` must be a map of limit settings
+ --> .fact/agents/coder.md:3:9
+  |
+3 | limits: 30m
+  |         ^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`

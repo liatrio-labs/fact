@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: `outputs` must be a map of output kinds
+ --> .fact/agents/coder.md:5:10
+  |
+5 | outputs: comment
+  |          ^^^^^^^
+  |
+  = note: found text
+  = help: for the long form, run `fact explain MW0421`

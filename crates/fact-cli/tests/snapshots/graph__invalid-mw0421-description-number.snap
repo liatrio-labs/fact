@@ -1,0 +1,47 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format mermaid --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format dot --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `fact explain MW0421`
+
+$ fact graph --format json --settings  (exit 3)
+--- stderr
+error[MW0421]: `description` must be text
+ --> .fact/agents/coder.md:2:14
+  |
+2 | description: 42
+  |              ^^
+  |
+  = note: found a number
+  = help: for the long form, run `fact explain MW0421`

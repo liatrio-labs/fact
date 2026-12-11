@@ -1,15 +1,15 @@
 #!/bin/sh
 # Writes the Homebrew formula for a release to standard output, from the release's sha256.sum.
 #
-#   install/homebrew/formula.sh v0.1.0 > Formula/millwright.rb
+#   install/homebrew/formula.sh v0.1.0 > Formula/fact.rb
 #
 # The formula belongs in the tap repository (liatrio-labs/homebrew-tap), where the release workflow's
-# homebrew job pushes it. MW_REPO and MW_BASE_URL work as they do for install.sh.
+# homebrew job pushes it. FACT_REPO and FACT_BASE_URL work as they do for install.sh.
 set -eu
 
 tag="${1:?usage: formula.sh <release tag, such as v0.1.0>}"
-repo="${MW_REPO:-liatrio-labs/millwright}"
-base="${MW_BASE_URL:-https://github.com/$repo/releases/download/$tag}"
+repo="${FACT_REPO:-liatrio-labs/fact}"
+base="${FACT_BASE_URL:-https://github.com/$repo/releases/download/$tag}"
 
 case "$tag" in
   v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -23,7 +23,7 @@ version="${tag#v}"
 sums="$(curl -fsSL "$base/sha256.sum")" || { echo "error: could not download $base/sha256.sum" >&2; exit 1; }
 
 sha_of() {
-  file="millwright-cli-$tag-$1.tar.gz"
+  file="fact-cli-$tag-$1.tar.gz"
   sum="$(printf '%s\n' "$sums" | awk -v file="$file" '{ name = $2; sub(/^\*/, "", name); if (name == file) print $1 }')"
   case "$sum" in
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
@@ -40,10 +40,10 @@ arm_mac="$(sha_of aarch64-apple-darwin)"
 intel_mac="$(sha_of x86_64-apple-darwin)"
 arm_linux="$(sha_of aarch64-unknown-linux-musl)"
 intel_linux="$(sha_of x86_64-unknown-linux-musl)"
-download="https://github.com/$repo/releases/download/$tag/millwright-cli-$tag"
+download="https://github.com/$repo/releases/download/$tag/fact-cli-$tag"
 
 cat <<RUBY
-class Millwright < Formula
+class Fact < Formula
   desc "Define your software factory as code"
   homepage "https://github.com/$repo"
   version "$version"
@@ -73,11 +73,11 @@ class Millwright < Formula
 
   def install
     # Homebrew enters a lone top-level directory of the archive; look in both places to be safe.
-    bin.install Dir["{.,*}/mw"].first
+    bin.install Dir["{.,*}/fact"].first
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/mw --version")
+    assert_match version.to_s, shell_output("#{bin}/fact --version")
   end
 end
 RUBY

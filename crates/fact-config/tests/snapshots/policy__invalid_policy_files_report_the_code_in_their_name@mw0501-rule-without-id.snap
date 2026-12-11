@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/policy.rs
+expression: render(&findings)
+---
+error[MW0501]: a rule has no `id`
+ --> acme/.github/fact/policy.md:5:5
+  |
+5 |   - field: agent.provider
+  |     ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: add `id: <lowercase-id>`
+  = help: for the long form, run `fact explain MW0501`

@@ -25,21 +25,21 @@ exit 0
 STUB
 chmod +x "$work/bin/gh"
 
-export PATH="$work/bin:$PATH" STUB_LOG="$work/log" MW_VERIFY_DELAY=0 MW_VERIFY_ATTEMPTS=3
+export PATH="$work/bin:$PATH" STUB_LOG="$work/log" FACT_VERIFY_DELAY=0 FACT_VERIFY_ATTEMPTS=3
 
 make_dist() {
   dist="$work/dist"
   rm -rf "$dist"
   mkdir "$dist"
-  echo one >"$dist/millwright-cli-v1.2.3-x86_64-unknown-linux-musl.tar.gz"
-  echo two >"$dist/millwright-cli-v1.2.3-aarch64-apple-darwin.tar.gz"
-  echo three >"$dist/millwright-cli-v1.2.3-x86_64-pc-windows-msvc.zip"
+  echo one >"$dist/fact-cli-v1.2.3-x86_64-unknown-linux-musl.tar.gz"
+  echo two >"$dist/fact-cli-v1.2.3-aarch64-apple-darwin.tar.gz"
+  echo three >"$dist/fact-cli-v1.2.3-x86_64-pc-windows-msvc.zip"
   (cd "$dist" && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' | LC_ALL=C sort -k2 >sha256.sum)
 }
 
 run() {
   : >"$STUB_LOG"
-  "$here/verify-artifacts.sh" "$dist" acme/millwright v1.2.3 >"$work/out" 2>"$work/err"
+  "$here/verify-artifacts.sh" "$dist" acme/fact v1.2.3 >"$work/out" 2>"$work/err"
 }
 
 make_dist
@@ -47,21 +47,21 @@ run || fail "a good release failed: $(cat "$work/err")"
 grep -q "verified 3 archives" "$work/out" || fail "no success line: $(cat "$work/out")"
 [[ "$(wc -l <"$STUB_LOG")" -eq 3 ]] || fail "expected one gh call for each archive: $(cat "$STUB_LOG")"
 while read -r line; do
-  for needle in "--repo acme/millwright" "--signer-workflow acme/millwright/.github/workflows/release.yml" \
+  for needle in "--repo acme/fact" "--signer-workflow acme/fact/.github/workflows/release.yml" \
     "--source-ref refs/tags/v1.2.3" "--deny-self-hosted-runners"; do
     [[ "$line" == *"$needle"* ]] || fail "the call lacks '$needle': $line"
   done
 done <"$STUB_LOG"
 
 make_dist
-STUB_NEVER=millwright-cli-v1.2.3-aarch64-apple-darwin.tar.gz run && fail "an archive with no attestation passed"
+STUB_NEVER=fact-cli-v1.2.3-aarch64-apple-darwin.tar.gz run && fail "an archive with no attestation passed"
 grep -q "aarch64-apple-darwin.tar.gz has no build provenance attestation" "$work/err" || fail "the failed archive is not named: $(cat "$work/err")"
 grep -q "1 of 3 archives did not verify" "$work/err" || fail "no summary: $(cat "$work/err")"
-grep -q "verified: millwright-cli-v1.2.3-x86_64-pc-windows-msvc.zip" "$work/err" || fail "the other archives were not checked"
+grep -q "verified: fact-cli-v1.2.3-x86_64-pc-windows-msvc.zip" "$work/err" || fail "the other archives were not checked"
 [[ "$(grep -c 'aarch64-apple-darwin' "$STUB_LOG")" -eq 3 ]] || fail "a failing archive must be tried 3 times"
 
 make_dist
-STUB_SLOW=millwright-cli-v1.2.3-x86_64-pc-windows-msvc.zip run || fail "a slow attestation was not retried: $(cat "$work/err")"
+STUB_SLOW=fact-cli-v1.2.3-x86_64-pc-windows-msvc.zip run || fail "a slow attestation was not retried: $(cat "$work/err")"
 
 make_dist
 rm "$dist"/*.zip
@@ -71,12 +71,12 @@ grep -q "are not the archives that sha256.sum lists" "$work/err" || fail "no mes
 [[ ! -s "$STUB_LOG" ]] || fail "gh ran before the archive list was checked"
 
 make_dist
-echo extra >"$dist/millwright-cli-v1.2.3-extra.tar.gz"
+echo extra >"$dist/fact-cli-v1.2.3-extra.tar.gz"
 run && fail "an archive that sha256.sum does not list passed"
 grep -q "are not the archives that sha256.sum lists" "$work/err" || fail "no message for an extra archive: $(cat "$work/err")"
 
 make_dist
-echo changed >"$dist/millwright-cli-v1.2.3-aarch64-apple-darwin.tar.gz"
+echo changed >"$dist/fact-cli-v1.2.3-aarch64-apple-darwin.tar.gz"
 run && fail "a changed archive passed the checksum"
 [[ ! -s "$STUB_LOG" ]] || fail "gh ran before the checksums were checked"
 
@@ -91,8 +91,8 @@ rm "$dist/sha256.sum"
 run && fail "a release with no sha256.sum passed"
 
 make_dist
-if "$here/verify-artifacts.sh" "$dist" acme/millwright 'v1.2.3; rm -rf /' 2>/dev/null; then fail "a tag that is not a version was accepted"; fi
-if MW_VERIFY_ATTEMPTS=0 "$here/verify-artifacts.sh" "$dist" acme/millwright v1.2.3 2>/dev/null; then fail "zero attempts were accepted"; fi
+if "$here/verify-artifacts.sh" "$dist" acme/fact 'v1.2.3; rm -rf /' 2>/dev/null; then fail "a tag that is not a version was accepted"; fi
+if FACT_VERIFY_ATTEMPTS=0 "$here/verify-artifacts.sh" "$dist" acme/fact v1.2.3 2>/dev/null; then fail "zero attempts were accepted"; fi
 
 workflow="$repo_root/.github/workflows/release.yml"
 verify_line="$(grep -n 'scripts/verify-artifacts.sh' "$workflow" | head -n 1 | cut -d: -f1)"

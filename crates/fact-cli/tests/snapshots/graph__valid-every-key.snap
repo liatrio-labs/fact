@@ -1,0 +1,196 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+1 agents in .fact/agents
+
+planner: Write a spec with acceptance criteria on the task.
+  starts:    intake
+  provider:  claude-code-action
+  outputs:   comment ≤1
+  limits:    timeout 30m, max-turns 40, budget 5usd, cooldown 5m
+  gate:      approval.before.approvers = [@acme/web-maintainers]
+  gate:      approval.before.wait-for = command
+  hook:      hooks.before = [{check: acceptance-criteria}]
+  hook:      hooks.after = [{if: done, set-status: In Review}]
+  done → end
+  failed → end
+  needs-info → end
+  rejected → end
+  settings:
+    name = planner  (.fact/agents/planner.md:2:1, agent file)
+    description = Write a spec with acceptance criteria on the task.  (.fact/agents/planner.md:3:1, agent file)
+    intent = "Turn a task into a spec that a coder can implement without asking questions.\n"  (.fact/agents/planner.md:4:1, agent file)
+    model = sonnet  (.fact/agents/planner.md:7:1, agent file)
+    tools = [Read, Grep, Glob]  (.fact/agents/planner.md:8:1, agent file)
+    profile = claude  (.fact/agents/planner.md:9:1, agent file)
+    provider = claude-code-action  (.fact/agents/planner.md:10:1, agent file)
+    auth.anthropic-api-key.secret = FACT_ANTHROPIC_API_KEY  (.fact/agents/planner.md:12:24, agent file)
+    trigger = intake  (.fact/agents/planner.md:13:1, agent file)
+    context = [handoffs, task]  (.fact/agents/planner.md:14:1, agent file)
+    outputs.comment.max = 1  (.fact/agents/planner.md:16:14, agent file)
+    limits.timeout = 30m  (.fact/agents/planner.md:17:11, agent file)
+    limits.max-turns = 40  (.fact/agents/planner.md:17:25, agent file)
+    limits.budget = 5usd  (.fact/agents/planner.md:17:40, agent file)
+    limits.cooldown = 5m  (.fact/agents/planner.md:17:54, agent file)
+    approval.before.approvers = [@acme/web-maintainers]  (.fact/agents/planner.md:20:5, agent file)
+    approval.before.wait-for = command  (.fact/agents/planner.md:21:5, agent file)
+    hooks.before = [{check: acceptance-criteria}]  (.fact/agents/planner.md:23:3, agent file)
+    hooks.after = [{if: done, set-status: In Review}]  (.fact/agents/planner.md:25:3, agent file)
+    mcp-servers = []  (.fact/agents/planner.md:28:1, agent file)
+    adapter.action-ref = v1  (.fact/agents/planner.md:30:3, agent file)
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_planner["planner<br/>Write a spec with acceptance criteria on the task."]
+  t0(["intake"]) --> n_planner
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:planner" [label="planner<br/>Write a spec with acceptance criteria on the task."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+}
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "planner",
+      "path": ".fact/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info",
+        "rejected"
+      ],
+      "description": "Write a spec with acceptance criteria on the task.",
+      "provider": "claude-code-action",
+      "outputs": {
+        "comment": "1"
+      },
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "5m",
+        "max-turns": "40",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "name",
+          "value": "planner",
+          "origin": ".fact/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "description",
+          "value": "Write a spec with acceptance criteria on the task.",
+          "origin": ".fact/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "intent",
+          "value": "\"Turn a task into a spec that a coder can implement without asking questions.\\n\"",
+          "origin": ".fact/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "model",
+          "value": "sonnet",
+          "origin": ".fact/agents/planner.md:7:1, agent file"
+        },
+        {
+          "key": "tools",
+          "value": "[Read, Grep, Glob]",
+          "origin": ".fact/agents/planner.md:8:1, agent file"
+        },
+        {
+          "key": "profile",
+          "value": "claude",
+          "origin": ".fact/agents/planner.md:9:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/planner.md:10:1, agent file"
+        },
+        {
+          "key": "auth.anthropic-api-key.secret",
+          "value": "FACT_ANTHROPIC_API_KEY",
+          "origin": ".fact/agents/planner.md:12:24, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/planner.md:13:1, agent file"
+        },
+        {
+          "key": "context",
+          "value": "[handoffs, task]",
+          "origin": ".fact/agents/planner.md:14:1, agent file"
+        },
+        {
+          "key": "outputs.comment.max",
+          "value": "1",
+          "origin": ".fact/agents/planner.md:16:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": ".fact/agents/planner.md:17:11, agent file"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "40",
+          "origin": ".fact/agents/planner.md:17:25, agent file"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": ".fact/agents/planner.md:17:40, agent file"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "5m",
+          "origin": ".fact/agents/planner.md:17:54, agent file"
+        },
+        {
+          "key": "approval.before.approvers",
+          "value": "[@acme/web-maintainers]",
+          "origin": ".fact/agents/planner.md:20:5, agent file"
+        },
+        {
+          "key": "approval.before.wait-for",
+          "value": "command",
+          "origin": ".fact/agents/planner.md:21:5, agent file"
+        },
+        {
+          "key": "hooks.before",
+          "value": "[{check: acceptance-criteria}]",
+          "origin": ".fact/agents/planner.md:23:3, agent file"
+        },
+        {
+          "key": "hooks.after",
+          "value": "[{if: done, set-status: In Review}]",
+          "origin": ".fact/agents/planner.md:25:3, agent file"
+        },
+        {
+          "key": "mcp-servers",
+          "value": "[]",
+          "origin": ".fact/agents/planner.md:28:1, agent file"
+        },
+        {
+          "key": "adapter.action-ref",
+          "value": "v1",
+          "origin": ".fact/agents/planner.md:30:3, agent file"
+        }
+      ]
+    }
+  ],
+  "edges": []
+}

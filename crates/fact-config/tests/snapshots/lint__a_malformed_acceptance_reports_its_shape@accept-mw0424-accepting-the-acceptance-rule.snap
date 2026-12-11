@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW0424]: `MW-S016` cannot be accepted
+ --> .fact/agents/_factory.md:6:13
+  |
+6 |     - rule: MW-S016
+  |             ^^^^^^^
+  |
+  = help: fix the acceptance that it reports: give it a reason and a future expiry date
+  = help: for the long form, run `fact explain MW0424`

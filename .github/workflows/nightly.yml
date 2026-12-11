@@ -13,7 +13,7 @@ on:
     paths:
       - .github/workflows/nightly.yml
       - .github/scripts/**
-      - crates/millwright-evals/**
+      - crates/fact-evals/**
       - evals/**
 
 permissions: {}
@@ -90,7 +90,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Run nightly eval suite against baseline
-        run: cargo run -p millwright-evals --locked -- --corpus evals --suite nightly --baseline evals/baseline.json --out eval-report.json
+        run: cargo run -p fact-evals --locked -- --corpus evals --suite nightly --baseline evals/baseline.json --out eval-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -109,14 +109,14 @@ jobs:
     permissions:
       contents: read
     env:
-      SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+      SANDBOX_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Report sandbox credential age
         env:
-          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          GH_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
           FALLBACK_GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -128,8 +128,8 @@ jobs:
             echo "present=true" >> "${GITHUB_OUTPUT}"
           else
             echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::MW_SANDBOX_TOKEN is not set in the sandbox environment, so the sandbox integration tests were skipped."
-            echo "Sandbox integration skipped: MW_SANDBOX_TOKEN is not set in the \`sandbox\` environment." >> "${GITHUB_STEP_SUMMARY}"
+            echo "::notice::FACT_SANDBOX_TOKEN is not set in the sandbox environment, so the sandbox integration tests were skipped."
+            echo "Sandbox integration skipped: FACT_SANDBOX_TOKEN is not set in the \`sandbox\` environment." >> "${GITHUB_STEP_SUMMARY}"
           fi
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: steps.credentials.outputs.present == 'true'
@@ -140,35 +140,35 @@ jobs:
       - name: Create the throwaway repository
         if: steps.credentials.outputs.present == 'true'
         env:
-          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          GH_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
         run: |
           set -euo pipefail
-          repository="${SANDBOX_ORG}/mw-sandbox-${GITHUB_RUN_ID}"
+          repository="${SANDBOX_ORG}/fact-sandbox-${GITHUB_RUN_ID}"
           gh repo create "${repository}" --private --add-readme
-          echo "MW_SANDBOX_REPO=${repository}" >> "${GITHUB_ENV}"
+          echo "FACT_SANDBOX_REPO=${repository}" >> "${GITHUB_ENV}"
       - name: Apply against the sandbox
         if: steps.credentials.outputs.present == 'true'
         env:
-          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
-        run: cargo test -p millwright-testkit --test sandbox_apply --locked -- --ignored --nocapture
+          FACT_SANDBOX_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
+        run: cargo test -p fact-testkit --test sandbox_apply --locked -- --ignored --nocapture
       - name: Plan the starter factory against the sandbox
         if: steps.credentials.outputs.present == 'true'
         env:
-          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
-        run: cargo test -p millwright-cli --test starter_live --locked -- --ignored --nocapture
+          FACT_SANDBOX_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
+        run: cargo test -p fact-cli --test starter_live --locked -- --ignored --nocapture
       - name: Re-record read-only sandbox cassettes and check shapes
         if: steps.credentials.outputs.present == 'true'
         env:
-          MW_SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
-          MW_RERECORD_DIR: ${{ runner.temp }}/rerecorded
-        run: cargo test -p millwright-testkit --test sandbox_rerecord --locked -- --ignored --nocapture
+          FACT_SANDBOX_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
+          FACT_RERECORD_DIR: ${{ runner.temp }}/rerecorded
+        run: cargo test -p fact-testkit --test sandbox_rerecord --locked -- --ignored --nocapture
       - name: Delete the throwaway repository
         if: always() && steps.credentials.outputs.present == 'true'
         env:
-          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          GH_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
         run: |
-          if [[ -n "${MW_SANDBOX_REPO:-}" ]]; then
-            gh repo delete "${MW_SANDBOX_REPO}" --yes
+          if [[ -n "${FACT_SANDBOX_REPO:-}" ]]; then
+            gh repo delete "${FACT_SANDBOX_REPO}" --yes
           fi
 
   sweep:
@@ -181,17 +181,17 @@ jobs:
     permissions:
       contents: read
     env:
-      SANDBOX_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+      SANDBOX_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Delete sandbox repositories older than a day
         env:
-          GH_TOKEN: ${{ secrets.MW_SANDBOX_TOKEN }}
+          GH_TOKEN: ${{ secrets.FACT_SANDBOX_TOKEN }}
         run: |
           if [[ -z "${SANDBOX_TOKEN}" ]]; then
-            echo "::notice::MW_SANDBOX_TOKEN is not set in the sandbox environment, so nothing was swept."
+            echo "::notice::FACT_SANDBOX_TOKEN is not set in the sandbox environment, so nothing was swept."
             exit 0
           fi
           .github/scripts/sweep-sandbox.sh "${SANDBOX_ORG}" 24

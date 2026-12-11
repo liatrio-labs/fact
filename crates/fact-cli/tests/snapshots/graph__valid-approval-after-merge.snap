@@ -1,0 +1,290 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 0)
+3 agents in .fact/agents
+
+cleanup: Clean up if the approver rejected.
+  starts:    coder.rejected
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Clean up if the approver rejected.  (.fact/agents/cleanup.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/cleanup.md:3:1, agent file)
+    trigger = coder.rejected  (.fact/agents/cleanup.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+coder: Implement and open a pull request.
+  starts:    intake
+  provider:  claude-code-action
+  outputs:   open-pr ≤1
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  gate:      approval.after.wait-for = pr-merged
+  done → release-notes
+  failed → end
+  needs-info → end
+  rejected → cleanup
+  settings:
+    description = Implement and open a pull request.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:3:1, agent file)
+    trigger = intake  (.fact/agents/coder.md:4:1, agent file)
+    outputs.open-pr.max = 1  (.fact/agents/coder.md:6:14, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+    approval.after.wait-for = pr-merged  (.fact/agents/coder.md:8:12, agent file)
+
+release-notes: Write release notes once merged.
+  starts:    coder.done
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Write release notes once merged.  (.fact/agents/release-notes.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/release-notes.md:3:1, agent file)
+    trigger = coder.done  (.fact/agents/release-notes.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+$ fact graph --format mermaid --settings  (exit 0)
+flowchart LR
+  n_cleanup["cleanup<br/>Clean up if the approver rejected."]
+  n_coder["coder<br/>Implement and open a pull request."]
+  n_release_notes["release-notes<br/>Write release notes once merged."]
+  t0(["intake"]) --> n_coder
+  n_coder -->|"rejected"| n_cleanup
+  n_coder -->|"done"| n_release_notes
+
+$ fact graph --format dot --settings  (exit 0)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:cleanup" [label="cleanup<br/>Clean up if the approver rejected."];
+  "stage:coder" [label="coder<br/>Implement and open a pull request."];
+  "stage:release-notes" [label="release-notes<br/>Write release notes once merged."];
+  "start:intake:coder" [label="intake", shape=oval];
+  "start:intake:coder" -> "stage:coder";
+  "stage:coder" -> "stage:cleanup" [label="rejected"];
+  "stage:coder" -> "stage:release-notes" [label="done"];
+}
+
+$ fact graph --format json --settings  (exit 0)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "cleanup",
+      "path": ".fact/agents/cleanup.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Clean up if the approver rejected.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Clean up if the approver rejected.",
+          "origin": ".fact/agents/cleanup.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/cleanup.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "coder.rejected",
+          "origin": ".fact/agents/cleanup.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info",
+        "rejected"
+      ],
+      "description": "Implement and open a pull request.",
+      "provider": "claude-code-action",
+      "outputs": {
+        "open-pr": "1"
+      },
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Implement and open a pull request.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "outputs.open-pr.max",
+          "value": "1",
+          "origin": ".fact/agents/coder.md:6:14, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        },
+        {
+          "key": "approval.after.wait-for",
+          "value": "pr-merged",
+          "origin": ".fact/agents/coder.md:8:12, agent file"
+        }
+      ]
+    },
+    {
+      "id": "release-notes",
+      "path": ".fact/agents/release-notes.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Write release notes once merged.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Write release notes once merged.",
+          "origin": ".fact/agents/release-notes.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/release-notes.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "coder.done",
+          "origin": ".fact/agents/release-notes.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "coder",
+      "outcome": "rejected",
+      "to": "cleanup",
+      "max_loops": null,
+      "state": "valid"
+    },
+    {
+      "from": "coder",
+      "outcome": "done",
+      "to": "release-notes",
+      "max_loops": null,
+      "state": "valid"
+    }
+  ]
+}

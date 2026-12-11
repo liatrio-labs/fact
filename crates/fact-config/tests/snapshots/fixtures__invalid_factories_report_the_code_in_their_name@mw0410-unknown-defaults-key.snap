@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: unknown setting `provder` in `defaults`
+ --> .fact/agents/_factory.md:4:3
+  |
+4 |   provder: cursor
+  |   ^^^^^^^
+  |
+  = help: did you mean `provider`?
+  = help: for the long form, run `fact explain MW0410`

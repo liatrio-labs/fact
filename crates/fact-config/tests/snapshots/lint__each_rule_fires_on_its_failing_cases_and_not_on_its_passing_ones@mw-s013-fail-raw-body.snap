@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S013]: the prompt of `planner` renders untrusted text without the `untrusted` filter
+ --> .fact/agents/planner.md:9:4
+  |
+9 | {{ item.body }}
+  |    ^^^^^^^^^
+  |
+  = note: text from a person or from another agent can hold instructions, and the filter marks it as data and neutralizes any delimiter inside it
+  = help: add `| untrusted` where the text is rendered
+  = help: for the long form, run `fact explain MW-S013`

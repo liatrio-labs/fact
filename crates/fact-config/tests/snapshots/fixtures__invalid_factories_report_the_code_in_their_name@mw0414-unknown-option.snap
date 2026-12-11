@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0414]: unknown option `maxx` for `comment`
+ --> .fact/agents/coder.md:6:14
+  |
+6 |   comment: { maxx: 2 }
+  |              ^^^^
+  |
+  = help: did you mean `max`?
+  = help: for the long form, run `fact explain MW0414`

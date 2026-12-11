@@ -1,0 +1,316 @@
+---
+source: crates/fact-cli/tests/graph.rs
+expression: drawn
+---
+$ fact graph --format text --settings  (exit 3)
+3 agents in .fact/agents
+
+coder: Code it.
+  starts:    planner.done
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Code it.  (.fact/agents/coder.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/coder.md:3:1, agent file)
+    trigger = planner.done  (.fact/agents/coder.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+planner: Plan it.
+  starts:    intake
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → coder, reviewer
+  failed → end
+  needs-info → end
+  settings:
+    description = Plan it.  (.fact/agents/planner.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/planner.md:3:1, agent file)
+    trigger = intake  (.fact/agents/planner.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+
+reviewer: Review it.
+  starts:    planner.done
+  provider:  claude-code-action
+  limits:    timeout 30m, max-turns 50, budget 5usd, cooldown 1m
+  done → end
+  failed → end
+  needs-info → end
+  settings:
+    description = Review it.  (.fact/agents/reviewer.md:2:1, agent file)
+    provider = claude-code-action  (.fact/agents/reviewer.md:3:1, agent file)
+    trigger = planner.done  (.fact/agents/reviewer.md:4:1, agent file)
+    limits.timeout = 30m  (built-in)
+    limits.max-turns = 50  (built-in)
+    limits.budget = 5usd  (built-in)
+    limits.cooldown = 1m  (built-in)
+--- stderr
+error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
+ --> .fact/agents/reviewer.md:4:10
+  |
+4 | trigger: planner.done
+  |          ^^^^^^^^^^^^
+  |
+  = note: `coder.md` has the same trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
+  = help: for the long form, run `fact explain MW0404`
+
+$ fact graph --format mermaid --settings  (exit 3)
+flowchart LR
+  n_coder["coder<br/>Code it."]
+  n_planner["planner<br/>Plan it."]
+  n_reviewer["reviewer<br/>Review it."]
+  t0(["intake"]) --> n_planner
+  n_planner -->|"done"| n_coder
+  n_planner -->|"done"| n_reviewer
+--- stderr
+error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
+ --> .fact/agents/reviewer.md:4:10
+  |
+4 | trigger: planner.done
+  |          ^^^^^^^^^^^^
+  |
+  = note: `coder.md` has the same trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
+  = help: for the long form, run `fact explain MW0404`
+
+$ fact graph --format dot --settings  (exit 3)
+digraph fact {
+  rankdir=LR;
+  node [shape=box];
+  "stage:coder" [label="coder<br/>Code it."];
+  "stage:planner" [label="planner<br/>Plan it."];
+  "stage:reviewer" [label="reviewer<br/>Review it."];
+  "start:intake:planner" [label="intake", shape=oval];
+  "start:intake:planner" -> "stage:planner";
+  "stage:planner" -> "stage:coder" [label="done"];
+  "stage:planner" -> "stage:reviewer" [label="done"];
+}
+--- stderr
+error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
+ --> .fact/agents/reviewer.md:4:10
+  |
+4 | trigger: planner.done
+  |          ^^^^^^^^^^^^
+  |
+  = note: `coder.md` has the same trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
+  = help: for the long form, run `fact explain MW0404`
+
+$ fact graph --format json --settings  (exit 3)
+{
+  "schema": "fact.graph/v1",
+  "fact_version": "0.0.34",
+  "directory": ".fact/agents",
+  "stages": [
+    {
+      "id": "coder",
+      "path": ".fact/agents/coder.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Code it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Code it.",
+          "origin": ".fact/agents/coder.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/coder.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "planner.done",
+          "origin": ".fact/agents/coder.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "path": ".fact/agents/planner.md",
+      "intake": true,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Plan it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Plan it.",
+          "origin": ".fact/agents/planner.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/planner.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "intake",
+          "origin": ".fact/agents/planner.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    },
+    {
+      "id": "reviewer",
+      "path": ".fact/agents/reviewer.md",
+      "intake": false,
+      "starts": [],
+      "outcomes": [
+        "done",
+        "failed",
+        "needs-info"
+      ],
+      "description": "Review it.",
+      "provider": "claude-code-action",
+      "outputs": {},
+      "limits": {
+        "budget": "5usd",
+        "cooldown": "1m",
+        "max-turns": "50",
+        "timeout": "30m"
+      },
+      "settings": [
+        {
+          "key": "description",
+          "value": "Review it.",
+          "origin": ".fact/agents/reviewer.md:2:1, agent file"
+        },
+        {
+          "key": "provider",
+          "value": "claude-code-action",
+          "origin": ".fact/agents/reviewer.md:3:1, agent file"
+        },
+        {
+          "key": "trigger",
+          "value": "planner.done",
+          "origin": ".fact/agents/reviewer.md:4:1, agent file"
+        },
+        {
+          "key": "limits.timeout",
+          "value": "30m",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.max-turns",
+          "value": "50",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.budget",
+          "value": "5usd",
+          "origin": "built-in"
+        },
+        {
+          "key": "limits.cooldown",
+          "value": "1m",
+          "origin": "built-in"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "planner",
+      "outcome": "done",
+      "to": "coder",
+      "max_loops": null,
+      "state": "valid"
+    },
+    {
+      "from": "planner",
+      "outcome": "done",
+      "to": "reviewer",
+      "max_loops": null,
+      "state": "valid"
+    }
+  ]
+}
+--- stderr
+error[MW0404]: `reviewer` and `coder` are both triggered by `planner.done`
+ --> .fact/agents/reviewer.md:4:10
+  |
+4 | trigger: planner.done
+  |          ^^^^^^^^^^^^
+  |
+  = note: `coder.md` has the same trigger
+  = help: v1 has no parallel stages, so both would start on one task; give one of them a different
+          trigger
+  = help: for the long form, run `fact explain MW0404`

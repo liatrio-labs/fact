@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/src/lock/tests.rs
+expression: wanted.differences(&found).reasons()
+---
+[
+    "digests: coder.md",
+    "new files: reviewer.md",
+    "removed files: planner.md",
+    "the flow graph changed",
+    "fact 0.1.0 → 0.1.1",
+    "actions: actions/checkout",
+]

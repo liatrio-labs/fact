@@ -1,0 +1,12 @@
+```console
+$ fact --json explain MW-S009
+{
+  "schema": "fact.explain/v1",
+  "fact_version": "0.0.34",
+  "code": "MW-S009",
+  "severity": "warning",
+  "title": "default branch has no rule that requires pull requests",
+  "explain": "The default branch has no branch protection or ruleset that requires pull requests. Agents push only to `fact/*` branches by instruction, so GitHub must enforce the rest. Add a ruleset that requires pull requests on the default branch."
+}
+
+```

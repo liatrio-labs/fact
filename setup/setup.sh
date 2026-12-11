@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs a pinned `mw` binary in a GitHub Actions runner, checking its SHA-256 checksum and
+# Installs a pinned `fact` binary in a GitHub Actions runner, checking its SHA-256 checksum and
 # its Sigstore build provenance attestation with `gh attestation verify`.
 # Nothing is installed if either check fails, or if `gh` is missing.
 set -eu
@@ -20,7 +20,7 @@ case "$os:$arch" in
   Linux:aarch64 | Linux:arm64) target="aarch64-unknown-linux-musl" ;;
   Darwin:x86_64) target="x86_64-apple-darwin" ;;
   Darwin:arm64 | Darwin:aarch64) target="aarch64-apple-darwin" ;;
-  *) fail "no mw build for $os on $arch. Builds exist for Linux and macOS on x86_64 and aarch64; on Windows use Windows runners." ;;
+  *) fail "no fact build for $os on $arch. Builds exist for Linux and macOS on x86_64 and aarch64; on Windows use Windows runners." ;;
 esac
 
 if command -v sha256sum >/dev/null 2>&1; then
@@ -31,13 +31,13 @@ else
   fail "sha256sum or shasum is required to check the download"
 fi
 
-command -v gh >/dev/null 2>&1 || fail "gh is required to verify the build provenance attestation of mw"
+command -v gh >/dev/null 2>&1 || fail "gh is required to verify the build provenance attestation of fact"
 
-repo="${MW_REPO:-liatrio-labs/millwright}"
-signer_workflow="${MW_SIGNER_WORKFLOW:-$repo/.github/workflows/release.yml}"
-install_dir="${MW_INSTALL_DIR:-${RUNNER_TEMP:-${HOME:-.}/.local}/mw-bin}"
+repo="${FACT_REPO:-liatrio-labs/fact}"
+signer_workflow="${FACT_SIGNER_WORKFLOW:-$repo/.github/workflows/release.yml}"
+install_dir="${FACT_INSTALL_DIR:-${RUNNER_TEMP:-${HOME:-.}/.local}/fact-bin}"
 
-version="${MW_VERSION:-}"
+version="${FACT_VERSION:-}"
 [ -n "$version" ] || fail "version input is required"
 case "$version" in
   v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -55,24 +55,24 @@ is_sha256() {
   esac
 }
 
-expected="$(printf '%s' "${MW_SHA256:-}" | tr '[:upper:]' '[:lower:]')"
+expected="$(printf '%s' "${FACT_SHA256:-}" | tr '[:upper:]' '[:lower:]')"
 if [ -n "$expected" ] && ! is_sha256 "$expected"; then
   fail "sha256 input '$expected' must be 64 hexadecimal characters"
 fi
 
-if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] && [ -n "${MW_DEFAULT_TOKEN:-}" ]; then
-  export GH_TOKEN="$MW_DEFAULT_TOKEN"
+if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] && [ -n "${FACT_DEFAULT_TOKEN:-}" ]; then
+  export GH_TOKEN="$FACT_DEFAULT_TOKEN"
 fi
 
-package="millwright-cli-$version-$target"
+package="fact-cli-$version-$target"
 archive="$package.tar.gz"
-base="${MW_BASE_URL:-https://github.com/$repo/releases/download/$version}"
+base="${FACT_BASE_URL:-https://github.com/$repo/releases/download/$version}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT INT TERM
 
 fetch() {
-  if [ -n "${MW_BASE_URL:-}" ]; then
+  if [ -n "${FACT_BASE_URL:-}" ]; then
     curl -fsSL -o "$work/$1" "$base/$1" || fail "could not download $base/$1"
   elif curl -fsSL -o "$work/$1" "$base/$1" 2>/dev/null; then
     :
@@ -84,7 +84,7 @@ fetch() {
   fi
 }
 
-say "Setting up mw $version for $target"
+say "Setting up fact $version for $target"
 fetch "$archive"
 
 if [ -z "$expected" ]; then
@@ -100,20 +100,20 @@ fi
 say "Checksum ok ($actual)"
 
 # When `repo` is private, `gh attestation verify` requires `attestations: read` on `repo` via
-# `GH_TOKEN`/`MW_DEFAULT_TOKEN`. The jobs that `mw` generates grant it to `GITHUB_TOKEN`.
+# `GH_TOKEN`/`FACT_DEFAULT_TOKEN`. The jobs that `fact` generates grant it to `GITHUB_TOKEN`.
 gh attestation verify "$work/$archive" --repo "$repo" --signer-workflow "$signer_workflow" >/dev/null \
   || fail "the build provenance attestation of $archive did not verify for $repo ($signer_workflow). Nothing was installed."
 say "Attestation ok (built by $signer_workflow)"
 
-tar -xzf "$work/$archive" -C "$work" "$package/mw" \
-  || fail "$archive does not hold $package/mw"
+tar -xzf "$work/$archive" -C "$work" "$package/fact" \
+  || fail "$archive does not hold $package/fact"
 mkdir -p "$install_dir"
-cp "$work/$package/mw" "$install_dir/mw.new"
-chmod 755 "$install_dir/mw.new"
-mv "$install_dir/mw.new" "$install_dir/mw"
+cp "$work/$package/fact" "$install_dir/fact.new"
+chmod 755 "$install_dir/fact.new"
+mv "$install_dir/fact.new" "$install_dir/fact"
 
 if [ -n "${GITHUB_PATH:-}" ]; then
   printf '%s\n' "$install_dir" >>"$GITHUB_PATH"
 fi
 
-say "Installed $install_dir/mw"
+say "Installed $install_dir/fact"

@@ -1,0 +1,19 @@
+---
+source: crates/fact-diag/tests/renderers.rs
+expression: to_pretty(&remote_error())
+---
+{
+  "code": "MW1103",
+  "severity": "error",
+  "summary": "the factory app cannot add labels to acme/web",
+  "location": {
+    "resource": "stage review, item #36",
+    "request": "POST /repos/acme/web/issues/36/labels"
+  },
+  "notes": [
+    "GitHub answered 403 \"Resource not accessible by integration\""
+  ],
+  "help": [
+    "run `fact plan` to see the permission change, then `fact apply`"
+  ]
+}

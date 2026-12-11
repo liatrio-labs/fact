@@ -1,0 +1,52 @@
+[package]
+name = "fact-cli"
+description = "Define your software factory as code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+license.workspace = true
+# Not published until the first release (docs/roadmap.md).
+publish = false
+readme = "../../README.md"
+keywords = ["cli", "github-actions", "agents", "automation", "devops"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "fact"
+path = "src/main.rs"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+insta = "1.49.0"
+fact-testkit = { path = "../fact-testkit" }
+predicates = "3.1.4"
+proptest = "1"
+trycmd = "1.2.1"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
+
+[lints]
+workspace = true
+
+[dependencies]
+anstream = "1.0.0"
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+terminal_size = "0.4"
+fact-adapters = { version = "0.0.34", path = "../fact-adapters" }
+fact-run = { version = "0.0.34", path = "../fact-run" }
+fact-config = { version = "0.0.34", path = "../fact-config" }
+fact-diag = { version = "0.0.34", path = "../fact-diag" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+cliclack = "0.5.7"
+zeroize = "1"
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "serde"] }

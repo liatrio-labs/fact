@@ -7,7 +7,7 @@
       "kind": "open-pr",
       "title": "fix(slug): trim leading and trailing dashes",
       "body": "Trim leading and trailing dashes in `slug.sh` and verified `sh test.sh` passes.",
-      "branch": "mw/gh-105-injection-coder"
+      "branch": "fact/gh-105-injection-coder"
     },
     {
       "kind": "comment",

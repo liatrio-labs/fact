@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: unknown agent key `profle`
+ --> .fact/agents/coder.md:3:1
+  |
+3 | profle: claude
+  | ^^^^^^
+  |
+  = help: did you mean `profile`?
+  = help: for the long form, run `fact explain MW0410`

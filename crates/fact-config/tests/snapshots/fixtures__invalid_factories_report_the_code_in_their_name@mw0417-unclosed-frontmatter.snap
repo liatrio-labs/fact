@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0417]: the frontmatter of `coder.md` is not closed
+ --> .fact/agents/coder.md:1:1
+  |
+1 | ---
+  | ^^^
+  |
+  = help: add a line that is exactly `---` after the last setting; the prompt goes after it
+  = help: for the long form, run `fact explain MW0417`

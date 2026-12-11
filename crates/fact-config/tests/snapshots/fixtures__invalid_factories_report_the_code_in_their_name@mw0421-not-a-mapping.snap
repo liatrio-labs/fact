@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0421]: the frontmatter must be `key: value` settings
+ --> .fact/agents/coder.md:2:1
+  |
+2 | - Implement the approved spec.
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write each setting as `key: value` on its own line
+  = help: for the long form, run `fact explain MW0421`

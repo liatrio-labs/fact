@@ -51,7 +51,7 @@ case "${STUB_MODE:-same}" in
   same) echo "the same bytes" ;;
   path) echo "built in $PWD" ;;
   home) echo "built with $CARGO_HOME" ;;
-esac >"$CARGO_TARGET_DIR/$target/release/mw$exe"
+esac >"$CARGO_TARGET_DIR/$target/release/fact$exe"
 STUB
 chmod +x "$work/bin/rustc" "$work/bin/cargo"
 
@@ -67,8 +67,8 @@ grep -q "reproducible: both builds of x86_64-unknown-linux-gnu are " "$work/out"
 
 [[ "$(grep -c '^build ' "$STUB_LOG")" -eq 2 ]] || fail "expected two builds: $(cat "$STUB_LOG")"
 [[ "$(grep -c '^fetch ' "$STUB_LOG")" -eq 1 ]] || fail "expected one fetch: $(cat "$STUB_LOG")"
-[[ "$(grep -c '^build --release --locked --package millwright-cli --target x86_64-unknown-linux-gnu' "$STUB_LOG")" -eq 2 ]] \
-  || fail "both builds must be the release build of millwright-cli: $(cat "$STUB_LOG")"
+[[ "$(grep -c '^build --release --locked --package fact-cli --target x86_64-unknown-linux-gnu' "$STUB_LOG")" -eq 2 ]] \
+  || fail "both builds must be the release build of fact-cli: $(cat "$STUB_LOG")"
 [[ "$(grep -c -- '--offline' "$STUB_LOG")" -eq 1 ]] || fail "only the second build is offline: $(cat "$STUB_LOG")"
 [[ "$(grep -c '  incremental=0 epoch=' "$STUB_LOG")" -eq 2 ]] || fail "incremental builds must be off: $(cat "$STUB_LOG")"
 
@@ -88,7 +88,7 @@ grep -q "the two builds of x86_64-unknown-linux-gnu differ" "$work/err" || fail 
 STUB_MODE=home run && fail "binaries with the cargo home in them passed"
 grep -q "differ" "$work/err" || fail "no failure line for the cargo home: $(cat "$work/err")"
 
-MW_REPRO_TARGET=x86_64-pc-windows-msvc run || fail "a windows target failed: $(cat "$work/err")"
+FACT_REPRO_TARGET=x86_64-pc-windows-msvc run || fail "a windows target failed: $(cat "$work/err")"
 grep -q "both builds of x86_64-pc-windows-msvc" "$work/out" || fail "the target was not used: $(cat "$work/out")"
 
 if STUB_NO_HOST=1 run; then fail "a missing host triple was accepted"; fi

@@ -1,0 +1,13 @@
+---
+source: crates/fact-cli/src/plan/tests.rs
+expression: out
+---
+Drift in acme/web (changed outside fact):
+
+  ~ restore  label fact:stage:coder
+               description  "edited by hand" → "Task is at agent coder (managed by fact)"
+  + recreate label fact:stage:queued   #C5DEF5
+
+Plan: 1 to create, 1 to change, 0 to delete.
+
+Next: fact apply

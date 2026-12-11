@@ -1,0 +1,13 @@
+---
+source: crates/fact-diag/tests/renderers.rs
+expression: rendered
+---
+error[MW0202]: found a token (ghp_***********************************) in a file
+ --> .fact/agents/coder.md:3:10
+  |
+3 | api-key: ghp_***********************************
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ value ghp_***********************************
+  |
+  = note: the value starts with ghp_***********************************
+  = help: use a secret reference: `api-key: { secret: FACT_API_KEY }`
+  = help: for the long form, run `fact explain MW0202`

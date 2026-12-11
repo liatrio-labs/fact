@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0424]: `max-loops` only applies to an `on` trigger
+ --> .fact/agents/coder.md:4:33
+  |
+4 | trigger: { command: "/fact go", max-loops: 2 }
+  |                                 ^^^^^^^^^
+  |
+  = help: remove `max-loops`, or write the trigger as `{ on: <agent>.<outcome>, max-loops: 2 }`
+  = help: for the long form, run `fact explain MW0424`

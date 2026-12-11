@@ -1,0 +1,53 @@
+---
+source: crates/fact-cli/src/plan/tests.rs
+expression: out
+---
+## fact plan for `acme/web`
+
+**Flow:** `intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done`
+
+### Authority changes (review these first)
+
+| Agent | Setting | Before | After |
+| --- | --- | --- | --- |
+| coder | `limits.budget` | `8usd` | `12usd` |
+| reviewer | `outputs.add-labels.max` | none | `1` |
+| reviewer | `outputs.add-labels.labels` | none | `[needs-tests]` |
+
+### Changes
+
+```text
+fact will make these changes to acme/web:
+
+  Environments
+  + create   environment fact-agents   (generated workflow jobs run in this environment; deployment is restricted to the default branch)
+
+  Labels
+  ~ update   label fact:stage:reviewer
+               color  "000000" → "fbca04"
+  + create   label fact                (coder: open-pr labels)
+  + create   label needs-tests         (reviewer: add-labels allowlist)
+  - delete   label fact:stage:legacy   the files no longer want it
+
+  Workflows (written to your working tree; commit and merge them to take effect)
+  + create   workflow fact-signal           (.github/workflows/fact-signal.yml)
+  + create   workflow fact-stage-planner    (.github/workflows/fact-stage-planner.yml)
+  + create   workflow fact-stage-coder      (.github/workflows/fact-stage-coder.yml)
+  + create   workflow fact-stage-reviewer   (.github/workflows/fact-stage-reviewer.yml)
+  + create   workflow fact-reconcile        (.github/workflows/fact-reconcile.yml)
+
+  Files (written to your working tree; commit them with the workflows)
+  + create   .fact/agents/fact.lock
+
+  Drift (changed outside fact; apply restores the declared state)
+  ~ restore  label fact:stage:coder
+               description  "edited by hand" → "Task is at agent coder (managed by fact)"
+  + recreate label fact:stage:queued   #C5DEF5
+
+  Not managed (ignored)
+    2 labels exist that fact did not create. `--verbose` lists them.
+
+Plan: 10 to create, 2 to change, 1 to delete.
+
+Next: fact apply
+```

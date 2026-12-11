@@ -36,9 +36,9 @@ jobs:
             exit 1
           fi
           tag_version="${BASH_REMATCH[1]}"
-          pkg_version="$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.name == "millwright-cli") | .version')"
+          pkg_version="$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.name == "fact-cli") | .version')"
           if [[ "$tag_version" != "$pkg_version" ]]; then
-            echo "error: tag version '$tag_version' does not match millwright-cli Cargo.toml version '$pkg_version'" >&2
+            echo "error: tag version '$tag_version' does not match fact-cli Cargo.toml version '$pkg_version'" >&2
             exit 1
           fi
           echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
@@ -104,9 +104,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$USE_ZIGBUILD" = "true" ]; then
-            cargo zigbuild --release --locked --package millwright-cli --target "$TARGET"
+            cargo zigbuild --release --locked --package fact-cli --target "$TARGET"
           else
-            cargo build --release --locked --package millwright-cli --target "$TARGET"
+            cargo build --release --locked --package fact-cli --target "$TARGET"
           fi
       - name: Package and verify archive
         shell: bash
@@ -121,7 +121,7 @@ jobs:
           if [[ "$TARGET" == *windows* ]]; then
             exe=".exe"
           fi
-          bin_path="target/${TARGET}/release/mw${exe}"
+          bin_path="target/${TARGET}/release/fact${exe}"
           if [ ! -f "$bin_path" ]; then
             echo "error: expected binary missing at $bin_path" >&2
             exit 1
@@ -130,7 +130,7 @@ jobs:
             "$bin_path" --version
           fi
 
-          pkg_dir="millwright-cli-v${VERSION}-${TARGET}"
+          pkg_dir="fact-cli-v${VERSION}-${TARGET}"
           archive_name="${pkg_dir}.${ARCHIVE}"
           rm -rf dist "$pkg_dir"
           mkdir -p dist "$pkg_dir"
@@ -178,7 +178,7 @@ jobs:
         with:
           toolchain: stable
       - name: Run the full eval suite against the baseline
-        run: cargo run -p millwright-evals --locked -- --corpus evals --suite full --baseline evals/baseline.json --out eval-report.json
+        run: cargo run -p fact-evals --locked -- --corpus evals --suite full --baseline evals/baseline.json --out eval-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -246,7 +246,7 @@ jobs:
             prerelease_flag+=(--prerelease)
           fi
           gh release create "$TAG" \
-            --title "millwright $TAG" \
+            --title "fact $TAG" \
             --notes-file release-notes.md \
             "${prerelease_flag[@]}" \
             dist/*.tar.gz dist/*.zip dist/*.sha256 dist/sha256.sum
@@ -283,7 +283,7 @@ jobs:
             echo "HOMEBREW_TAP_APP_ID (variable) or HOMEBREW_TAP_APP_PRIVATE_KEY (secret) is not set, so the Homebrew formula is not pushed to liatrio-labs/homebrew-tap." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # Formula/millwright.rb in liatrio-labs/homebrew-tap, after the release is published and installs. Only a stable
+  # Formula/fact.rb in liatrio-labs/homebrew-tap, after the release is published and installs. Only a stable
   # release (no `-` in the version) reaches the tap. The push uses an installation token minted from the tap GitHub App
   # (HOMEBREW_TAP_APP_ID and HOMEBREW_TAP_APP_PRIVATE_KEY, the names inkup uses), and the commit is authored as the app's
   # bot identity. The job names the `release` environment, which Casey limits to v* tags; the organization secret
@@ -306,8 +306,8 @@ jobs:
       - name: Write the formula for the release
         run: |
           set -euo pipefail
-          install/homebrew/formula.sh "$TAG" > "$RUNNER_TEMP/millwright.rb"
-          test -s "$RUNNER_TEMP/millwright.rb"
+          install/homebrew/formula.sh "$TAG" > "$RUNNER_TEMP/fact.rb"
+          test -s "$RUNNER_TEMP/fact.rb"
       - id: tap-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -331,16 +331,16 @@ jobs:
           tap="$RUNNER_TEMP/homebrew-tap"
           git -c http.extraheader="$auth" clone https://github.com/liatrio-labs/homebrew-tap.git "$tap"
           mkdir -p "$tap/Formula"
-          cp "$RUNNER_TEMP/millwright.rb" "$tap/Formula/millwright.rb"
+          cp "$RUNNER_TEMP/fact.rb" "$tap/Formula/fact.rb"
           cd "$tap"
           git config user.name "$bot"
           git config user.email "${bot_id}+${bot}@users.noreply.github.com"
-          git add Formula/millwright.rb
+          git add Formula/fact.rb
           if git diff --cached --quiet; then
-            echo "Formula/millwright.rb is already at $VERSION; nothing to push"
+            echo "Formula/fact.rb is already at $VERSION; nothing to push"
             exit 0
           fi
-          git commit -m "millwright $VERSION"
+          git commit -m "fact $VERSION"
           for attempt in 1 2 3 4 5; do
             if git -c http.extraheader="$auth" push origin HEAD; then
               exit 0

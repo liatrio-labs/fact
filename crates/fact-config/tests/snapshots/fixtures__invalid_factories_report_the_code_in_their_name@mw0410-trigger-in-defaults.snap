@@ -1,0 +1,12 @@
+---
+source: crates/fact-config/tests/fixtures.rs
+expression: rendered
+---
+error[MW0410]: `trigger` cannot be set in `defaults`
+ --> .fact/agents/_factory.md:4:3
+  |
+4 |   trigger: intake
+  |   ^^^^^^^
+  |
+  = help: `trigger` belongs to one agent; set it in the agent file
+  = help: for the long form, run `fact explain MW0410`

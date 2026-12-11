@@ -1,0 +1,13 @@
+---
+source: crates/fact-config/tests/lint.rs
+expression: rendered(&resolved)
+---
+error[MW-S018]: `triager` may add the label `ship-it`, and it is the intake label, which starts a task
+ --> .fact/agents/triager.md:7:26
+  |
+7 |   add-labels: { labels: [ship-it] }
+  |                          ^^^^^^^
+  |
+  = note: an agent that can add this label could start the factory, move a task, or approve its own work
+  = help: remove the label from `add-labels`
+  = help: for the long form, run `fact explain MW-S018`

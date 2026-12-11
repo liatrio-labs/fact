@@ -1,0 +1,301 @@
+---
+source: crates/fact-cli/src/plan/tests.rs
+expression: versionless(&out)
+---
+{
+  "authority_baseline": "default_branch",
+  "authority_changes": [
+    {
+      "after": "12usd",
+      "agent": "coder",
+      "before": "8usd",
+      "location": {
+        "column": 40,
+        "line": 13,
+        "path": ".fact/agents/coder.md"
+      },
+      "path": "limits.budget"
+    },
+    {
+      "after": "1",
+      "agent": "reviewer",
+      "before": null,
+      "location": {
+        "column": 17,
+        "line": 11,
+        "path": ".fact/agents/reviewer.md"
+      },
+      "path": "outputs.add-labels.max"
+    },
+    {
+      "after": "[needs-tests]",
+      "agent": "reviewer",
+      "before": null,
+      "location": {
+        "column": 25,
+        "line": 11,
+        "path": ".fact/agents/reviewer.md"
+      },
+      "path": "outputs.add-labels.labels"
+    }
+  ],
+  "changes": [
+    {
+      "action": "update",
+      "address": "github-issues.label.fact:stage:coder",
+      "fields": [
+        {
+          "after": "Task is at agent coder (managed by fact)",
+          "before": "edited by hand",
+          "path": "description"
+        }
+      ],
+      "help": [],
+      "reason": "drift",
+      "why": [
+        "stage marker"
+      ]
+    },
+    {
+      "action": "update",
+      "address": "github-issues.label.fact:stage:reviewer",
+      "fields": [
+        {
+          "after": "fbca04",
+          "before": "000000",
+          "path": "color"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "stage marker"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.fact:stage:queued",
+      "fields": [
+        {
+          "after": "c5def5",
+          "before": null,
+          "path": "color"
+        },
+        {
+          "after": "Task waits for a free slot (managed by fact)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "fact:stage:queued",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "drift",
+      "why": [
+        "queued tasks"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.fact",
+      "fields": [
+        {
+          "after": "Used by the factory (managed by fact)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "fact",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "coder: open-pr labels"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-issues.label.needs-tests",
+      "fields": [
+        {
+          "after": "Used by the factory (managed by fact)",
+          "before": null,
+          "path": "description"
+        },
+        {
+          "after": "needs-tests",
+          "before": null,
+          "path": "name"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "reviewer: add-labels allowlist"
+      ]
+    },
+    {
+      "action": "delete",
+      "address": "github-issues.label.fact:stage:legacy",
+      "fields": [],
+      "help": [],
+      "reason": "removed",
+      "why": []
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.fact-signal",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/fact-signal.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.fact-stage-planner",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/fact-stage-planner.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.fact-stage-coder",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/fact-stage-coder.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.fact-stage-reviewer",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/fact-stage-reviewer.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "github-actions.workflow.fact-reconcile",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        ".github/workflows/fact-reconcile.yml"
+      ]
+    },
+    {
+      "action": "create",
+      "address": "fact.lock..fact/agents/fact.lock",
+      "fields": [
+        {
+          "after": "[digest]",
+          "before": null,
+          "path": "file"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": []
+    },
+    {
+      "action": "create",
+      "address": "github.environment.fact-agents",
+      "fields": [
+        {
+          "after": "fact-agents",
+          "before": null,
+          "path": "name"
+        },
+        {
+          "after": "main only",
+          "before": null,
+          "path": "deployment_branch_policy"
+        }
+      ],
+      "help": [],
+      "reason": "config",
+      "why": [
+        "generated workflow jobs run in this environment; deployment is restricted to the default branch"
+      ]
+    }
+  ],
+  "diagnostics": [],
+  "fact_version": "[version]",
+  "flow": "intake → planner → ⏸ coder ⇄ reviewer (max 2) → ⏸ merge → done",
+  "graph_changed": false,
+  "graph_digest": "sha256:bbd8737e3a3086cfe6fe303ff26467abaadcb8112024eada0073cf7f7817c366",
+  "not_managed": [
+    "github-issues.label.bug",
+    "github-issues.label.enhancement"
+  ],
+  "observed": {
+    "github-issues.label.fact:done": "sha256:72252181d19bea25d61533fa714fc06ca625d236a146b98b9bb346eab4aac8da",
+    "github-issues.label.fact:failed": "sha256:292bbb7e106bcaccdf684ab3a37a92f82aa258ec8f010cce0caf10a10c0a94f9",
+    "github-issues.label.fact:paused": "sha256:4d2fe3b2d69f99799933caf7d7ef146521515d82e92554051f4dfb839ab08afa",
+    "github-issues.label.fact:running": "sha256:119b9b11a8a5ee1d458676225b8dd0e4418fb96d1ec2fa3cd1888c98381babb3",
+    "github-issues.label.fact:stage:coder": "sha256:51cc63e5d9f6680a4373a3f05053c6cbdd32d5f8298b449bf5caca637b6a7797",
+    "github-issues.label.fact:stage:planner": "sha256:e4cd8a7bcd71f532f7fcfb3c10d9f42b4a914adf9bbf3be74c73e05edd04f286",
+    "github-issues.label.fact:stage:reviewer": "sha256:ee70f7b76be7e0ce9a1719ecd810f93bc91b2ccfd798a13d51e2d4748c915241",
+    "github-issues.label.fact:waiting": "sha256:8d8cd3db626067e46de26690d8a204a893fe7477eedcc764a0a91c4499a5c2be",
+    "github-issues.label.factory": "sha256:04abf68cd28124ee26fbbea363acb40460a1a09d6dd34a462882fe7e1533ec9d"
+  },
+  "observed_at": "2026-12-02T00:40:12Z",
+  "permission_changes": [],
+  "repository": "acme/web",
+  "schema": "fact.plan/v1",
+  "summary": {
+    "adopt": 0,
+    "blocked": 0,
+    "create": 10,
+    "delete": 1,
+    "manual": 0,
+    "reclaim": 0,
+    "release": 0,
+    "update": 2
+  }
+}
