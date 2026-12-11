@@ -69,7 +69,7 @@ error[MW0203]: `GITHUB_TOKEN_COPY` starts with `GITHUB_`
 $ mw graph --format json --settings  (exit 3)
 {
   "schema": "mw.graph/v1",
-  "mw_version": "0.0.33",
+  "mw_version": "0.0.34",
   "directory": ".millwright/agents",
   "stages": [
     {
