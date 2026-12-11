@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     permissions: { attestations: read, contents: read, id-token: write }
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -68,7 +68,7 @@ jobs:
     outputs:
       item: ${{ steps.r.outputs.item }}
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 10
     permissions: { attestations: read, contents: read, id-token: write }
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -129,7 +129,7 @@ jobs:
     outputs:
       next: ${{ steps.fact.outputs.next }}
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token --read-only
@@ -177,7 +177,7 @@ jobs:
     timeout-minutes: 10
     permissions: { attestations: read, contents: read, id-token: write }
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -218,7 +218,7 @@ jobs:
     outputs:
       next: ${{ steps.fact.outputs.next }}
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token --read-only
@@ -277,7 +277,7 @@ jobs:
     timeout-minutes: 10
     permissions: { attestations: read, contents: read, id-token: write }
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - name: Get fact token
         run: fact run token

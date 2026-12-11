@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 5
     permissions: { attestations: read, contents: read, id-token: write }
     steps:
-      - uses: liatrio-labs/fact/setup@b124da7f6d2db9f4d1f890c24a4ad1e4005ef47e # v0.0.14
+      - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: 0.0.23 }
       - name: Get fact token
         run: fact run token

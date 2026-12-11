@@ -72,7 +72,7 @@ error[MW0201]: `auth.anthropic-api-key` is a plain string, not a secret referenc
 $ fact graph --format json --settings  (exit 3)
 {
   "schema": "fact.graph/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "directory": ".fact/agents",
   "stages": [
     {

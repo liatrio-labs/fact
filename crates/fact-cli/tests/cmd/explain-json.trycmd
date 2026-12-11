@@ -2,7 +2,7 @@
 $ fact --json explain MW-S009
 {
   "schema": "fact.explain/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "code": "MW-S009",
   "severity": "warning",
   "title": "default branch has no rule that requires pull requests",

@@ -11,7 +11,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-fact-diag = { version = "0.0.34", path = "../fact-diag" }
+fact-diag = { version = "0.0.35", path = "../fact-diag" }
 minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "fuel", "macros", "serde", "unstable_machinery"] }
 schemars = "1.2.3"
 semver = "1.0.28"

@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "fact-adapters"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "fact-broker"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "fact-cli"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "anstream",
  "assert_cmd",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "fact-config"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "fact-adapters",
  "fact-diag",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "fact-diag"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "annotate-snippets",
  "insta",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "fact-evals"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "clap",
  "fact-config",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "fact-run"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "fact-config",
  "fact-diag",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "fact-testkit"
-version = "0.0.34"
+version = "0.0.35"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",

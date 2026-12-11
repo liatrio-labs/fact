@@ -13,8 +13,8 @@ publish = false
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-fact-config = { version = "0.0.34", path = "../fact-config" }
-fact-diag = { version = "0.0.34", path = "../fact-diag" }
+fact-config = { version = "0.0.35", path = "../fact-config" }
+fact-diag = { version = "0.0.35", path = "../fact-diag" }
 
 [dev-dependencies]
 insta = "1.49.0"

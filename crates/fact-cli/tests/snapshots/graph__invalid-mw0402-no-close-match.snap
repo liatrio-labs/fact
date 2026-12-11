@@ -88,7 +88,7 @@ error[MW0402]: unknown agent `designer` in trigger
 $ fact graph --format json --settings  (exit 3)
 {
   "schema": "fact.graph/v1",
-  "fact_version": "0.0.34",
+  "fact_version": "0.0.35",
   "directory": ".fact/agents",
   "stages": [
     {
