@@ -1,29 +1,25 @@
-//! GitHub App JWT signing via Google Cloud KMS (production) or local RSA PEM (dev/test).
+//! GitHub App JWT signing using an RSA private key loaded from a runtime environment variable.
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeyPair;
 use aws_lc_rs::signature::RSA_PKCS1_SHA256;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tokio::sync::RwLock;
 use zeroize::Zeroizing;
 
 /// Errors returned while signing a GitHub App JWT.
 #[derive(Debug, Error)]
 pub enum SignerError {
-    /// Local PEM key is invalid.
+    /// Private key PEM is missing, malformed, or unsupported.
     #[error("invalid RSA private key PEM")]
     InvalidKey,
-    /// Signing failed locally or in Cloud KMS.
+    /// Signing failed.
     #[error("failed to sign GitHub App JWT: {0}")]
     Sign(String),
 }
@@ -51,176 +47,41 @@ fn app_jwt_signing_input(app_id: u64, now_secs: u64) -> String {
     format!("{header}.{claims}")
 }
 
-/// Signs GitHub App JWTs using Google Cloud KMS (`RSA_SIGN_PKCS1_2048_SHA256`).
-pub struct KmsSigner {
-    key_version: String,
-    client: reqwest::Client,
-    kms_base_url: String,
-    metadata_token_url: String,
-    token_cache: Arc<RwLock<Option<CachedMetadataToken>>>,
-}
-
-impl fmt::Debug for KmsSigner {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KmsSigner")
-            .field("key_version", &self.key_version)
-            .field("kms_base_url", &self.kms_base_url)
-            .finish_non_exhaustive()
-    }
-}
-
-struct CachedMetadataToken {
-    access_token: Zeroizing<String>,
-    expires_at: Instant,
-}
-
-#[derive(Deserialize)]
-struct MetadataTokenResponse {
-    access_token: String,
-    expires_in: u64,
-}
-
-#[derive(Serialize)]
-struct KmsSignRequest<'a> {
-    digest: KmsDigest<'a>,
-}
-
-#[derive(Serialize)]
-struct KmsDigest<'a> {
-    sha256: &'a str,
-}
-
-#[derive(Deserialize)]
-struct KmsSignResponse {
-    signature: String,
-}
-
-impl KmsSigner {
-    /// Creates a Cloud KMS signer for `key_version` (full `projects/.../cryptoKeyVersions/...` name).
-    #[must_use]
-    pub fn new(key_version: String, client: reqwest::Client) -> Self {
-        Self {
-            key_version,
-            client,
-            kms_base_url: "https://cloudkms.googleapis.com".to_owned(),
-            metadata_token_url: "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token".to_owned(),
-            token_cache: Arc::new(RwLock::new(None)),
-        }
-    }
-
-    async fn access_token(&self) -> Result<Zeroizing<String>, SignerError> {
-        {
-            let guard = self.token_cache.read().await;
-            if let Some(entry) = guard.as_ref()
-                && Instant::now() + Duration::from_secs(60) < entry.expires_at
-            {
-                return Ok(entry.access_token.clone());
-            }
-        }
-
-        let response = self
-            .client
-            .get(&self.metadata_token_url)
-            .header("Metadata-Flavor", "Google")
-            .send()
-            .await
-            .map_err(|err| SignerError::Sign(format!("metadata token request: {err}")))?;
-        if !response.status().is_success() {
-            return Err(SignerError::Sign(format!(
-                "metadata server returned HTTP {}",
-                response.status().as_u16()
-            )));
-        }
-        let body: MetadataTokenResponse = response
-            .json()
-            .await
-            .map_err(|err| SignerError::Sign(format!("metadata token decode: {err}")))?;
-
-        let token = Zeroizing::new(body.access_token);
-        let expires_at = Instant::now() + Duration::from_secs(body.expires_in);
-        {
-            let mut guard = self.token_cache.write().await;
-            *guard = Some(CachedMetadataToken {
-                access_token: token.clone(),
-                expires_at,
-            });
-        }
-        Ok(token)
-    }
-}
-
-impl AppSigner for KmsSigner {
-    fn sign_app_jwt(
-        &self,
-        app_id: u64,
-        now_secs: u64,
-    ) -> Pin<Box<dyn Future<Output = Result<Zeroizing<String>, SignerError>> + Send + '_>> {
-        Box::pin(async move {
-            let signing_input = app_jwt_signing_input(app_id, now_secs);
-            let digest = Sha256::digest(signing_input.as_bytes());
-            let digest_b64 = STANDARD.encode(digest);
-            let access_token = self.access_token().await?;
-
-            let url = format!(
-                "{}/v1/{}:asymmetricSign",
-                self.kms_base_url.trim_end_matches('/'),
-                self.key_version.trim_start_matches('/')
-            );
-            let response = self
-                .client
-                .post(&url)
-                .bearer_auth(access_token.as_str())
-                .json(&KmsSignRequest {
-                    digest: KmsDigest {
-                        sha256: &digest_b64,
-                    },
-                })
-                .send()
-                .await
-                .map_err(|err| SignerError::Sign(format!("KMS asymmetricSign: {err}")))?;
-            if !response.status().is_success() {
-                return Err(SignerError::Sign(format!(
-                    "KMS asymmetricSign returned HTTP {}",
-                    response.status().as_u16()
-                )));
-            }
-            let body: KmsSignResponse = response
-                .json()
-                .await
-                .map_err(|err| SignerError::Sign(format!("KMS response decode: {err}")))?;
-            let sig_bytes = STANDARD
-                .decode(body.signature.trim())
-                .map_err(|_| SignerError::Sign("invalid base64 signature from KMS".to_owned()))?;
-            Ok(Zeroizing::new(format!(
-                "{signing_input}.{}",
-                URL_SAFE_NO_PAD.encode(sig_bytes)
-            )))
-        })
-    }
-}
-
-/// Local RSA PEM signer for tests and local development (never used in Cloud Run production).
-pub struct LocalPemSigner {
+/// RSA PEM signer backed by `MW_GITHUB_APP_PRIVATE_KEY` at runtime.
+pub struct PemSigner {
     key: Arc<KeyPair>,
 }
 
-impl fmt::Debug for LocalPemSigner {
+impl fmt::Debug for PemSigner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LocalPemSigner")
+        f.debug_struct("PemSigner")
             .field("key", &"[redacted]")
             .finish()
     }
 }
 
-impl LocalPemSigner {
+impl PemSigner {
     /// Parses a PKCS#1 (`RSA PRIVATE KEY`) or PKCS#8 (`PRIVATE KEY`) PEM string.
+    ///
+    /// Also accepts single-line environment values where newlines were escaped as `\n`.
     pub fn from_pem(pem: &str) -> Result<Self, SignerError> {
-        let start = pem.find("-----BEGIN ").ok_or(SignerError::InvalidKey)?;
-        let rest = &pem[start + "-----BEGIN ".len()..];
+        let normalized = if !pem.contains('\n') && pem.contains("\\n") {
+            Zeroizing::new(pem.replace("\\n", "\n"))
+        } else {
+            Zeroizing::new(pem.to_owned())
+        };
+        let start = normalized
+            .find("-----BEGIN ")
+            .ok_or(SignerError::InvalidKey)?;
+        let rest = &normalized[start + "-----BEGIN ".len()..];
         let (label, rest) = rest.split_once("-----").ok_or(SignerError::InvalidKey)?;
         let end = rest.find("-----END ").ok_or(SignerError::InvalidKey)?;
-        let body: String = rest[..end].split_whitespace().collect();
-        let der = Zeroizing::new(STANDARD.decode(body).map_err(|_| SignerError::InvalidKey)?);
+        let body: Zeroizing<String> = Zeroizing::new(rest[..end].split_whitespace().collect());
+        let der = Zeroizing::new(
+            STANDARD
+                .decode(body.as_str())
+                .map_err(|_| SignerError::InvalidKey)?,
+        );
         let key = match label {
             "RSA PRIVATE KEY" => KeyPair::from_der(&der),
             "PRIVATE KEY" => KeyPair::from_pkcs8(&der),
@@ -231,7 +92,7 @@ impl LocalPemSigner {
     }
 }
 
-impl AppSigner for LocalPemSigner {
+impl AppSigner for PemSigner {
     fn sign_app_jwt(
         &self,
         app_id: u64,

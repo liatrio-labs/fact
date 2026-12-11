@@ -136,7 +136,7 @@ A waiver excuses one rule for one repository, or for one agent file in it. The p
 
 The policy sets the minimum, and a factory may only tighten it. A factory may set a lower budget, a narrower provider list, a stricter approval, or more limits than the policy requires. Nothing in a factory loosens a rule: policies are not layered, `_factory.md` has no key that overrides a rule, and only a waiver in the policy file lowers the floor.
 
-This matters most with a shared GitHub App and OIDC broker ([0010](0010-github-identity-broker.md#self-hosted-mode-future-option)). Every factory in the organization mints tokens from the same app, so the platform team's policy is the one control they all share. For every factory that uses the shared app and that the policy covers (see `applies-to`), the policy applies as the floor, whatever that factory's own settings say. A factory the policy does not cover has no floor from it; narrow `applies-to` with care, and use `mw audit` to find factories on the shared app that fall outside it. A factory on the shared app still narrows each token to one repository and the permissions its job needs, so a factory's own settings can only make its tokens narrower than the app allows, never wider.
+This matters most with a shared GitHub App and OIDC broker ([0010](0010-github-identity-broker.md#deployment-and-self-hosted-setup)). Every factory in the organization mints tokens from the same app, so the platform team's policy is the one control they all share. For every factory that uses the shared app and that the policy covers (see `applies-to`), the policy applies as the floor, whatever that factory's own settings say. A factory the policy does not cover has no floor from it; narrow `applies-to` with care, and use `mw audit` to find factories on the shared app that fall outside it. A factory on the shared app still narrows each token to one repository and the permissions its job needs, so a factory's own settings can only make its tokens narrower than the app allows, never wider.
 
 ## Where the policy lives
 
@@ -203,7 +203,7 @@ The policy is binding only where the code host or event source requires a check 
 
 - **CODEOWNERS** with the platform team as required reviewers of the policy file in the `.github` repository.
 - **Organization secrets** shared only with selected repositories, so only covered repositories get agent provider keys.
-- **GitHub App installation** control: org owners decide where the factory app and vendor apps may be installed. Self-hosting the broker with an org-owned GitHub App ([0010](0010-github-identity-broker.md#self-hosted-mode-future-option)) puts the app's maximum permissions under the platform team's control too.
+- **GitHub App installation** control: org owners decide where the factory app and vendor apps may be installed. Self-hosting the broker with an org-owned GitHub App ([0010](0010-github-identity-broker.md#deployment-and-self-hosted-setup)) puts the app's maximum permissions under the platform team's control too.
 - Org-level **Actions policies**: allowed actions, required SHA pinning, runner groups.
 
 ## Audit
