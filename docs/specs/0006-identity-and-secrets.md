@@ -124,12 +124,12 @@ This section applies to the first-release GitHub adapters (`github-issues`, `git
 
 1. **Chaining.** Events caused by the workflow's `GITHUB_TOKEN` do not start new workflow runs (except `workflow_dispatch` and `repository_dispatch`; see [GitHub's docs](https://docs.github.com/en/actions/concepts/security/github_token)). millwright advances a task by changing its stage label, and that label change must start the next stage's workflow. A GitHub App installation token does trigger workflows.
 2. **Attribution.** Writes show as `millwright[bot]` (or `<app>[bot]` for a self-hosted broker), not `github-actions[bot]` and not a person.
-3. **Zero private keys in repositories.** The app's private key never leaves GCP Cloud KMS on the broker. Generated workflows hold `permissions: { attestations: read, contents: read, id-token: write }`, run in the `mw-agents` environment (configured by `mw apply` to deploy from the default branch only), and call `mw run token` (or `mw run token --read-only` in `agent` jobs) to exchange their GitHub Actions OIDC JWT for a 1-hour installation token scoped to that single repository.
+3. **Zero private keys in repositories.** The app's private key is held on the Vercel broker as a sensitive environment variable (`MW_GITHUB_APP_PRIVATE_KEY`), read only at runtime and never stored in user repositories. Generated workflows hold `permissions: { attestations: read, contents: read, id-token: write }`, run in the `mw-agents` environment (configured by `mw apply` to deploy from the default branch only), and call `mw run token` (or `mw run token --read-only` in `agent` jobs) to exchange their GitHub Actions OIDC JWT for a 1-hour installation token scoped to that single repository.
 4. **Bot gates.** claude-code-action refuses bot actors unless listed in `allowed_bots`. The app gives mw one exact name to list (`millwright[bot]`).
 
 The app has **no webhook** (`hook_attributes.active: false`).
 
-Teams that cannot install an app can use [token-only mode](#token-only-mode), with the losses listed there. Teams that prefer to hold the GitHub App key in their own cloud can self-host `crates/millwright-broker` using `infra/broker/` and set `identities.github.broker-url` and `identities.github.app` ([0010](0010-github-identity-broker.md#self-hosted-mode-future-option)).
+Teams that cannot install an app can use [token-only mode](#token-only-mode), with the losses listed there. Teams that prefer to hold the GitHub App key in their own Vercel account can self-host `crates/millwright-broker` using `infra/broker/README.md` and set `identities.github.broker-url` and `identities.github.app` ([0010](0010-github-identity-broker.md#deployment-and-self-hosted-setup)).
 
 ### Setup
 

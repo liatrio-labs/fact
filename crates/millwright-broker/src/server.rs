@@ -1,4 +1,7 @@
-//! HTTP/1.1 server for `millwright-broker` (`GET /healthz` and `POST /token`).
+//! HTTP handlers for `millwright-broker` (`GET /healthz` and `POST /token`).
+//!
+//! Shared between the Vercel Functions (`api/healthz.rs`, `api/token.rs`) and local integration
+//! tests.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -72,7 +75,7 @@ where
     serve(listener, broker, shutdown).await
 }
 
-/// Handles a single HTTP request (exported for direct integration testing).
+/// Handles a single HTTP request (routed by method and path).
 pub async fn handle_request<J, S, G, A>(
     req: Request<Incoming>,
     broker: &Broker<J, S, G, A>,
@@ -84,15 +87,26 @@ where
     A: AuditSink,
 {
     match (req.method(), req.uri().path()) {
-        (&Method::GET, "/healthz") => {
-            json_response(StatusCode::OK, r#"{"status":"ok"}"#.as_bytes())
-        }
-        (&Method::POST, "/token") => handle_token(req, broker).await,
+        (&Method::GET, "/healthz" | "/api/healthz") => handle_healthz(),
+        (&Method::POST, "/token" | "/api/token") => handle_token(req, broker).await,
         _ => error_response(StatusCode::NOT_FOUND, "not found"),
     }
 }
 
-async fn handle_token<J, S, G, A>(
+/// Handles `GET /healthz`.
+#[must_use]
+pub fn handle_healthz() -> Response<Full<Bytes>> {
+    json_response(StatusCode::OK, r#"{"status":"ok"}"#.as_bytes())
+}
+
+/// Returns `405 Method Not Allowed` with a JSON error body.
+#[must_use]
+pub fn method_not_allowed() -> Response<Full<Bytes>> {
+    error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
+}
+
+/// Handles `POST /token`.
+pub async fn handle_token<J, S, G, A>(
     req: Request<Incoming>,
     broker: &Broker<J, S, G, A>,
 ) -> Response<Full<Bytes>>
@@ -104,7 +118,9 @@ where
 {
     // Rule 1: reject any query parameters (especially repo/scope selectors).
     if req.uri().query().is_some_and(|q| !q.is_empty()) {
-        broker.record_bad_request("caller_query_params_rejected");
+        broker
+            .record_bad_request("caller_query_params_rejected")
+            .await;
         return error_response(
             StatusCode::BAD_REQUEST,
             "query parameters are not accepted; repository comes from the OIDC token only",
@@ -112,7 +128,7 @@ where
     }
 
     let Some(jwt) = bearer_token(req.headers()) else {
-        broker.record_bad_request("missing_bearer_token");
+        broker.record_bad_request("missing_bearer_token").await;
         return error_response(
             StatusCode::UNAUTHORIZED,
             "missing or malformed Authorization: Bearer token",
@@ -124,7 +140,7 @@ where
         .collect()
         .await
     else {
-        broker.record_bad_request("body_too_large");
+        broker.record_bad_request("body_too_large").await;
         return error_response(StatusCode::BAD_REQUEST, "request body exceeds limit");
     };
     let body_bytes = collected.to_bytes();
@@ -134,7 +150,7 @@ where
     } else if let Ok(parsed) = serde_json::from_slice(&body_bytes) {
         parsed
     } else {
-        broker.record_bad_request("invalid_request_body");
+        broker.record_bad_request("invalid_request_body").await;
         return error_response(
             StatusCode::BAD_REQUEST,
             "invalid request body; only optional {\"read_only\": bool} is accepted",

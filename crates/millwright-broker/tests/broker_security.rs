@@ -7,22 +7,31 @@
 )]
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use aws_lc_rs::encoding::{AsDer as _, Pkcs8V1Der};
 use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::rsa::{KeyPair, KeySize};
-use aws_lc_rs::signature::{KeyPair as _, RSA_PKCS1_SHA256};
+use aws_lc_rs::rsa::{KeyPair, KeySize, PublicKeyComponents};
+use aws_lc_rs::signature::{KeyPair as _, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256};
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use millwright_broker::audit::{AuditEvent, AuditOutcome, AuditSink};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use bytes::Bytes;
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt as _, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use millwright_broker::audit::{AuditEvent, AuditOutcome, AuditSink, VercelBlobAuditSink};
 use millwright_broker::github::{
     GitHubApi, GitHubApiError, InstallationMeta, MintedToken, RepositoryMeta,
 };
 use millwright_broker::oidc::{DEFAULT_OIDC_ISSUER, Jwk, JwkSet, JwksProvider, OidcError};
 use millwright_broker::server::serve;
-use millwright_broker::signer::{AppSigner, SignerError};
+use millwright_broker::signer::{AppSigner, PemSigner, SignerError};
 use millwright_broker::{Broker, BrokerConfig, BrokerError, TokenRequest};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -175,8 +184,9 @@ impl GitHubApi for FakeGitHub {
 struct MemoryAudit(Arc<Mutex<Vec<AuditEvent>>>);
 
 impl AuditSink for MemoryAudit {
-    fn record(&self, event: &AuditEvent) {
+    fn record(&self, event: &AuditEvent) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         self.0.lock().unwrap().push(event.clone());
+        Box::pin(async {})
     }
 }
 
@@ -593,4 +603,207 @@ async fn http_server_rejects_caller_supplied_repo_params_and_serves_healthz() {
 
     let _ = tx.send(());
     let _ = server.await;
+}
+
+struct CapturedBlobPut {
+    method: String,
+    uri: String,
+    auth: Option<String>,
+    api_version: Option<String>,
+    access: Option<String>,
+    add_random_suffix: Option<String>,
+    allow_overwrite: Option<String>,
+    content_type: Option<String>,
+    body: String,
+}
+
+async fn spawn_mock_blob_server(
+    captured: Arc<Mutex<Vec<CapturedBlobPut>>>,
+) -> (
+    std::net::SocketAddr,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+
+    let server = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut rx => break,
+                accepted = listener.accept() => {
+                    let Ok((stream, _)) = accepted else { break };
+                    let captured = Arc::clone(&captured);
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let svc = service_fn(move |req: Request<Incoming>| {
+                            let captured = Arc::clone(&captured);
+                            async move {
+                                let header = |name: &str| {
+                                    req.headers()
+                                        .get(name)
+                                        .and_then(|v| v.to_str().ok())
+                                        .map(ToOwned::to_owned)
+                                };
+                                let method = req.method().as_str().to_owned();
+                                let uri = req.uri().to_string();
+                                let auth = header("authorization");
+                                let api_version = header("x-api-version");
+                                let access = header("x-vercel-blob-access");
+                                let add_random_suffix = header("x-add-random-suffix");
+                                let allow_overwrite = header("x-allow-overwrite");
+                                let content_type = header("x-content-type");
+                                let body_bytes =
+                                    req.into_body().collect().await.unwrap().to_bytes();
+                                let body = String::from_utf8(body_bytes.to_vec()).unwrap();
+                                captured.lock().unwrap().push(CapturedBlobPut {
+                                    method,
+                                    uri,
+                                    auth,
+                                    api_version,
+                                    access,
+                                    add_random_suffix,
+                                    allow_overwrite,
+                                    content_type,
+                                    body,
+                                });
+                                let resp = Response::builder()
+                                    .status(StatusCode::OK)
+                                    .body(Full::new(Bytes::from_static(b"{\"url\":\"ok\"}")))
+                                    .unwrap();
+                                Ok::<_, Infallible>(resp)
+                            }
+                        });
+                        let _ = http1::Builder::new().serve_connection(io, svc).await;
+                    });
+                }
+            }
+        }
+    });
+
+    (addr, tx, server)
+}
+
+#[tokio::test]
+async fn vercel_blob_audit_sink_writes_append_only_private_record_without_secrets() {
+    let key = TestRsaKey::generate("key-1");
+    let captured: Arc<Mutex<Vec<CapturedBlobPut>>> = Arc::new(Mutex::new(Vec::new()));
+    let (addr, tx, server) = spawn_mock_blob_server(Arc::clone(&captured)).await;
+
+    let blob_token = "mw-test-blob-rw-token";
+    let sink = VercelBlobAuditSink::new(
+        &format!("http://{addr}"),
+        Zeroizing::new(blob_token.to_owned()),
+        reqwest::Client::new(),
+    );
+    assert!(format!("{sink:?}").contains("[redacted]"));
+    assert!(!format!("{sink:?}").contains(blob_token));
+
+    let broker = Broker::new(
+        BrokerConfig::new(12345, AUDIENCE.to_owned()),
+        StaticJwks(JwkSet {
+            keys: vec![key.jwk.clone()],
+        }),
+        FakeSigner,
+        FakeGitHub::standard(),
+        sink,
+    );
+
+    let jwt = key.sign_jwt(&valid_header(), &valid_claims("mw-stage-coder.yml"));
+    broker
+        .exchange_at(&jwt, TokenRequest::default(), NOW)
+        .await
+        .unwrap();
+    broker
+        .exchange_at(&jwt, TokenRequest { read_only: true }, NOW)
+        .await
+        .unwrap();
+
+    let _ = tx.send(());
+    let _ = server.await;
+
+    let requests = captured.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_ne!(
+        requests[0].uri, requests[1].uri,
+        "each mint must write a distinct append-only object"
+    );
+
+    for req in requests.iter() {
+        assert_eq!(req.method, "PUT");
+        assert!(
+            req.uri
+                .starts_with("/?pathname=audit%2F2027%2F01%2F15%2F1800000000-"),
+            "unexpected audit pathname URI: {}",
+            req.uri
+        );
+        assert!(
+            std::path::Path::new(&req.uri)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        );
+        assert_eq!(req.auth.as_deref(), Some("Bearer mw-test-blob-rw-token"));
+        assert_eq!(req.api_version.as_deref(), Some("13"));
+        assert_eq!(req.access.as_deref(), Some("private"));
+        assert_eq!(req.add_random_suffix.as_deref(), Some("0"));
+        assert_eq!(req.allow_overwrite.as_deref(), Some("0"));
+        assert_eq!(req.content_type.as_deref(), Some("application/json"));
+
+        assert!(!req.body.contains(MINTED_SECRET));
+        assert!(!req.body.contains(&jwt));
+        assert!(!req.body.contains(blob_token));
+
+        let parsed: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(parsed["event"], "token_mint");
+        assert_eq!(parsed["outcome"], "granted");
+        assert_eq!(parsed["repository_id"], REPO_ID);
+        assert_eq!(parsed["repository_owner_id"], OWNER_ID);
+        assert_eq!(parsed["installation_id"], INSTALL_ID);
+        assert_eq!(parsed["run_id"], "123456789");
+    }
+}
+
+#[tokio::test]
+async fn pem_signer_signs_rs256_jwt_from_multiline_and_escaped_env_pem_and_redacts_debug() {
+    let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
+    let pkcs8_der: Pkcs8V1Der<'_> = pair.as_der().unwrap();
+    let pem = format!(
+        "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+        STANDARD.encode(pkcs8_der.as_ref())
+    );
+    let escaped_pem = pem.replace('\n', "\\n");
+
+    for raw in [&pem, &escaped_pem] {
+        let signer = PemSigner::from_pem(raw).unwrap();
+        let debug = format!("{signer:?}");
+        assert!(debug.contains("[redacted]"));
+        assert!(!debug.contains("BEGIN PRIVATE KEY"));
+
+        let app_jwt = signer.sign_app_jwt(98765, NOW).await.unwrap();
+        let parts: Vec<&str> = app_jwt.split('.').collect();
+        assert_eq!(parts.len(), 3);
+
+        let signing_input = format!("{}.{}", parts[0], parts[1]);
+        let sig = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        let public = pair.public_key();
+        let verifier = PublicKeyComponents {
+            n: public.modulus().big_endian_without_leading_zero().to_vec(),
+            e: public.exponent().big_endian_without_leading_zero().to_vec(),
+        };
+        verifier
+            .verify(&RSA_PKCS1_2048_8192_SHA256, signing_input.as_bytes(), &sig)
+            .unwrap();
+
+        let claims: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "98765");
+        assert_eq!(claims["iat"], NOW - 60);
+        assert_eq!(claims["exp"], NOW + 540);
+    }
+
+    assert!(matches!(
+        PemSigner::from_pem("not a pem"),
+        Err(SignerError::InvalidKey)
+    ));
 }
