@@ -23,7 +23,8 @@ Options:
           What runs the factory's jobs
 
           Possible values:
-          - github-actions: GitHub Actions
+          - github-actions:     GitHub Actions workflows
+          - cursor-automations: Direct Cursor / Grok Build Automations (zero workflows, zero broker)
 
       --agent <AGENT>
           Agent provider to use. Repeatable
@@ -1085,7 +1086,7 @@ Manage local credentials
 Usage: fact auth [OPTIONS] <COMMAND>
 
 Commands:
-  login   Sign in with the device flow
+  login   Sign in with the device or PKCE browser flow
   status  Show who is signed in
   logout  Remove the stored credential
   help    Print this message or the help of the given subcommand(s)
@@ -1143,13 +1144,15 @@ Global options:
 
 Examples:
   fact auth login github
+  fact auth login cursor
   fact auth status github
+  fact auth status cursor
 
 ```
 
 ```console
 $ fact auth login --help
-Sign in with the device flow
+Sign in with the device or PKCE browser flow
 
 Usage: fact auth login [OPTIONS] <SYSTEM>
 
@@ -1159,8 +1162,12 @@ Arguments:
 
           Possible values:
           - github: GitHub
+          - cursor: Cursor / Grok Build
 
 Options:
+      --no-browser
+          Do not open the system browser; print the sign-in URL only
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -1228,6 +1235,7 @@ Arguments:
 
           Possible values:
           - github: GitHub
+          - cursor: Cursor / Grok Build
 
 Options:
   -h, --help
@@ -1298,6 +1306,7 @@ Arguments:
 
           Possible values:
           - github: GitHub
+          - cursor: Cursor / Grok Build
 
 Options:
   -h, --help

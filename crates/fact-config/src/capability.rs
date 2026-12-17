@@ -318,7 +318,13 @@ pub fn needs(
         return findings;
     }
 
-    if output_entry(agent, "open-pr").is_none() {
+    let cursor_automations = factory.is_some_and(|file| {
+        matches!(
+            crate::plan::text_in(&file.entries, &["events", "provider"]).as_deref(),
+            Some("cursor-automations" | "cursor")
+        )
+    });
+    if !cursor_automations && output_entry(agent, "open-pr").is_none() {
         let range = agent
             .entries
             .iter()

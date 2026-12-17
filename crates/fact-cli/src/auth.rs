@@ -10,6 +10,11 @@ use fact_adapters::auth::{
     SystemBrowser, SystemEnv, SystemGhCli, TokenSource, TokenStore, github_client_id,
     logout_github, poll_device_flow, resolve_github_token, start_device_flow,
 };
+use fact_adapters::cursor::auth::{
+    self as cursor_auth, CursorCredentialStore, CursorTokenSource, DEFAULT_CURSOR_API_URL,
+    DEFAULT_CURSOR_WEB_URL, DEFAULT_POLL_INTERVAL, DEFAULT_POLL_TIMEOUT, FileCredentialStore,
+    PkceChallenge,
+};
 use fact_adapters::github::{AuthIdentity, DEFAULT_GITHUB_API_URL, GitHubClient, RateLimit};
 use fact_adapters::http::{
     Clock, ClockJitter, HttpTransport, Jitter, ReqwestTransport, Sleeper, SystemClock,
@@ -30,6 +35,7 @@ const OFFLINE: u8 = 7;
 pub(crate) struct AuthDeps {
     pub(crate) env: Arc<dyn EnvLookup>,
     pub(crate) store: Arc<dyn TokenStore>,
+    pub(crate) cursor_store: Arc<dyn CursorCredentialStore>,
     pub(crate) gh: Arc<dyn GhCli>,
     pub(crate) browser: Arc<dyn BrowserOpener>,
     pub(crate) transport: Option<Arc<dyn HttpTransport>>,
@@ -38,13 +44,19 @@ pub(crate) struct AuthDeps {
     pub(crate) jitter: Arc<dyn Jitter>,
     pub(crate) api_base_url: String,
     pub(crate) web_base_url: String,
+    pub(crate) cursor_api_base_url: String,
+    pub(crate) cursor_web_base_url: String,
 }
 
 impl AuthDeps {
     pub(crate) fn live() -> Self {
+        let env = SystemEnv;
+        let cursor_path = FileCredentialStore::default_path(&env)
+            .unwrap_or_else(|| std::path::PathBuf::from("cursor-auth.json"));
         Self {
             env: Arc::new(SystemEnv),
             store: Arc::new(KeyringTokenStore),
+            cursor_store: Arc::new(FileCredentialStore::new(cursor_path)),
             gh: Arc::new(SystemGhCli),
             browser: Arc::new(SystemBrowser),
             transport: None,
@@ -53,6 +65,8 @@ impl AuthDeps {
             jitter: Arc::new(ClockJitter),
             api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
             web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+            cursor_api_base_url: DEFAULT_CURSOR_API_URL.to_owned(),
+            cursor_web_base_url: DEFAULT_CURSOR_WEB_URL.to_owned(),
         }
     }
 
@@ -139,6 +153,23 @@ pub(crate) fn run<O: Write, E: Write>(
     run_with_deps(command, global, &AuthDeps::live(), output)
 }
 
+/// Dispatch `fact login` (Cursor / Grok Build native PKCE browser-poll login).
+pub(crate) fn run_login_cursor<O: Write, E: Write>(
+    no_browser: bool,
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    run_cursor_login(no_browser, global, &AuthDeps::live(), output)
+}
+
+/// Dispatch `fact logout` (Cursor / Grok Build local credential removal).
+pub(crate) fn run_logout_cursor<O: Write, E: Write>(
+    global: &GlobalArgs,
+    output: &mut Output<O, E>,
+) -> u8 {
+    run_cursor_logout(global, &AuthDeps::live(), output)
+}
+
 pub(crate) fn run_with_deps<O: Write, E: Write>(
     command: &AuthCommand,
     global: &GlobalArgs,
@@ -148,13 +179,248 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     match command {
         AuthCommand::Login(args) => match args.system {
             AuthSystem::Github => run_login(global, deps, output),
+            AuthSystem::Cursor => run_cursor_login(args.no_browser, global, deps, output),
         },
         AuthCommand::Status(args) => match args.system {
             AuthSystem::Github => run_status(global, deps, output),
+            AuthSystem::Cursor => run_cursor_status(global, deps, output),
         },
         AuthCommand::Logout(args) => match args.system {
             AuthSystem::Github => run_logout(global, deps, output),
+            AuthSystem::Cursor => run_cursor_logout(global, deps, output),
         },
+    }
+}
+
+/// Run the interactive PKCE browser-poll flow against Cursor / Grok Build and persist the
+/// credentials into `deps.cursor_store`. Returns the active access token on success.
+pub(crate) fn authenticate_cursor<O: Write, E: Write>(
+    no_browser: bool,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> Result<fact_adapters::secret::SecretString, (Box<Diagnostic>, u8)> {
+    if global.offline {
+        return Err((
+            Box::new(
+                Diagnostic::new(&codes::MW0707, "`fact login` requires network access")
+                    .help("re-run without `--offline` to sign in to Cursor / Grok Build"),
+            ),
+            OFFLINE,
+        ));
+    }
+
+    let transport = deps.http_transport().map_err(|diag| (diag, RUNTIME))?;
+    let pkce = PkceChallenge::generate().map_err(|err| (Box::new(err.to_diagnostic()), RUNTIME))?;
+    let url = pkce.login_url(&deps.cursor_web_base_url);
+
+    output.hint(&format!("Open this URL to sign in: {url}"));
+    if cursor_auth::should_open_browser(no_browser, deps.env.as_ref())
+        && let Err(err) = deps.browser.open(&url)
+    {
+        output.hint(&format!(
+            "Could not open browser automatically ({err}); open the URL above manually."
+        ));
+    }
+    output.hint("Waiting for browser sign-in to complete...");
+
+    let creds = match block_on(cursor_auth::poll_login(
+        transport.as_ref(),
+        deps.clock.as_ref(),
+        deps.sleeper.as_ref(),
+        &deps.cursor_api_base_url,
+        &pkce,
+        DEFAULT_POLL_INTERVAL,
+        DEFAULT_POLL_TIMEOUT,
+    )) {
+        Ok(Ok(creds)) => creds,
+        Ok(Err(err)) => return Err((Box::new(err.to_diagnostic()), AUTH_ERROR)),
+        Err(err) => {
+            return Err((
+                Box::new(
+                    Diagnostic::new(&codes::MW0003, "could not start async runtime")
+                        .note(err.to_string()),
+                ),
+                RUNTIME,
+            ));
+        }
+    };
+
+    if let Err(err) = deps.cursor_store.save(&creds) {
+        return Err((Box::new(err.to_diagnostic()), RUNTIME));
+    }
+
+    Ok(creds.access_token)
+}
+
+fn run_cursor_login<O: Write, E: Write>(
+    no_browser: bool,
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
+    match authenticate_cursor(no_browser, global, deps, output) {
+        Ok(_) => {
+            if global.json {
+                let doc = AuthLoginDocument {
+                    schema: "fact.auth.login/v1",
+                    fact_version: env!("CARGO_PKG_VERSION"),
+                    system: "cursor",
+                    stored_in: Some(CursorTokenSource::ConfigFile.json_name()),
+                    scopes: Vec::new(),
+                    token: Some(RedactedTokenMarker { redacted: true }),
+                    diagnostics: Vec::new(),
+                };
+                emit_json(&doc, 0, output)
+            } else {
+                output.result(&format!(
+                    "Signed in to Cursor / Grok Build (credentials stored in {}).",
+                    deps.cursor_store.location()
+                ));
+                0
+            }
+        }
+        Err((diag, code)) => {
+            if global.json {
+                let doc = AuthLoginDocument {
+                    schema: "fact.auth.login/v1",
+                    fact_version: env!("CARGO_PKG_VERSION"),
+                    system: "cursor",
+                    stored_in: None,
+                    scopes: Vec::new(),
+                    token: None,
+                    diagnostics: vec![json(diag.as_ref())],
+                };
+                emit_json(&doc, code, output)
+            } else {
+                output.diagnostic(&diag);
+                code
+            }
+        }
+    }
+}
+
+fn run_cursor_status<O: Write, E: Write>(
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let source = if deps
+        .env
+        .var(cursor_auth::CURSOR_API_KEY_ENV)
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        Some(CursorTokenSource::EnvApiKey)
+    } else if matches!(deps.cursor_store.load(), Ok(Some(_))) {
+        Some(CursorTokenSource::ConfigFile)
+    } else {
+        None
+    };
+
+    let Some(source) = source else {
+        let diag = cursor_auth::CursorAuthError::Missing.to_diagnostic();
+        if global.json {
+            let doc = AuthStatusDocument {
+                schema: "fact.auth.status/v1",
+                fact_version: env!("CARGO_PKG_VERSION"),
+                system: "cursor",
+                authenticated: false,
+                source: None,
+                account: None,
+                name: None,
+                scopes: Vec::new(),
+                token: None,
+                rate_limit: None,
+                diagnostics: vec![json(&diag)],
+            };
+            return emit_json(&doc, AUTH_ERROR, output);
+        }
+        output.diagnostic(&diag);
+        return AUTH_ERROR;
+    };
+
+    if global.json {
+        let doc = AuthStatusDocument {
+            schema: "fact.auth.status/v1",
+            fact_version: env!("CARGO_PKG_VERSION"),
+            system: "cursor",
+            authenticated: true,
+            source: Some(source.json_name()),
+            account: None,
+            name: None,
+            scopes: Vec::new(),
+            token: Some(RedactedTokenMarker { redacted: true }),
+            rate_limit: None,
+            diagnostics: Vec::new(),
+        };
+        emit_json(&doc, 0, output)
+    } else {
+        output.result(&format!(
+            "Cursor / Grok Build: signed in via {}",
+            source.label()
+        ));
+        0
+    }
+}
+
+fn run_cursor_logout<O: Write, E: Write>(
+    global: &GlobalArgs,
+    deps: &AuthDeps,
+    output: &mut Output<O, E>,
+) -> u8 {
+    let removed = match deps.cursor_store.delete() {
+        Ok(removed) => removed,
+        Err(err) => {
+            let diag = err.to_diagnostic();
+            if global.json {
+                let doc = AuthLogoutDocument {
+                    schema: "fact.auth.logout/v1",
+                    fact_version: env!("CARGO_PKG_VERSION"),
+                    system: "cursor",
+                    removed_from_keychain: false,
+                    remaining_source: None,
+                    revoke_url: DEFAULT_CURSOR_WEB_URL,
+                    diagnostics: vec![json(&diag)],
+                };
+                return emit_json(&doc, RUNTIME, output);
+            }
+            output.diagnostic(&diag);
+            return RUNTIME;
+        }
+    };
+
+    let remaining = deps
+        .env
+        .var(cursor_auth::CURSOR_API_KEY_ENV)
+        .filter(|v| !v.trim().is_empty())
+        .map(|_| CursorTokenSource::EnvApiKey.json_name());
+
+    if global.json {
+        let doc = AuthLogoutDocument {
+            schema: "fact.auth.logout/v1",
+            fact_version: env!("CARGO_PKG_VERSION"),
+            system: "cursor",
+            removed_from_keychain: removed,
+            remaining_source: remaining,
+            revoke_url: DEFAULT_CURSOR_WEB_URL,
+            diagnostics: Vec::new(),
+        };
+        emit_json(&doc, 0, output)
+    } else {
+        if removed {
+            output.result(&format!(
+                "Removed Cursor / Grok Build credentials from {}.",
+                deps.cursor_store.location()
+            ));
+        } else {
+            output.result("No stored Cursor / Grok Build credentials found.");
+        }
+        if let Some(src) = remaining {
+            output.hint(&format!(
+                "Note: `{src}` is still set in the environment and will continue to authenticate `fact`."
+            ));
+        }
+        0
     }
 }
 
@@ -640,6 +906,7 @@ mod tests {
         let deps = AuthDeps {
             env: Arc::new(env),
             store,
+            cursor_store: Arc::new(cursor_auth::MemoryCredentialStore::default()),
             gh: Arc::new(TestGh(None)),
             browser: browser.clone(),
             transport: replay.map(|r| Arc::new(r) as Arc<dyn HttpTransport>),
@@ -648,6 +915,8 @@ mod tests {
             jitter: Arc::new(ZeroJitter),
             api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
             web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+            cursor_api_base_url: DEFAULT_CURSOR_API_URL.to_owned(),
+            cursor_web_base_url: DEFAULT_CURSOR_WEB_URL.to_owned(),
         };
         (deps, browser, clock)
     }
@@ -885,5 +1154,148 @@ mod tests {
         assert_eq!(parsed["source"], "gh_token");
         assert_eq!(parsed["account"], "octocat");
         assert_eq!(parsed["token"]["redacted"], true);
+    }
+
+    #[test]
+    fn cursor_pkce_login_polls_404_then_200_saves_credentials_and_opens_browser() {
+        use fact_adapters::http::{BoxFuture, HttpRequest, HttpResponse, TransportError};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Debug, Default)]
+        struct PollTransport {
+            calls: AtomicUsize,
+        }
+
+        impl HttpTransport for PollTransport {
+            fn send(
+                &self,
+                request: HttpRequest,
+            ) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    assert!(request.url.contains("/auth/poll?uuid="), "poll path");
+                    assert!(request.url.contains("&verifier="), "poll verifier param");
+                    if n == 0 {
+                        Ok(HttpResponse {
+                            status: 404,
+                            headers: BTreeMap::new(),
+                            body: r#"{"error":"pending"}"#.to_owned(),
+                        })
+                    } else {
+                        Ok(HttpResponse {
+                            status: 200,
+                            headers: BTreeMap::new(),
+                            body: format!(
+                                r#"{{"accessToken":"{}","refreshToken":"ref_FAKE_001"}}"#,
+                                crate::testing::fake_cursor_access_token()
+                            ),
+                        })
+                    }
+                })
+            }
+        }
+
+        let transport = Arc::new(PollTransport::default());
+        let cursor_store = Arc::new(cursor_auth::MemoryCredentialStore::default());
+        let browser = Arc::new(TestBrowser::default());
+        let clock = Arc::new(SyncClock::new(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+        ));
+        let deps = AuthDeps {
+            env: Arc::new(TestEnv::default()),
+            store: Arc::new(TestStore::default()),
+            cursor_store: cursor_store.clone(),
+            gh: Arc::new(TestGh(None)),
+            browser: browser.clone(),
+            transport: Some(transport.clone()),
+            clock: clock.clone(),
+            sleeper: clock,
+            jitter: Arc::new(ZeroJitter),
+            api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
+            web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+            cursor_api_base_url: DEFAULT_CURSOR_API_URL.to_owned(),
+            cursor_web_base_url: DEFAULT_CURSOR_WEB_URL.to_owned(),
+        };
+
+        let (code, out, err) = run_cli(&["fact", "auth", "login", "cursor"], &deps);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("Signed in to Cursor / Grok Build"), "{out}");
+        assert!(
+            err.contains("https://cursor.com/loginDeepControl?challenge="),
+            "{err}"
+        );
+        assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(browser.0.lock().unwrap().len(), 1);
+        assert!(cursor_store.load().unwrap().is_some());
+
+        // Status reports signed in via local config file.
+        let (code, out, _) = run_cli(&["fact", "--json", "auth", "status", "cursor"], &deps);
+        assert_eq!(code, 0);
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["authenticated"], true);
+        assert_eq!(doc["system"], "cursor");
+        assert_eq!(doc["source"], "config_file");
+
+        // Logout removes credentials.
+        let (code, out, _) = run_cli(&["fact", "auth", "logout", "cursor"], &deps);
+        assert_eq!(code, 0);
+        assert!(
+            out.contains("Removed Cursor / Grok Build credentials"),
+            "{out}"
+        );
+        assert!(cursor_store.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn cursor_login_no_browser_prints_url_without_opening_browser() {
+        use fact_adapters::http::{BoxFuture, HttpRequest, HttpResponse, TransportError};
+
+        #[derive(Debug)]
+        struct ImmediateOk;
+        impl HttpTransport for ImmediateOk {
+            fn send(
+                &self,
+                _request: HttpRequest,
+            ) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+                Box::pin(async {
+                    Ok(HttpResponse {
+                        status: 200,
+                        headers: BTreeMap::new(),
+                        body: format!(
+                            r#"{{"accessToken":"{}","refreshToken":"ref_FAKE_002"}}"#,
+                            crate::testing::fake_cursor_access_token()
+                        ),
+                    })
+                })
+            }
+        }
+
+        let browser = Arc::new(TestBrowser::default());
+        let clock = Arc::new(SyncClock::new(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+        ));
+        let deps = AuthDeps {
+            env: Arc::new(TestEnv::default()),
+            store: Arc::new(TestStore::default()),
+            cursor_store: Arc::new(cursor_auth::MemoryCredentialStore::default()),
+            gh: Arc::new(TestGh(None)),
+            browser: browser.clone(),
+            transport: Some(Arc::new(ImmediateOk)),
+            clock: clock.clone(),
+            sleeper: clock,
+            jitter: Arc::new(ZeroJitter),
+            api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
+            web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+            cursor_api_base_url: DEFAULT_CURSOR_API_URL.to_owned(),
+            cursor_web_base_url: DEFAULT_CURSOR_WEB_URL.to_owned(),
+        };
+
+        let (code, _, err) = run_cli(&["fact", "auth", "login", "cursor", "--no-browser"], &deps);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            err.contains("https://cursor.com/loginDeepControl?challenge="),
+            "{err}"
+        );
+        assert_eq!(browser.0.lock().unwrap().len(), 0);
     }
 }

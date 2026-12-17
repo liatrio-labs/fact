@@ -19,6 +19,7 @@ path = "src/main.rs"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
+base64 = "0.23"
 insta = "1.49.0"
 fact-testkit = { path = "../fact-testkit" }
 predicates = "3.1.4"

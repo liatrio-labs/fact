@@ -1,0 +1,874 @@
+//! Direct Grok Build / Cursor `AutomationsService` Connect Unary JSON RPC client.
+//!
+//! Wire schema matches `aiserver.v1.AutomationsService` from
+//! `cursor/terraform-provider-cursor` v0.8.0 (Apache-2.0):
+//! - `POST /aiserver.v1.AutomationsService/CreateAutomation`
+//! - `POST /aiserver.v1.AutomationsService/GetAutomation`
+//! - `POST /aiserver.v1.AutomationsService/UpdateAutomation`
+//! - `POST /aiserver.v1.AutomationsService/DeleteAutomation`
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use super::auth::DEFAULT_CURSOR_API_URL;
+use super::automation::prompt_digest;
+use crate::http::{HttpRequest, HttpTransport, Method, TransportError};
+use crate::plan::Address;
+use crate::secret::{SecretString, scrub_secrets};
+
+/// Resource kind for Cursor automations in `fact` plans and inventory.
+pub const AUTOMATION_KIND: &str = "automation";
+
+/// Scope for team-owned automations running as the team service account.
+pub const AUTOMATION_SCOPE_TEAM: &str = "AUTOMATION_SCOPE_TEAM";
+
+const CREATE_PROCEDURE: &str = "/aiserver.v1.AutomationsService/CreateAutomation";
+const GET_PROCEDURE: &str = "/aiserver.v1.AutomationsService/GetAutomation";
+const UPDATE_PROCEDURE: &str = "/aiserver.v1.AutomationsService/UpdateAutomation";
+const DELETE_PROCEDURE: &str = "/aiserver.v1.AutomationsService/DeleteAutomation";
+
+/// Resource address for one stage's Cursor automation: `cursor.automation.<stage>`.
+#[must_use]
+pub fn automation_address(stage: &str) -> Address {
+    Address::new(super::ADAPTER, AUTOMATION_KIND, stage)
+}
+
+/// A Connect RPC error from `AutomationsService`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("Cursor AutomationsService {status} ({code}): {message}")]
+pub struct ConnectError {
+    /// HTTP status code, or `0` on transport failure.
+    pub status: u16,
+    /// Connect error code (for example `not_found`, `unauthenticated`, `permission_denied`).
+    pub code: String,
+    /// Redacted error message.
+    pub message: String,
+}
+
+impl ConnectError {
+    /// Returns `true` when the remote automation does not exist.
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        self.status == 404 || self.code == "not_found"
+    }
+
+    /// Returns `true` when the bearer token was rejected or expired.
+    #[must_use]
+    pub fn is_unauthenticated(&self) -> bool {
+        self.status == 401 || self.code == "unauthenticated"
+    }
+}
+
+/// Empty JSON object `{}` used for protobuf messages with no fields (such as `GitPrAction`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmptyObject {}
+
+/// Unified GitHub label trigger for issues and pull requests (`aiserver.v1.GitLabelEvent`).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "matches upstream aiserver.v1.GitLabelEvent protobuf wire schema"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLabelEvent {
+    /// Target repositories as `owner/name`.
+    #[serde(default)]
+    pub repos: Vec<String>,
+    /// Label name that triggers the automation (case-insensitive on the server).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label_name: String,
+    /// Fire when the label is added.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_added: bool,
+    /// Fire when the label is removed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_removed: bool,
+    /// Watch pull request label events.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pull_requests: bool,
+    /// Watch issue label events.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub issues: bool,
+}
+
+/// Git trigger wrapper (`aiserver.v1.GitTrigger`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitTrigger {
+    /// Issue/PR label change event (`oneof event` -> `label`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<GitLabelEvent>,
+    /// Optional allowlist of git usernames permitted to trigger.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_allowlist: Vec<String>,
+}
+
+/// Automation trigger (`aiserver.v1.Trigger`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trigger {
+    /// Git trigger (`oneof trigger` -> `git`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitTrigger>,
+}
+
+/// Action enabling pull request comments and reviews (`aiserver.v1.PrCommentAction`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrCommentAction {
+    /// Allow inline review comments.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_inline_comments: bool,
+    /// Allow resolving stale review threads.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolve_stale_threads: bool,
+    /// Allow approving pull requests.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_approve: bool,
+}
+
+/// Automation action (`aiserver.v1.Action`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Action {
+    /// Allow creating a pull request (`oneof action` -> `gitPr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_pr: Option<EmptyObject>,
+    /// Allow commenting/reviewing on a pull request (`oneof action` -> `prComment`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_comment: Option<PrCommentAction>,
+}
+
+impl Action {
+    /// Action enabling pull request creation.
+    #[must_use]
+    pub const fn git_pr() -> Self {
+        Self {
+            git_pr: Some(EmptyObject {}),
+            pr_comment: None,
+        }
+    }
+
+    /// Action enabling pull request comments/reviews.
+    #[must_use]
+    pub const fn pr_comment(allow_inline_comments: bool, allow_approve: bool) -> Self {
+        Self {
+            git_pr: None,
+            pr_comment: Some(PrCommentAction {
+                allow_inline_comments,
+                resolve_stale_threads: false,
+                allow_approve,
+            }),
+        }
+    }
+}
+
+/// Agent prompt entry (`aiserver.v1.Prompt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    /// Prompt text passed to the cloud agent.
+    #[serde(default)]
+    pub prompt: String,
+}
+
+/// Automation workflow definition (`aiserver.v1.Workflow`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workflow {
+    /// Triggers that start this automation.
+    #[serde(default)]
+    pub triggers: Vec<Trigger>,
+    /// Built-in actions available to the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<Action>,
+    /// Prompts executed by the agent.
+    #[serde(default)]
+    pub prompts: Vec<Prompt>,
+    /// Optional model slug.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Request payload for `CreateAutomation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateAutomationRequest {
+    /// Display name of the automation.
+    pub name: String,
+    /// Workflow definition (triggers, actions, prompts, model).
+    pub workflow: Workflow,
+    /// Optional description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Visibility/execution scope (`AUTOMATION_SCOPE_TEAM`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Whether the automation is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// Request payload for `GetAutomation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetAutomationRequest {
+    /// Automation UUID.
+    pub automation_id: String,
+}
+
+/// Request payload for `UpdateAutomation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAutomationRequest {
+    /// Automation UUID to update.
+    pub automation_id: String,
+    /// Updated name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Updated workflow definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<Workflow>,
+    /// Updated enabled flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Updated description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Updated scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+/// Request payload for `DeleteAutomation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteAutomationRequest {
+    /// Automation UUID to delete.
+    pub automation_id: String,
+}
+
+/// Remote automation resource (`aiserver.v1.Automation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Automation {
+    /// Unique automation UUID.
+    #[serde(default)]
+    pub automation_id: String,
+    /// Display name.
+    #[serde(default)]
+    pub name: String,
+    /// Whether the automation is enabled.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Workflow definition.
+    #[serde(default)]
+    pub workflow: Option<Workflow>,
+    /// Optional description.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Scope string (for example `AUTOMATION_SCOPE_TEAM`).
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutomationWithOwner {
+    workflow: Option<Automation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateAutomationResponse {
+    workflow: Option<AutomationWithOwner>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateAutomationResponse {
+    workflow: Option<AutomationWithOwner>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetAutomationResponse {
+    workflow: Option<AutomationWithOwner>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConnectErrorBody {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    message: String,
+}
+
+/// Desired specification of one stage's Grok Build automation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationSpec {
+    /// Stage id (for example `coder`, `planner`).
+    pub stage: String,
+    /// Display name (`fact <factory> <stage>`).
+    pub name: String,
+    /// Stage description.
+    pub description: String,
+    /// Target repository (`owner/name`).
+    pub repo: String,
+    /// GitHub issue label whose addition triggers this automation.
+    pub trigger_label: String,
+    /// Full prompt text.
+    pub prompt: String,
+    /// Optional model slug (`None` for default / `inherit`).
+    pub model: Option<String>,
+    /// Whether the stage declares `open-pr`.
+    pub allow_git_pr: bool,
+    /// Whether the stage declares `review`.
+    pub allow_pr_comment: bool,
+}
+
+impl AutomationSpec {
+    /// Build the Connect `Workflow` message for this stage.
+    #[must_use]
+    pub fn to_workflow(&self) -> Workflow {
+        let mut actions = Vec::new();
+        if self.allow_git_pr {
+            actions.push(Action::git_pr());
+        }
+        if self.allow_pr_comment {
+            actions.push(Action::pr_comment(true, false));
+        }
+        Workflow {
+            triggers: vec![Trigger {
+                git: Some(GitTrigger {
+                    label: Some(GitLabelEvent {
+                        repos: vec![self.repo.clone()],
+                        label_name: self.trigger_label.clone(),
+                        on_added: true,
+                        on_removed: false,
+                        pull_requests: false,
+                        issues: true,
+                    }),
+                    user_allowlist: Vec::new(),
+                }),
+            }],
+            actions,
+            prompts: vec![Prompt {
+                prompt: self.prompt.clone(),
+            }],
+            model: self.model.clone(),
+        }
+    }
+
+    /// Build a [`CreateAutomationRequest`] running as `AUTOMATION_SCOPE_TEAM`.
+    #[must_use]
+    pub fn to_create_request(&self) -> CreateAutomationRequest {
+        CreateAutomationRequest {
+            name: self.name.clone(),
+            workflow: self.to_workflow(),
+            description: (!self.description.is_empty()).then(|| self.description.clone()),
+            scope: Some(AUTOMATION_SCOPE_TEAM.to_owned()),
+            enabled: Some(true),
+        }
+    }
+
+    /// Build an [`UpdateAutomationRequest`] for an existing `automation_id`.
+    #[must_use]
+    pub fn to_update_request(&self, automation_id: &str) -> UpdateAutomationRequest {
+        UpdateAutomationRequest {
+            automation_id: automation_id.to_owned(),
+            name: Some(self.name.clone()),
+            workflow: Some(self.to_workflow()),
+            enabled: Some(true),
+            description: (!self.description.is_empty()).then(|| self.description.clone()),
+            scope: Some(AUTOMATION_SCOPE_TEAM.to_owned()),
+        }
+    }
+
+    /// Plan fields used by `fact plan` and `fact apply` for idempotent diffing.
+    #[must_use]
+    pub fn fields(&self) -> BTreeMap<String, String> {
+        let mut fields = BTreeMap::new();
+        fields.insert("name".to_owned(), self.name.clone());
+        fields.insert("scope".to_owned(), AUTOMATION_SCOPE_TEAM.to_owned());
+        fields.insert("enabled".to_owned(), "true".to_owned());
+        fields.insert("repo".to_owned(), self.repo.clone());
+        fields.insert("trigger_label".to_owned(), self.trigger_label.clone());
+        fields.insert("prompt_digest".to_owned(), prompt_digest(&self.prompt));
+        if let Some(model) = &self.model {
+            fields.insert("model".to_owned(), model.clone());
+        }
+        if !self.description.is_empty() {
+            fields.insert("description".to_owned(), self.description.clone());
+        }
+        fields
+    }
+}
+
+/// Extract plan diff fields from a remote [`Automation`] returned by `GetAutomation`.
+#[must_use]
+pub fn remote_fields(automation: &Automation) -> BTreeMap<String, String> {
+    let mut fields = BTreeMap::new();
+    fields.insert("name".to_owned(), automation.name.clone());
+    fields.insert(
+        "scope".to_owned(),
+        automation
+            .scope
+            .clone()
+            .unwrap_or_else(|| AUTOMATION_SCOPE_TEAM.to_owned()),
+    );
+    fields.insert("enabled".to_owned(), automation.enabled.to_string());
+    if let Some(workflow) = &automation.workflow {
+        if let Some(label) = workflow
+            .triggers
+            .iter()
+            .find_map(|trigger| trigger.git.as_ref().and_then(|git| git.label.as_ref()))
+        {
+            if let Some(repo) = label.repos.first() {
+                fields.insert("repo".to_owned(), repo.clone());
+            }
+            fields.insert("trigger_label".to_owned(), label.label_name.clone());
+        }
+        if let Some(prompt) = workflow.prompts.first() {
+            fields.insert("prompt_digest".to_owned(), prompt_digest(&prompt.prompt));
+        }
+        if let Some(model) = workflow
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            fields.insert("model".to_owned(), model.to_owned());
+        }
+    }
+    if let Some(description) = automation
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        fields.insert("description".to_owned(), description.to_owned());
+    }
+    fields
+}
+
+/// Connect Unary JSON client for `aiserver.v1.AutomationsService`.
+#[derive(Clone)]
+pub struct AutomationsClient {
+    base: String,
+    access_token: SecretString,
+    transport: Arc<dyn HttpTransport>,
+}
+
+impl std::fmt::Debug for AutomationsClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AutomationsClient")
+            .field("base", &self.base)
+            .field("access_token", &self.access_token)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AutomationsClient {
+    /// Create a live client targeting [`DEFAULT_CURSOR_API_URL`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError`] if the HTTP client cannot initialize.
+    pub fn new(access_token: SecretString) -> Result<Self, TransportError> {
+        Ok(Self::with_transport(
+            access_token,
+            Arc::new(crate::http::ReqwestTransport::new()?),
+        ))
+    }
+
+    /// Create a client backed by a custom [`HttpTransport`] (for tests and replay).
+    #[must_use]
+    pub fn with_transport(access_token: SecretString, transport: Arc<dyn HttpTransport>) -> Self {
+        Self {
+            base: DEFAULT_CURSOR_API_URL.to_owned(),
+            access_token,
+            transport,
+        }
+    }
+
+    /// Override the base URL (for tests or custom endpoints).
+    #[must_use]
+    pub fn with_base_url(mut self, base: impl Into<String>) -> Self {
+        let base = base.into();
+        base.trim_end_matches('/').clone_into(&mut self.base);
+        self
+    }
+
+    /// Create a new automation via `CreateAutomation`.
+    pub async fn create_automation(
+        &self,
+        request: &CreateAutomationRequest,
+    ) -> Result<Automation, ConnectError> {
+        let response: CreateAutomationResponse = self.call(CREATE_PROCEDURE, request).await?;
+        response
+            .workflow
+            .and_then(|owner| owner.workflow)
+            .ok_or_else(|| ConnectError {
+                status: 200,
+                code: "decode".to_owned(),
+                message: "CreateAutomation response did not contain a workflow".to_owned(),
+            })
+    }
+
+    /// Fetch an existing automation by UUID via `GetAutomation`.
+    ///
+    /// Returns `Ok(None)` when the server reports `not_found` (HTTP 404).
+    pub async fn get_automation(
+        &self,
+        automation_id: &str,
+    ) -> Result<Option<Automation>, ConnectError> {
+        let req = GetAutomationRequest {
+            automation_id: automation_id.to_owned(),
+        };
+        match self
+            .call::<_, GetAutomationResponse>(GET_PROCEDURE, &req)
+            .await
+        {
+            Ok(response) => Ok(response.workflow.and_then(|owner| owner.workflow)),
+            Err(err) if err.is_not_found() => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Update an existing automation via `UpdateAutomation`.
+    pub async fn update_automation(
+        &self,
+        request: &UpdateAutomationRequest,
+    ) -> Result<Automation, ConnectError> {
+        let response: UpdateAutomationResponse = self.call(UPDATE_PROCEDURE, request).await?;
+        response
+            .workflow
+            .and_then(|owner| owner.workflow)
+            .ok_or_else(|| ConnectError {
+                status: 200,
+                code: "decode".to_owned(),
+                message: "UpdateAutomation response did not contain a workflow".to_owned(),
+            })
+    }
+
+    /// Delete an automation by UUID via `DeleteAutomation`.
+    ///
+    /// Treats `not_found` (HTTP 404) as success so deletion is idempotent.
+    pub async fn delete_automation(&self, automation_id: &str) -> Result<(), ConnectError> {
+        let req = DeleteAutomationRequest {
+            automation_id: automation_id.to_owned(),
+        };
+        match self
+            .call::<_, serde_json::Value>(DELETE_PROCEDURE, &req)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(err) if err.is_not_found() => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn call<Req: Serialize, Resp: for<'de> Deserialize<'de>>(
+        &self,
+        procedure: &str,
+        body: &Req,
+    ) -> Result<Resp, ConnectError> {
+        let url = format!("{}{procedure}", self.base);
+        let request = HttpRequest::new(Method::Post, url)
+            .header(
+                "Authorization",
+                format!("Bearer {}", self.access_token.expose()),
+            )
+            .header("Content-Type", "application/json")
+            .header("Connect-Protocol-Version", "1")
+            .header("Accept", "application/json")
+            .header("User-Agent", format!("fact/{}", env!("CARGO_PKG_VERSION")))
+            .json_body(body)
+            .map_err(|err| ConnectError {
+                status: 0,
+                code: "encode".to_owned(),
+                message: err.to_string(),
+            })?;
+
+        let response = self
+            .transport
+            .send(request)
+            .await
+            .map_err(|err| ConnectError {
+                status: 0,
+                code: "transport".to_owned(),
+                message: fact_diag::redact(&scrub_secrets(&format!("{procedure}: {err}"))),
+            })?;
+
+        if (200..300).contains(&response.status) {
+            let text = if response.body.trim().is_empty() {
+                "{}"
+            } else {
+                &response.body
+            };
+            return serde_json::from_str(text).map_err(|err| ConnectError {
+                status: response.status,
+                code: "decode".to_owned(),
+                message: format!("invalid JSON from {procedure}: {err}"),
+            });
+        }
+
+        let parsed = serde_json::from_str::<ConnectErrorBody>(&response.body).ok();
+        let code = parsed
+            .as_ref()
+            .map(|e| e.code.trim())
+            .filter(|c| !c.is_empty())
+            .unwrap_or("unknown")
+            .to_owned();
+        let message = parsed
+            .as_ref()
+            .map(|e| e.message.trim())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| response.body.trim());
+        Err(ConnectError {
+            status: response.status,
+            code,
+            message: fact_diag::redact(&scrub_secrets(message)),
+        })
+    }
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes &bool"
+)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::http::{BoxFuture, HttpResponse};
+
+    #[derive(Debug)]
+    struct MockTransport {
+        requests: Mutex<Vec<HttpRequest>>,
+        responses: Mutex<Vec<HttpResponse>>,
+    }
+
+    impl MockTransport {
+        fn new(responses: Vec<HttpResponse>) -> Arc<Self> {
+            Arc::new(Self {
+                requests: Mutex::new(Vec::new()),
+                responses: Mutex::new(responses),
+            })
+        }
+
+        fn requests(&self) -> Vec<HttpRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl HttpTransport for MockTransport {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+            self.requests.lock().unwrap().push(request);
+            Box::pin(async move {
+                let mut guard = self.responses.lock().unwrap();
+                if guard.is_empty() {
+                    Err(TransportError::ReplayMismatch {
+                        message: "no more responses".to_owned(),
+                    })
+                } else {
+                    Ok(guard.remove(0))
+                }
+            })
+        }
+    }
+
+    fn sample_spec() -> AutomationSpec {
+        AutomationSpec {
+            stage: "coder".to_owned(),
+            name: "fact acme-web coder".to_owned(),
+            description: "Implement the issue and open a PR.".to_owned(),
+            repo: "acme/web".to_owned(),
+            trigger_label: "factory".to_owned(),
+            prompt: "Solve the issue cleanly.".to_owned(),
+            model: Some("composer-2".to_owned()),
+            allow_git_pr: true,
+            allow_pr_comment: false,
+        }
+    }
+
+    #[test]
+    fn create_automation_sends_exact_connect_rpc_headers_and_protojson_payload() {
+        let transport = MockTransport::new(vec![HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: r#"{
+                "workflow": {
+                    "workflow": {
+                        "automationId": "auto-uuid-1",
+                        "name": "fact acme-web coder",
+                        "enabled": true,
+                        "scope": "AUTOMATION_SCOPE_TEAM",
+                        "description": "Implement the issue and open a PR.",
+                        "workflow": {
+                            "triggers": [{
+                                "git": {
+                                    "label": {
+                                        "repos": ["acme/web"],
+                                        "labelName": "factory",
+                                        "onAdded": true,
+                                        "issues": true
+                                    }
+                                }
+                            }],
+                            "actions": [{"gitPr": {}}],
+                            "prompts": [{"prompt": "Solve the issue cleanly."}],
+                            "model": "composer-2"
+                        }
+                    },
+                    "userId": 42,
+                    "ownerName": "Team Service Account"
+                }
+            }"#
+            .to_owned(),
+        }]);
+        let client =
+            AutomationsClient::with_transport(SecretString::new("sess_tok_1"), transport.clone());
+        let spec = sample_spec();
+        let created = crate::http::block_on(client.create_automation(&spec.to_create_request()))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(created.automation_id, "auto-uuid-1");
+        assert_eq!(created.scope.as_deref(), Some("AUTOMATION_SCOPE_TEAM"));
+        assert_eq!(remote_fields(&created), spec.fields());
+
+        let reqs = transport.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].method, Method::Post);
+        assert_eq!(
+            reqs[0].url,
+            "https://api2.cursor.sh/aiserver.v1.AutomationsService/CreateAutomation"
+        );
+        assert_eq!(
+            reqs[0].headers.get("authorization").map(String::as_str),
+            Some("Bearer sess_tok_1")
+        );
+        assert_eq!(
+            reqs[0]
+                .headers
+                .get("connect-protocol-version")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            reqs[0].headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
+
+        let body: serde_json::Value =
+            serde_json::from_str(reqs[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["name"], "fact acme-web coder");
+        assert_eq!(body["scope"], "AUTOMATION_SCOPE_TEAM");
+        assert_eq!(body["enabled"], true);
+        let label = &body["workflow"]["triggers"][0]["git"]["label"];
+        assert_eq!(label["repos"], serde_json::json!(["acme/web"]));
+        assert_eq!(label["labelName"], "factory");
+        assert_eq!(label["onAdded"], true);
+        assert_eq!(label["issues"], true);
+        assert_eq!(
+            body["workflow"]["actions"][0],
+            serde_json::json!({"gitPr": {}})
+        );
+        assert_eq!(
+            body["workflow"]["prompts"][0]["prompt"],
+            "Solve the issue cleanly."
+        );
+        assert_eq!(body["workflow"]["model"], "composer-2");
+    }
+
+    #[test]
+    fn get_update_and_delete_automation_match_connect_wire_contract() {
+        let transport = MockTransport::new(vec![
+            HttpResponse {
+                status: 404,
+                headers: BTreeMap::new(),
+                body: r#"{"code":"not_found","message":"automation not found"}"#.to_owned(),
+            },
+            HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: r#"{
+                    "workflow": {
+                        "workflow": {
+                            "automationId": "auto-uuid-1",
+                            "name": "fact acme-web coder",
+                            "enabled": true,
+                            "scope": "AUTOMATION_SCOPE_TEAM"
+                        }
+                    }
+                }"#
+                .to_owned(),
+            },
+            HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: "{}".to_owned(),
+            },
+        ]);
+        let client =
+            AutomationsClient::with_transport(SecretString::new("sess_tok_2"), transport.clone());
+        let spec = sample_spec();
+
+        let missing = crate::http::block_on(client.get_automation("auto-missing"))
+            .unwrap()
+            .unwrap();
+        assert!(missing.is_none());
+
+        let updated =
+            crate::http::block_on(client.update_automation(&spec.to_update_request("auto-uuid-1")))
+                .unwrap()
+                .unwrap();
+        assert_eq!(updated.automation_id, "auto-uuid-1");
+
+        crate::http::block_on(client.delete_automation("auto-uuid-1"))
+            .unwrap()
+            .unwrap();
+
+        let reqs = transport.requests();
+        assert_eq!(reqs.len(), 3);
+        assert!(
+            reqs[0]
+                .url
+                .ends_with("/aiserver.v1.AutomationsService/GetAutomation")
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(reqs[0].body.as_deref().unwrap()).unwrap(),
+            serde_json::json!({"automationId": "auto-missing"})
+        );
+        assert!(
+            reqs[1]
+                .url
+                .ends_with("/aiserver.v1.AutomationsService/UpdateAutomation")
+        );
+        let update_body: serde_json::Value =
+            serde_json::from_str(reqs[1].body.as_deref().unwrap()).unwrap();
+        assert_eq!(update_body["automationId"], "auto-uuid-1");
+        assert!(
+            reqs[2]
+                .url
+                .ends_with("/aiserver.v1.AutomationsService/DeleteAutomation")
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(reqs[2].body.as_deref().unwrap()).unwrap(),
+            serde_json::json!({"automationId": "auto-uuid-1"})
+        );
+    }
+}
