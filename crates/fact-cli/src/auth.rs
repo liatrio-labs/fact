@@ -1173,8 +1173,8 @@ mod tests {
             ) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
                 let n = self.calls.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async move {
-                    assert!(request.url.contains("/auth/poll?uuid="), "{}", request.url);
-                    assert!(request.url.contains("&verifier="), "{}", request.url);
+                    assert!(request.url.contains("/auth/poll?uuid="), "poll path");
+                    assert!(request.url.contains("&verifier="), "poll verifier param");
                     if n == 0 {
                         Ok(HttpResponse {
                             status: 404,

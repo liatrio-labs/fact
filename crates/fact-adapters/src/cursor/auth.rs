@@ -886,16 +886,15 @@ mod tests {
 
         // UUID v4 format: 8-4-4-4-12, version nibble '4', variant nibble in [8, 9, a, b].
         let parts: Vec<&str> = pkce.uuid.split('-').collect();
-        assert_eq!(parts.len(), 5, "uuid: {}", pkce.uuid);
+        assert_eq!(parts.len(), 5, "uuid has five groups");
         assert_eq!(parts[0].len(), 8);
         assert_eq!(parts[1].len(), 4);
         assert_eq!(parts[2].len(), 4);
-        assert!(parts[2].starts_with('4'), "uuid v4: {}", pkce.uuid);
+        assert!(parts[2].starts_with('4'), "uuid is version 4");
         assert_eq!(parts[3].len(), 4);
         assert!(
             matches!(parts[3].chars().next(), Some('8' | '9' | 'a' | 'b')),
-            "uuid variant: {}",
-            pkce.uuid
+            "uuid has the RFC 4122 variant"
         );
         assert_eq!(parts[4].len(), 12);
 
