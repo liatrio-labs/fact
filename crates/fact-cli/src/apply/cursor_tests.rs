@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::tests::{Script, apply_over};
 use crate::auth::AuthDeps;
-use crate::testing::{EmptyStore, Env, NoBrowser, NoGh, fake_token};
+use crate::testing::{EmptyStore, Env, NoBrowser, NoGh, fake_cursor_access_token, fake_token};
 
 const FACTORY_MD: &str = "\
 ---
@@ -181,7 +181,7 @@ impl HttpTransport for FakeCursor {
                     status: 200,
                     headers: BTreeMap::new(),
                     body: json!({
-                        "accessToken": "eyJhbGciOiJub25lIn0.eyJleHAiOjIwMDAwMDAwMDB9.",
+                        "accessToken": fake_cursor_access_token(),
                         "refreshToken": "ref_FAKE_PKCE"
                     })
                     .to_string(),
@@ -194,7 +194,7 @@ impl HttpTransport for FakeCursor {
                     status: 200,
                     headers: BTreeMap::new(),
                     body: json!({
-                        "accessToken": "eyJhbGciOiJub25lIn0.eyJleHAiOjIwMDAwMDAwMDB9.",
+                        "accessToken": fake_cursor_access_token(),
                         "refreshToken": "ref_FAKE_EXCHANGED"
                     })
                     .to_string(),

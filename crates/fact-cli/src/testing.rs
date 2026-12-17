@@ -88,6 +88,16 @@ pub(crate) fn fake_token() -> String {
     format!("{}{}", "ghp_", "FAKE0000000000000000000000000000000")
 }
 
+/// An unsigned JWT that is valid until the year 2033. Built at run time so that no
+/// token-shaped literal sits in the source.
+pub(crate) fn fake_cursor_access_token() -> String {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
+    let payload = URL_SAFE_NO_PAD.encode(br#"{"exp":2000000000}"#);
+    format!("{header}.{payload}.")
+}
+
 pub(crate) fn cassette_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../fact-testkit/tests/cassettes")

@@ -1185,7 +1185,10 @@ mod tests {
                         Ok(HttpResponse {
                             status: 200,
                             headers: BTreeMap::new(),
-                            body: r#"{"accessToken":"eyJhbGciOiJub25lIn0.eyJleHAiOjIwMDAwMDAwMDB9.","refreshToken":"ref_FAKE_001"}"#.to_owned(),
+                            body: format!(
+                                r#"{{"accessToken":"{}","refreshToken":"ref_FAKE_001"}}"#,
+                                crate::testing::fake_cursor_access_token()
+                            ),
                         })
                     }
                 })
@@ -1258,7 +1261,10 @@ mod tests {
                     Ok(HttpResponse {
                         status: 200,
                         headers: BTreeMap::new(),
-                        body: r#"{"accessToken":"eyJhbGciOiJub25lIn0.eyJleHAiOjIwMDAwMDAwMDB9.","refreshToken":"ref_FAKE_002"}"#.to_owned(),
+                        body: format!(
+                            r#"{{"accessToken":"{}","refreshToken":"ref_FAKE_002"}}"#,
+                            crate::testing::fake_cursor_access_token()
+                        ),
                     })
                 })
             }
