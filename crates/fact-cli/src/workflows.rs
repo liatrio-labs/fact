@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use fact_adapters::actions::{self, Comparison, FactorySpec, FoundFile, Provider, Stage, Workflow};
+use fact_adapters::issue_template::{self, IssueTemplate};
 use fact_adapters::managed;
 use fact_config::graph::Graph;
 use fact_config::identity::IdentityKind;
@@ -34,6 +35,8 @@ pub(crate) struct Local {
     pub(crate) name: String,
     /// `fact-forward.yml` for each target repository, when the factory forwards events.
     pub(crate) forward: Option<Workflow>,
+    /// `.github/ISSUE_TEMPLATE/fact-task.yml`, when the factory uses `cursor-automations`.
+    pub(crate) issue_template: Option<IssueTemplate>,
     pub(crate) lock: Option<LockText>,
     pub(crate) comparison: Comparison,
     dir: PathBuf,
@@ -48,6 +51,7 @@ impl Local {
             workflows: Vec::new(),
             name: String::new(),
             forward: None,
+            issue_template: None,
             lock: None,
             comparison: Comparison::default(),
             dir: PathBuf::new(),
@@ -224,6 +228,24 @@ pub(crate) fn prepare(
             )
         })
         .collect();
+    let on_disk = read_files(&root).map_err(|error| {
+        vec![
+            Diagnostic::new(&codes::MW0003, "cannot read the generated workflows")
+                .note(error.to_string()),
+        ]
+    })?;
+
+    if shape.uses_cursor_automations() {
+        return prepare_cursor_automations(
+            root,
+            dir,
+            directory,
+            name,
+            &shape.intake_label,
+            &on_disk,
+        );
+    }
+
     let workflows = actions::generate(&spec, &stages).map_err(|error| {
         vec![
             Diagnostic::new(
@@ -234,40 +256,96 @@ pub(crate) fn prepare(
         ]
     })?;
     let forward = forward_of(shape, &spec, repo)?;
-    let excess = actions::excess(&workflows, &stages, spec.job_token);
-    if !excess.is_empty() {
-        return Err(excess
-            .iter()
-            .map(|found| {
-                Diagnostic::new(
-                    &codes::FACT_S012,
-                    "a generated job needs broader permissions than its stage",
-                )
-                .note(format!(
-                    "{} job {} has {}: {}, and the stage allows {}",
-                    found.workflow, found.job, found.scope, found.has, found.allowed
-                ))
-                .help("this is a bug in fact; report it with the factory files")
-            })
-            .collect());
-    }
-    let on_disk = read_files(&root).map_err(|error| {
-        vec![
-            Diagnostic::new(&codes::MW0003, "cannot read the generated workflows")
-                .note(error.to_string()),
-        ]
-    })?;
+    check_excess_permissions(&workflows, &stages, spec.job_token)?;
     let comparison = actions::compare(&name, &workflows, &on_disk);
     Ok(Local {
         root,
         workflows,
         name,
         forward,
+        issue_template: None,
         lock: None,
         comparison,
         dir,
         directory,
     })
+}
+
+fn check_excess_permissions(
+    workflows: &[Workflow],
+    stages: &[Stage],
+    job_token: bool,
+) -> Result<(), Vec<Diagnostic>> {
+    let excess = actions::excess(workflows, stages, job_token);
+    if excess.is_empty() {
+        return Ok(());
+    }
+    Err(excess
+        .iter()
+        .map(|found| {
+            Diagnostic::new(
+                &codes::FACT_S012,
+                "a generated job needs broader permissions than its stage",
+            )
+            .note(format!(
+                "{} job {} has {}: {}, and the stage allows {}",
+                found.workflow, found.job, found.scope, found.has, found.allowed
+            ))
+            .help("this is a bug in fact; report it with the factory files")
+        })
+        .collect())
+}
+
+fn prepare_cursor_automations(
+    root: PathBuf,
+    dir: PathBuf,
+    directory: String,
+    name: String,
+    intake_label: &str,
+    on_disk: &[FoundFile],
+) -> Result<Local, Vec<Diagnostic>> {
+    // Zero GitHub Actions workflows in cursor-automations mode; still compare against any
+    // existing owned `fact-*.yml` files so migrating removes stale workflows cleanly.
+    let mut comparison = actions::compare(&name, &[], on_disk);
+    let template = issue_template::generate(&name, intake_label);
+    let template_on_disk = read_issue_template(&root).map_err(|error| {
+        vec![
+            Diagnostic::new(
+                &codes::MW0003,
+                format!(
+                    "cannot read {}",
+                    issue_template::template_path(issue_template::DEFAULT_NAME)
+                ),
+            )
+            .note(error.to_string()),
+        ]
+    })?;
+    let template_cmp = issue_template::compare(&template, template_on_disk.as_deref());
+    comparison.changes.extend(template_cmp.changes);
+    comparison.unchanged.extend(template_cmp.unchanged);
+    comparison.not_managed.extend(template_cmp.not_managed);
+    comparison.observed.extend(template_cmp.observed);
+
+    Ok(Local {
+        root,
+        workflows: Vec::new(),
+        name,
+        forward: None,
+        issue_template: Some(template),
+        lock: None,
+        comparison,
+        dir,
+        directory,
+    })
+}
+
+fn read_issue_template(root: &Path) -> io::Result<Option<String>> {
+    let path = root.join(issue_template::template_path(issue_template::DEFAULT_NAME));
+    match fs::read(&path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// `fact-forward.yml` for the targets, when the factory forwards their events.

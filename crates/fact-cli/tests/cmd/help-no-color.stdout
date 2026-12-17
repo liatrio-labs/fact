@@ -21,6 +21,8 @@ Commands:
   destroy      Remove everything fact owns, and nothing else
   secrets      Manage the secrets that agent files reference
   auth         Manage local credentials
+  login        Sign in to Cursor / Grok Build via browser PKCE login
+  logout       Remove stored Cursor / Grok Build credentials
   explain      Explain an error or lint code at length
   schema       Print the JSON Schema for agent files or _factory.md
   completions  Print shell completions

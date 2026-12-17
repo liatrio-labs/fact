@@ -138,6 +138,7 @@ pub(crate) fn deps(token: bool, transport: Option<Arc<dyn HttpTransport>>) -> Au
     AuthDeps {
         env: Arc::new(env),
         store: Arc::new(EmptyStore),
+        cursor_store: Arc::new(fact_adapters::cursor::auth::MemoryCredentialStore::default()),
         gh: Arc::new(NoGh),
         browser: Arc::new(NoBrowser),
         transport,
@@ -146,6 +147,8 @@ pub(crate) fn deps(token: bool, transport: Option<Arc<dyn HttpTransport>>) -> Au
         jitter: Arc::new(ZeroJitter),
         api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
         web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+        cursor_api_base_url: fact_adapters::cursor::auth::DEFAULT_CURSOR_API_URL.to_owned(),
+        cursor_web_base_url: fact_adapters::cursor::auth::DEFAULT_CURSOR_WEB_URL.to_owned(),
     }
 }
 

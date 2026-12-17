@@ -11,14 +11,14 @@ use super::*;
 use crate::cli::{Cli, Command};
 use crate::testing::{self, factory_path};
 
-struct Script {
-    interactive: bool,
-    answers: Vec<bool>,
-    asked: Vec<String>,
+pub(super) struct Script {
+    pub(super) interactive: bool,
+    pub(super) answers: Vec<bool>,
+    pub(super) asked: Vec<String>,
 }
 
 impl Script {
-    fn none() -> Self {
+    pub(super) fn none() -> Self {
         Self {
             interactive: false,
             answers: Vec::new(),
@@ -26,7 +26,7 @@ impl Script {
         }
     }
 
-    fn answering(answers: &[bool]) -> Self {
+    pub(super) fn answering(answers: &[bool]) -> Self {
         Self {
             interactive: true,
             answers: answers.iter().rev().copied().collect(),
@@ -46,10 +46,10 @@ impl Prompter for Script {
     }
 }
 
-struct Run {
-    code: u8,
-    out: String,
-    err: String,
+pub(super) struct Run {
+    pub(super) code: u8,
+    pub(super) out: String,
+    pub(super) err: String,
 }
 
 fn deps(fake: &FakeGitHub) -> AuthDeps {
@@ -70,7 +70,12 @@ fn apply_in(directory: &str, args: &[&str], fake: &FakeGitHub, prompter: &mut Sc
     apply_over(directory, args, &deps(fake), prompter)
 }
 
-fn apply_over(directory: &str, args: &[&str], deps: &AuthDeps, prompter: &mut Script) -> Run {
+pub(super) fn apply_over(
+    directory: &str,
+    args: &[&str],
+    deps: &AuthDeps,
+    prompter: &mut Script,
+) -> Run {
     let mut line = vec![
         "fact",
         "--directory",
@@ -92,6 +97,9 @@ fn apply_over(directory: &str, args: &[&str], deps: &AuthDeps, prompter: &mut Sc
     let err = String::from_utf8(err.into_inner()).expect("stderr is text");
     if !line.contains(&"--json") {
         for text in out.lines().chain(err.lines()) {
+            if text.trim().starts_with("https://") {
+                continue;
+            }
             assert!(
                 text.chars().count() <= 100,
                 "a human line is wider than 100 columns: {text}"

@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::cli::{AgentProvider, Template};
+use crate::cli::{AgentProvider, Events, Template};
 
 use super::choices::{Choices, Role, roles};
 
@@ -71,12 +71,20 @@ fn factory_file(choices: &Choices) -> String {
         );
     }
     if choices.uses(AgentProvider::Cursor) {
-        profiles.push_str(
-            "  cursor:\n    provider: cursor\n    model: composer-2\n    auth:\n      api-key: { secret: FACT_CURSOR_API_KEY }\n",
-        );
+        if choices.events == Events::CursorAutomations {
+            profiles.push_str("  cursor:\n    provider: cursor\n    model: composer-2\n");
+        } else {
+            profiles.push_str(
+                "  cursor:\n    provider: cursor\n    model: composer-2\n    auth:\n      api-key: { secret: FACT_CURSOR_API_KEY }\n",
+            );
+        }
     }
+    let events_provider = match choices.events {
+        Events::GithubActions => "github-actions",
+        Events::CursorAutomations => "cursor-automations",
+    };
     format!(
-        "---\nversion: 1\nname: {name}\n\nproject-tool:\n  provider: github-issues\n  intake:\n    label: {label}\n    require-permission: triage\n  stage-marker: label\n  comments:\n    include-from: collaborators\n{repository}\nevents:\n  provider: github-actions\n\nprofiles:\n{profiles}\ndefaults:\n  limits: {{ timeout: 30m, cooldown: 1m }}\n\nlimits:\n  max-items-in-flight: 3\n  max-runs-per-item: 10\n  max-runs-per-day: 50\n  budget-per-day: 100usd\n---\n{description}\n",
+        "---\nversion: 1\nname: {name}\n\nproject-tool:\n  provider: github-issues\n  intake:\n    label: {label}\n    require-permission: triage\n  stage-marker: label\n  comments:\n    include-from: collaborators\n{repository}\nevents:\n  provider: {events_provider}\n\nprofiles:\n{profiles}\ndefaults:\n  limits: {{ timeout: 30m, cooldown: 1m }}\n\nlimits:\n  max-items-in-flight: 3\n  max-runs-per-item: 10\n  max-runs-per-day: 50\n  budget-per-day: 100usd\n---\n{description}\n",
         name = choices.name,
         label = yaml_text(&choices.label),
         description = factory_description(choices),
