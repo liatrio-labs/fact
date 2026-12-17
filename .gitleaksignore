@@ -1,0 +1,7 @@
+# Fake, unsigned JWTs (alg "none") used as Cursor access tokens in tests.
+# They were committed in 88d1792 before the tests built them at run time.
+# Rewriting history to remove them would need a force push, so they are allowlisted here.
+88d17927999250af3877923a3f99a1b96fdc5512:crates/fact-cli/src/apply/cursor_tests.rs:jwt:184
+88d17927999250af3877923a3f99a1b96fdc5512:crates/fact-cli/src/apply/cursor_tests.rs:jwt:197
+88d17927999250af3877923a3f99a1b96fdc5512:crates/fact-cli/src/auth.rs:jwt:1188
+88d17927999250af3877923a3f99a1b96fdc5512:crates/fact-cli/src/auth.rs:jwt:1261
