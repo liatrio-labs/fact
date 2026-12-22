@@ -64,6 +64,16 @@ pub enum StageMarker {
     ProjectField,
 }
 
+/// Which system receives repository events and runs stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EventsProvider {
+    /// Generated GitHub Actions workflows (`.github/workflows/fact-*.yml`).
+    #[default]
+    GithubActions,
+    /// Direct Cursor / Grok Build Automations managed via `AutomationsService` (zero workflows).
+    CursorAutomations,
+}
+
 /// Why a label exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelRole {
@@ -276,6 +286,9 @@ pub struct FactoryShape {
     pub forwards: bool,
     /// `identities.anthropic`, with its defaults: how `claude-managed` stages authenticate.
     pub anthropic: AnthropicShape,
+    /// `events.provider`: whether stages run via GitHub Actions workflows or directly via
+    /// Cursor / Grok Build Automations.
+    pub events_provider: EventsProvider,
 }
 
 /// A secret that agent files refer to as `{ secret: NAME }`.
@@ -302,6 +315,18 @@ impl FactoryShape {
         self.agents
             .iter()
             .any(|agent| agent.provider == MANAGED_PROVIDER)
+    }
+
+    /// Whether stages are deployed directly as Cursor / Grok Build Automations (zero workflows).
+    #[must_use]
+    pub fn uses_cursor_automations(&self) -> bool {
+        self.events_provider == EventsProvider::CursorAutomations
+    }
+
+    /// Whether `fact apply` generates GitHub Actions workflow files.
+    #[must_use]
+    pub fn uses_workflows(&self) -> bool {
+        self.events_provider == EventsProvider::GithubActions
     }
 }
 
@@ -351,6 +376,10 @@ pub fn shape(
     let stage_marker = match text_in(entries, &["project-tool", "stage-marker"]).as_deref() {
         Some("project-field") => StageMarker::ProjectField,
         _ => StageMarker::Label,
+    };
+    let events_provider = match text_in(entries, &["events", "provider"]).as_deref() {
+        Some("cursor-automations" | "cursor") => EventsProvider::CursorAutomations,
+        _ => EventsProvider::GithubActions,
     };
     let repos = targets::read(entries);
     let forwards = !repos.is_empty() && flag_or(entries, &["events", "forward"], true);
@@ -424,6 +453,7 @@ pub fn shape(
         repos,
         forwards,
         anthropic: anthropic(entries),
+        events_provider,
     }
 }
 

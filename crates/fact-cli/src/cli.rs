@@ -196,6 +196,14 @@ pub(crate) enum Command {
     #[command(subcommand)]
     Auth(AuthCommand),
 
+    /// Sign in to Cursor / Grok Build via browser PKCE login.
+    #[command(display_order = 23, after_help = LOGIN_EXAMPLES)]
+    Login(LoginArgs),
+
+    /// Remove stored Cursor / Grok Build credentials.
+    #[command(display_order = 24, after_help = LOGOUT_EXAMPLES)]
+    Logout,
+
     /// Explain an error or lint code at length.
     #[command(display_order = 30, after_help = EXPLAIN_EXAMPLES)]
     Explain(ExplainArgs),
@@ -264,6 +272,8 @@ impl Command {
             Self::Destroy => "destroy",
             Self::Secrets(command) => command.path(),
             Self::Auth(command) => command.path(),
+            Self::Login(_) => "login",
+            Self::Logout => "logout",
             Self::Explain(_) => "explain",
             Self::Schema(_) => "schema",
             Self::Completions(_) => "completions",
@@ -383,7 +393,18 @@ Examples:
 const AUTH_GROUP_EXAMPLES: &str = "\
 Examples:
   fact auth login github
-  fact auth status github";
+  fact auth login cursor
+  fact auth status github
+  fact auth status cursor";
+
+const LOGIN_EXAMPLES: &str = "\
+Examples:
+  fact login
+  fact login --no-browser";
+
+const LOGOUT_EXAMPLES: &str = "\
+Examples:
+  fact logout";
 
 const AUTH_LOGIN_EXAMPLES: &str = "\
 Examples:
@@ -485,8 +506,10 @@ pub(crate) enum ProjectTool {
 /// Values of `fact init --events`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Events {
-    /// GitHub Actions.
+    /// GitHub Actions workflows.
     GithubActions,
+    /// Direct Cursor / Grok Build Automations (zero workflows, zero broker).
+    CursorAutomations,
 }
 
 /// Values of `fact init --agent`.
@@ -788,9 +811,9 @@ pub(crate) struct SecretNameArgs {
 /// Subcommands of `fact auth`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum AuthCommand {
-    /// Sign in with the device flow.
+    /// Sign in with the device or PKCE browser flow.
     #[command(after_help = AUTH_LOGIN_EXAMPLES)]
-    Login(AuthSystemArgs),
+    Login(AuthLoginArgs),
     /// Show who is signed in.
     #[command(after_help = AUTH_STATUS_EXAMPLES)]
     Status(AuthSystemArgs),
@@ -809,6 +832,26 @@ impl AuthCommand {
     }
 }
 
+/// Flags of `fact login`.
+#[derive(Debug, Clone, Args)]
+pub(crate) struct LoginArgs {
+    /// Do not open the system browser; print the sign-in URL only.
+    #[arg(long)]
+    pub(crate) no_browser: bool,
+}
+
+/// Arguments of `fact auth login`.
+#[derive(Debug, Args)]
+pub(crate) struct AuthLoginArgs {
+    /// The system.
+    #[arg(value_enum, value_name = "SYSTEM")]
+    pub(crate) system: AuthSystem,
+
+    /// Do not open the system browser; print the sign-in URL only.
+    #[arg(long)]
+    pub(crate) no_browser: bool,
+}
+
 /// The system to authenticate with.
 #[derive(Debug, Args)]
 pub(crate) struct AuthSystemArgs {
@@ -822,6 +865,8 @@ pub(crate) struct AuthSystemArgs {
 pub(crate) enum AuthSystem {
     /// GitHub.
     Github,
+    /// Cursor / Grok Build.
+    Cursor,
 }
 
 /// Flags of `fact explain`.

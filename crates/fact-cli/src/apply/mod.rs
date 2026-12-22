@@ -16,9 +16,12 @@ use std::time::{Duration, Instant, SystemTime};
 use fact_adapters::actions;
 use fact_adapters::cursor::automation::render_settings;
 use fact_adapters::github::{GitHubClient, RepoRole};
-use fact_adapters::http::block_on;
-use fact_adapters::plan::apply::{self, ApplyError, Context, Outcome, Step, StepReport};
-use fact_adapters::plan::{Action, Address, Desired, labels};
+use fact_adapters::http::{BoxFuture, block_on};
+use fact_adapters::issue_template;
+use fact_adapters::plan::apply::{
+    self, ApplyError, Context, Executed, Executor as ApplyExecutor, Outcome, Step, StepReport,
+};
+use fact_adapters::plan::{Action, Address, Desired, InventoryEntry, labels};
 use fact_adapters::pull::{self, FileChange};
 use fact_config::Resolved;
 use fact_config::plan::FactoryShape;
@@ -110,7 +113,7 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
             local,
         };
         let code = session.run(prompter, output);
-        if code == 0 && !global.json {
+        if code == 0 && !global.json && !shape.uses_cursor_automations() {
             print_automation_settings(found, shape, &repo, output);
         }
         code
@@ -187,13 +190,18 @@ impl Session<'_> {
             Err(code) => return code,
         };
 
-        let remote = match (&client, self.args.skip_remote) {
+        let mut remote = match (&client, self.args.skip_remote) {
             (Some(client), false) => match self.read_remote(client, output) {
                 Ok(remote) => Some(remote),
                 Err(code) => return code,
             },
             _ => None,
         };
+        if let Some(remote) = &mut remote
+            && let Err(code) = self.maybe_login_cursor(remote, prompter, output)
+        {
+            return code;
+        }
         if let Some(client) = &client
             && !self.args.skip_local
         {
@@ -201,9 +209,14 @@ impl Session<'_> {
         }
 
         let computed = match &remote {
-            Some(remote) => {
-                Computed::new(self.shape, remote, &self.local, &self.args.target, false)
-            }
+            Some(remote) => Computed::new(
+                self.shape,
+                remote,
+                &self.local,
+                &self.args.target,
+                false,
+                self.cursor_plan_of(remote),
+            ),
             None => Computed::local_only(&self.local, &self.args.target),
         };
         let model = computed.model(
@@ -213,38 +226,26 @@ impl Session<'_> {
             false,
             self.global.verbose,
         );
-        let json = self.global.json;
-        if !json {
+        if !self.global.json {
             plan::print_lines(&plan::render::human_before_apply(&model), true, output);
         }
         if !computed.plan.has_changes() {
             if let (Some(client), Some(remote)) = (&client, &remote) {
                 self.tidy_journal(&client.client, remote);
             }
-            if json {
-                return print_json(&ApplyDocument::new(&repository, "", Vec::new()), output);
-            }
-            return 0;
+            return if self.global.json {
+                print_json(&ApplyDocument::new(&repository, "", Vec::new()), output)
+            } else {
+                0
+            };
         }
         if let Some(path) = &self.args.plan
             && let Some(code) = self.check_saved_plan(path, &model, &policy_outcome, output)
         {
             return code;
         }
-        let role = remote.as_ref().and_then(|remote| remote.role);
-        if role.is_some_and(|role| role < RepoRole::Write) {
-            output.diagnostic(
-                &Diagnostic::new(
-                    &codes::MW0604,
-                    "the credential cannot write to the repository",
-                )
-                .note(format!(
-                    "{repository} gives it {} access",
-                    role.map_or("no", RepoRole::as_str)
-                ))
-                .help("use a token with write access, or ask an owner of the repository to apply"),
-            );
-            return AUTH_ERROR;
+        if let Some(code) = Self::check_write_role(&repository, remote.as_ref(), output) {
+            return code;
         }
 
         let now = self.deps.clock.now();
@@ -265,6 +266,73 @@ impl Session<'_> {
             now,
             output,
         )
+    }
+
+    fn check_write_role<O: Write, E: Write>(
+        repository: &str,
+        remote: Option<&Remote>,
+        output: &mut Output<O, E>,
+    ) -> Option<u8> {
+        let role = remote.and_then(|remote| remote.role);
+        if role.is_some_and(|role| role < RepoRole::Write) {
+            output.diagnostic(
+                &Diagnostic::new(
+                    &codes::MW0604,
+                    "the credential cannot write to the repository",
+                )
+                .note(format!(
+                    "{repository} gives it {} access",
+                    role.map_or("no", RepoRole::as_str)
+                ))
+                .help("use a token with write access, or ask an owner of the repository to apply"),
+            );
+            return Some(AUTH_ERROR);
+        }
+        None
+    }
+
+    fn maybe_login_cursor<O: Write, E: Write>(
+        &self,
+        remote: &mut Remote,
+        prompter: &mut dyn Prompter,
+        output: &mut Output<O, E>,
+    ) -> Result<(), u8> {
+        if !remote
+            .cursor_automations
+            .as_ref()
+            .is_some_and(|read| read.auth_missing)
+            || !prompter.interactive()
+            || !prompter.confirm("Not signed in to Cursor / Grok Build. Sign in now via browser?")
+        {
+            return Ok(());
+        }
+        match crate::auth::authenticate_cursor(false, self.global, self.deps, output) {
+            Ok(_) => {
+                let entries = remote
+                    .inventory
+                    .as_ref()
+                    .map_or(&[][..], |inv| inv.entries.as_slice());
+                remote.cursor_automations =
+                    plan::cursor_automations::read(self.shape, entries, self.deps);
+                Ok(())
+            }
+            Err((diag, code)) => {
+                output.diagnostic(&diag);
+                Err(code)
+            }
+        }
+    }
+
+    fn cursor_plan_of(&self, remote: &Remote) -> Option<fact_adapters::plan::Plan> {
+        remote.cursor_automations.as_ref().map(|read| {
+            let entries = remote
+                .inventory
+                .as_ref()
+                .map_or(&[][..], |inv| inv.entries.as_slice());
+            plan::cursor_automations::compare(
+                self.found, self.shape, self.graph, self.repo, read, entries,
+            )
+        })
     }
 
     fn confirm_changes<O: Write, E: Write>(
@@ -366,6 +434,12 @@ impl Session<'_> {
             Ok(mut remote) => {
                 remote.managed =
                     plan::managed::read(self.shape, self.repo, &client.client, self.deps);
+                let inv_entries = remote
+                    .inventory
+                    .as_ref()
+                    .map_or(&[][..], |inv| inv.entries.as_slice());
+                remote.cursor_automations =
+                    plan::cursor_automations::read(self.shape, inv_entries, self.deps);
                 output.hint(&plan::read_line(self.repo, started, &client.client));
                 if remote.secrets.is_none() && !self.shape.secrets.is_empty() {
                     output.hint(plan::UNCHECKED_SECRETS);
@@ -417,6 +491,9 @@ impl Session<'_> {
         let wanted: Vec<_> = self.shape.labels.iter().map(plan::wanted).collect();
         let mut desired: Vec<Desired> = labels::desired(&wanted);
         desired.extend(plan::managed::desired(self.shape));
+        desired.extend(plan::cursor_automations::desired(
+            self.found, self.shape, self.graph, self.repo,
+        ));
         computed
             .plan
             .changes
@@ -664,12 +741,21 @@ impl Session<'_> {
             .unwrap_or_default();
         let clock = self.deps.clock.clone();
         let stamp = move || rfc3339(clock.now());
-        let executor = plan::managed::Executor {
-            shape: self.shape,
-            repo: self.repo,
-            default_branch: &remote.default_branch,
-            github: client,
-            read: remote.managed.as_ref(),
+        let executor = CombinedExecutor {
+            managed: plan::managed::Executor {
+                shape: self.shape,
+                repo: self.repo,
+                default_branch: &remote.default_branch,
+                github: client,
+                read: remote.managed.as_ref(),
+            },
+            cursor: plan::cursor_automations::Executor {
+                found: self.found,
+                shape: self.shape,
+                graph: self.graph,
+                repo: self.repo,
+                read: remote.cursor_automations.as_ref(),
+            },
         };
         let mut shown = |report: &StepReport| self.show(report, width, output);
         let outcome = block_on(apply::run_with(
@@ -866,6 +952,8 @@ impl Session<'_> {
     fn path_of(address: &Address) -> String {
         if address.adapter() == lockfile::ADAPTER {
             address.name().to_owned()
+        } else if address.adapter() == issue_template::ADAPTER {
+            issue_template::template_path(address.name())
         } else {
             workflows::workflow_path(address.name())
         }
@@ -880,6 +968,13 @@ impl Session<'_> {
                 .as_ref()
                 .filter(|lock| lock.shown == address.name())
                 .map(|lock| lock.text.as_str());
+        }
+        if address.adapter() == issue_template::ADAPTER {
+            return self
+                .local
+                .issue_template
+                .as_ref()
+                .map(|template| template.text.as_str());
         }
         self.local
             .workflows
@@ -984,9 +1079,27 @@ impl Session<'_> {
     }
 }
 
-/// A file in the working tree that apply writes: a workflow or the lock.
+struct CombinedExecutor<'a> {
+    managed: plan::managed::Executor<'a>,
+    cursor: plan::cursor_automations::Executor<'a>,
+}
+
+impl ApplyExecutor for CombinedExecutor<'_> {
+    fn carry_out<'a>(
+        &'a self,
+        step: &'a Step,
+        known: Option<&'a InventoryEntry>,
+    ) -> Option<BoxFuture<'a, Result<Executed, ApplyError>>> {
+        self.managed
+            .carry_out(step, known)
+            .or_else(|| self.cursor.carry_out(step, known))
+    }
+}
+
+/// A file in the working tree that apply writes: a workflow, an issue template, or the lock.
 fn is_file(address: &Address) -> bool {
     (address.adapter() == actions::ADAPTER && address.kind() == actions::KIND)
+        || (address.adapter() == issue_template::ADAPTER && address.kind() == issue_template::KIND)
         || (address.adapter() == lockfile::ADAPTER && address.kind() == lockfile::KIND)
 }
 
@@ -1147,5 +1260,7 @@ fn print_json<O: Write, E: Write>(document: &ApplyDocument, output: &mut Output<
     }
 }
 
+#[cfg(test)]
+mod cursor_tests;
 #[cfg(test)]
 mod tests;

@@ -66,7 +66,7 @@ pub(super) fn check(facts: &Facts<'_>) -> Result<Drift, Skipped> {
         .map_err(|_| "the generated files could not be prepared".to_owned())?;
     let remote = plan::read_remote(facts.client, &repo, true, None, false, &facts.shape.repos)
         .map_err(|(diagnostic, _)| diagnostic.summary().to_owned())?;
-    let computed = Computed::new(facts.shape, &remote, &local, &[], true);
+    let computed = Computed::new(facts.shape, &remote, &local, &[], true, None);
     let changes = computed.plan.changes.len();
     let model = computed.model(&facts.repository, facts.shape, None, true, 0);
     let text = render::markdown(&model).join("\n");

@@ -37,6 +37,8 @@ pub(crate) fn run<O: Write, E: Write>(
         Command::Init(args) => init::run(args, global, output),
         Command::Validate(args) => validate::run(args, global, output),
         Command::Auth(args) => auth::run(args, global, output),
+        Command::Login(args) => auth::run_login_cursor(args.no_browser, global, output),
+        Command::Logout => auth::run_logout_cursor(global, output),
         Command::Doctor => doctor::run(global, output),
         Command::Explain(args) => explain::run(args, global.json, output),
         Command::Export(args) => export::run(args, global, output),

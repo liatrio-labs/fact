@@ -368,6 +368,7 @@ fn deps_with_env(
     AuthDeps {
         env: Arc::new(Env(vars)),
         store: Arc::new(EmptyStore),
+        cursor_store: Arc::new(fact_adapters::cursor::auth::MemoryCredentialStore::default()),
         gh: Arc::new(NoGh),
         browser: Arc::new(NoBrowser),
         transport: Some(transport),
@@ -376,6 +377,8 @@ fn deps_with_env(
         jitter: Arc::new(ZeroJitter),
         api_base_url: DEFAULT_GITHUB_API_URL.to_owned(),
         web_base_url: DEFAULT_GITHUB_WEB_URL.to_owned(),
+        cursor_api_base_url: fact_adapters::cursor::auth::DEFAULT_CURSOR_API_URL.to_owned(),
+        cursor_web_base_url: fact_adapters::cursor::auth::DEFAULT_CURSOR_WEB_URL.to_owned(),
     }
 }
 

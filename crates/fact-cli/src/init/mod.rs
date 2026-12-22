@@ -106,7 +106,7 @@ pub(crate) fn run<O: Write, E: Write>(
         (template, args.agent.clone(), args.intake_label.clone())
     };
 
-    let choices = match Choices::new(template, &agents, label.as_deref(), args.stage_marker, repo) {
+    let choices = match build_choices(args, template, &agents, label.as_deref(), repo) {
         Ok(choices) => choices,
         Err(problem) => {
             if interactive {
@@ -290,6 +290,17 @@ fn marker(action: Action) -> char {
         Action::Overwrite => '~',
         Action::Unchanged => '=',
     }
+}
+
+fn build_choices(
+    args: &InitArgs,
+    template: crate::cli::Template,
+    agents: &[crate::cli::AgentProvider],
+    label: Option<&str>,
+    repo: Option<fact_config::policy::RepoName>,
+) -> Result<Choices, choices::Problem> {
+    let events = args.events.unwrap_or(crate::cli::Events::GithubActions);
+    Choices::with_events(template, agents, label, args.stage_marker, repo, events)
 }
 
 fn blocked_exit<O: Write, E: Write>(

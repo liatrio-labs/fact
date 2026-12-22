@@ -5,6 +5,7 @@
 //! repository, the inventory, the labels, and the factory files on the default branch with
 //! `GET` requests, and prints the difference. `--staged` and `--explain` read nothing remote.
 
+pub(crate) mod cursor_automations;
 pub(crate) mod document;
 pub(crate) mod managed;
 pub(crate) mod render;
@@ -63,6 +64,9 @@ const RUNTIME: u8 = 1;
 /// Both the default `liatrio` identity (broker OIDC subject) and `claude-managed` stages require
 /// a repository environment restricted to deploy from the default branch only.
 pub(crate) fn environment_name(shape: &FactoryShape) -> Option<&str> {
+    if shape.uses_cursor_automations() {
+        return None;
+    }
     if shape.identity.uses_broker() {
         Some(&shape.identity.environment)
     } else if shape.uses_managed_agents() {
@@ -237,9 +241,10 @@ impl Computed {
         local: &Local,
         targets: &[String],
         refresh_only: bool,
+        cursor_plan: Option<Plan>,
     ) -> Self {
         let baseline = baseline_of(remote, refresh_only);
-        let plan = plan_of(shape, remote, local, targets, refresh_only);
+        let plan = plan_of(shape, remote, local, targets, refresh_only, cursor_plan);
         let (authority, permissions) = match &baseline {
             Baseline::Known(before) => (
                 authority_changes(before, shape),
@@ -322,7 +327,7 @@ impl Session<'_> {
                 return exit;
             }
         };
-        remote.managed = managed::read(self.shape, self.repo, &client.client, self.deps);
+        self.populate_provider_reads(&mut remote, &client.client);
         output.hint(&read_line(self.repo, read_started, &client.client));
         if remote.secrets.is_none() && !self.args.refresh_only && !self.shape.secrets.is_empty() {
             output.hint(UNCHECKED_SECRETS);
@@ -345,6 +350,7 @@ impl Session<'_> {
             local,
             &self.args.target,
             self.args.refresh_only,
+            self.cursor_plan_of(&remote),
         );
         let repository = self.repo.to_string();
         let model = computed.model(
@@ -396,6 +402,27 @@ impl Session<'_> {
             0
         }
     }
+    fn populate_provider_reads(&self, remote: &mut Remote, github: &GitHubClient) {
+        remote.managed = managed::read(self.shape, self.repo, github, self.deps);
+        let inv_entries = remote
+            .inventory
+            .as_ref()
+            .map_or(&[][..], |inventory| inventory.entries.as_slice());
+        remote.cursor_automations = cursor_automations::read(self.shape, inv_entries, self.deps);
+    }
+
+    fn cursor_plan_of(&self, remote: &Remote) -> Option<Plan> {
+        remote.cursor_automations.as_ref().map(|read| {
+            let entries = remote
+                .inventory
+                .as_ref()
+                .map_or(&[][..], |inv| inv.entries.as_slice());
+            cursor_automations::compare(
+                self.found, self.shape, self.graph, self.repo, read, entries,
+            )
+        })
+    }
+
     fn evaluate_policy<O: Write, E: Write>(
         &self,
         client: &GitHubClient,
@@ -652,6 +679,8 @@ pub(crate) struct Remote {
     pub(crate) targets: Vec<actions::target::Target>,
     /// The claude-managed resources, when a stage uses that provider.
     pub(crate) managed: Option<managed::Read>,
+    /// The Cursor / Grok Build automations, when `events.provider: cursor-automations`.
+    pub(crate) cursor_automations: Option<cursor_automations::Read>,
 }
 
 pub(crate) fn read_remote(
@@ -721,6 +750,7 @@ pub(crate) fn read_remote(
             repository: repo.to_string(),
             targets,
             managed: None,
+            cursor_automations: None,
         })
     });
     match outcome {
@@ -846,6 +876,7 @@ fn empty(shape: &FactoryShape) -> FactoryShape {
         secrets: Vec::new(),
         repos: Vec::new(),
         forwards: false,
+        events_provider: shape.events_provider,
     }
 }
 
@@ -863,6 +894,7 @@ fn plan_of(
     local: &Local,
     targets: &[String],
     refresh_only: bool,
+    cursor_plan: Option<Plan>,
 ) -> Plan {
     let wanted: Vec<Wanted> = shape.labels.iter().map(wanted).collect();
     let entries = remote
@@ -898,6 +930,12 @@ fn plan_of(
     plan.unchanged.extend(unchanged);
     if let Some(read) = &remote.managed {
         let part = managed::compare(shape, read, &entries);
+        plan.changes.extend(part.changes);
+        plan.unchanged.extend(part.unchanged);
+        plan.not_managed.extend(part.not_managed);
+        plan.observed.extend(part.observed);
+    }
+    if let Some(part) = cursor_plan {
         plan.changes.extend(part.changes);
         plan.unchanged.extend(part.unchanged);
         plan.not_managed.extend(part.not_managed);

@@ -5,7 +5,7 @@ use std::fmt;
 
 use fact_config::policy::RepoName;
 
-use crate::cli::{AgentProvider, StageMarker, Template};
+use crate::cli::{AgentProvider, Events, StageMarker, Template};
 
 const MAX_LABEL_LENGTH: usize = 50;
 const MAX_NAME_LENGTH: usize = 32;
@@ -86,14 +86,16 @@ pub(super) struct Choices {
     pub(super) template: Template,
     /// The provider of the coder.
     pub(super) coder: AgentProvider,
-    /// The Claude provider that plans and reviews.
+    /// The provider that plans and reviews.
     pub(super) claude: AgentProvider,
+    pub(super) events: Events,
     pub(super) label: String,
     pub(super) repo: Option<RepoName>,
     pub(super) name: String,
 }
 
 impl Choices {
+    #[cfg(test)]
     pub(super) fn new(
         template: Template,
         agents: &[AgentProvider],
@@ -101,10 +103,21 @@ impl Choices {
         marker: Option<StageMarker>,
         repo: Option<RepoName>,
     ) -> Result<Self, Problem> {
+        Self::with_events(template, agents, label, marker, repo, Events::GithubActions)
+    }
+
+    pub(super) fn with_events(
+        template: Template,
+        agents: &[AgentProvider],
+        label: Option<&str>,
+        marker: Option<StageMarker>,
+        repo: Option<RepoName>,
+        events: Events,
+    ) -> Result<Self, Problem> {
         if matches!(marker, Some(StageMarker::ProjectField)) {
             return Err(Problem::ProjectFieldNeedsAProject);
         }
-        let (coder, claude) = providers_for(template, agents)?;
+        let (coder, claude) = providers_for(template, agents, events)?;
         let label = label.map_or_else(|| Ok(DEFAULT_LABEL.to_owned()), valid_label)?;
         let name = repo
             .as_ref()
@@ -113,6 +126,7 @@ impl Choices {
             template,
             coder,
             claude,
+            events,
             label,
             repo,
             name,
@@ -131,7 +145,11 @@ impl Choices {
 fn providers_for(
     template: Template,
     agents: &[AgentProvider],
+    events: Events,
 ) -> Result<(AgentProvider, AgentProvider), Problem> {
+    if events == Events::CursorAutomations {
+        return Ok((AgentProvider::Cursor, AgentProvider::Cursor));
+    }
     let named = |provider| agents.contains(&provider);
     let cursor = named(AgentProvider::Cursor);
     let action = named(AgentProvider::Claude);
