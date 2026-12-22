@@ -24,6 +24,10 @@ jobs:
     timeout-minutes: 10
     permissions: { actions: write, contents: read, issues: write, pull-requests: read }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - run: fact reconcile
@@ -61,6 +65,10 @@ jobs:
     outputs:
       item: ${{ steps.r.outputs.item }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - id: r
@@ -77,6 +85,10 @@ jobs:
     timeout-minutes: 10
     permissions: { actions: write, contents: read, issues: write, pull-requests: read }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - run: fact run signal --item "$FACT_ITEM"
@@ -110,6 +122,10 @@ jobs:
     outputs:
       next: ${{ steps.fact.outputs.next }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - id: fact
@@ -125,14 +141,23 @@ jobs:
     permissions: { actions: read, contents: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - id: fact
         run: fact run stage coder --phase agent
         env:
           GH_TOKEN: ${{ github.token }}
+      - if: steps.fact.outputs.target != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.fact.outputs.target }}
+          path: .fact/code
+          persist-credentials: false
       - id: agent
+        if: steps.fact.outputs.prompt != ''
         uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1
         timeout-minutes: 30                  # limits.timeout
         with:
@@ -141,12 +166,14 @@ jobs:
           allowed_bots: ${{ steps.fact.outputs.allowed_bots }}
           claude_args: ${{ steps.fact.outputs.claude_args }}
           anthropic_api_key: ${{ secrets.FACT_ANTHROPIC_API_KEY }}
-      - if: always()
+      - id: collect
+        if: always() && steps.fact.outcome == 'success'
         run: fact run stage coder --phase collect
         env:
+          GH_TOKEN: ${{ github.token }}
           FACT_AGENT_CONCLUSION: ${{ steps.agent.outputs.conclusion }}
           FACT_AGENT_OUTPUT: ${{ steps.agent.outputs.structured_output }}
-      - if: always()
+      - if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: fact-result, path: .fact/result/ }
 
@@ -157,6 +184,10 @@ jobs:
     timeout-minutes: 10
     permissions: { actions: write, contents: write, issues: write, pull-requests: write }
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - uses: liatrio-labs/fact/setup@d354deb56c63549aeb43f4b1a664d7f46e34de25 # v0.0.14
         with: { version: [version] }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

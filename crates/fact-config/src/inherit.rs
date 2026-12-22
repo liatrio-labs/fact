@@ -443,7 +443,7 @@ fn value_of(node: &Node, layer: &Layer, source: &Source) -> Value {
     }
 }
 
-fn plain_of(node: &Node) -> Plain {
+pub(crate) fn plain_of(node: &Node) -> Plain {
     match node {
         Node::Text(text) => Plain::Text(text.clone()),
         Node::Map(entries) => Plain::Map(

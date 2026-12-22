@@ -448,10 +448,34 @@ Implement {{ item.key }} ({{ item.title }}) on {{ stage.branch }}.
 "
 }
 
-fn seed_coder_running(fake: &FakeGitHub) -> TaskRecord {
+fn seed_stage(root: &Path, fake: &FakeGitHub, record: &TaskRecord) {
+    let mut saved = record.clone();
+    let workflow = crate::workflow::for_tests(root);
+    saved.graph_digest = Some(workflow.clone());
+    if saved.phase == Some(RunPhase::Agent) {
+        let intent = super::IntentFile {
+            stage: saved.stage.clone(),
+            item: 7,
+            attempt: saved.attempt,
+            branch: saved
+                .stages
+                .get(&saved.stage)
+                .and_then(|stage| stage.branch.clone()),
+            graph_digest: workflow,
+            target: saved.target.clone(),
+        };
+        super::write_local_file(
+            root.join(super::INTENT_PATH),
+            &serde_json::to_string(&intent).unwrap(),
+        )
+        .unwrap();
+    }
+    tasks::seed(fake, &saved);
+}
+
+fn seed_coder_running(root: &Path, fake: &FakeGitHub) {
     let rec = tasks::at("coder", Status::Running, None);
-    tasks::seed(fake, &rec);
-    rec
+    seed_stage(root, fake, &rec);
 }
 
 #[test]
@@ -485,7 +509,7 @@ Work on {{ item.key }}.
 "#;
     let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
     let fake = tasks::repository();
-    seed_coder_running(&fake);
+    seed_coder_running(&root, &fake);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let gh_out = root.join("gh_out.txt");
     let deps = deps_with_env(
@@ -517,6 +541,7 @@ Work on {{ item.key }}.
     );
     let adapter = fact_adapters::issues::GitHubIssues::new(client, "acme", "web", tasks::BOT);
     let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::ApprovalBefore));
+    rec.graph_digest = Some(crate::workflow::for_tests(&root));
     rec.current_mut().approval_before = Some(fact_run::record::Approval {
         by: "alice".to_owned(),
         at: "2026-12-03T05:00:00Z".to_owned(),
@@ -562,7 +587,7 @@ Run hook.
     let ended_at = 1_796_274_000_u64;
     let mut rec = tasks::at("coder", Status::Running, None);
     rec.current_mut().last_run_ended_at = Some(fact_run::time::format_utc(ended_at));
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let gh_out = root.join("gh_out.txt");
@@ -622,7 +647,7 @@ Go.
 ";
     let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
     let fake = tasks::repository();
-    tasks::seed(&fake, &tasks::at("coder", Status::Running, None));
+    seed_stage(&root, &fake, &tasks::at("coder", Status::Running, None));
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(
         transport,
@@ -677,7 +702,7 @@ Implement {{ item.key }}: {{ item.title }}.
     let fake = tasks::repository();
     let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
     rec.current_mut().branch = Some("fact/7-add-a-thing".to_owned());
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
     let writes_before = fake.writes();
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
@@ -737,7 +762,7 @@ fn a_local_agent_run_writes_no_token_to_github_output() {
     let fake = tasks::repository();
     let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
     rec.current_mut().branch = Some("fact/7-add-a-thing".to_owned());
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let gh_out = root.join("gh_out.txt");
     let user_token = format!("gho_{}", "a1B2".repeat(9));
@@ -785,6 +810,11 @@ fn collect_normalizes_success_timeout_and_cancel() {
         ("coder.md", default_coder_md()),
     ]);
     let fake = tasks::repository();
+    seed_stage(
+        &root,
+        &fake,
+        &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+    );
     let transport = Arc::new(StageTransport::new(fake));
 
     let payload = json!({
@@ -932,7 +962,8 @@ fn an_open_pr_with_files_opens_a_draft_when_the_output_says_draft() {
     fs::write(&coder, drafted).expect("coder");
 
     let fake = tasks::repository();
-    tasks::seed(
+    seed_stage(
+        &root,
         &fake,
         &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
     );
@@ -959,7 +990,7 @@ fn finish_applies_allowed_outputs_rejects_disallowed_and_advances_stage() {
 
     let fake = tasks::repository();
     let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let summary_file = root.join("step_summary.md");
@@ -1010,7 +1041,7 @@ fn finish_needs_info_waits_and_dry_run_makes_zero_writes() {
 
     let fake = tasks::repository();
     let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
     let writes_before = fake.writes();
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(transport, &[], 1_796_172_000);
@@ -1071,7 +1102,7 @@ Check.
 "#;
     let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
     let fake = tasks::repository();
-    seed_coder_running(&fake);
+    seed_coder_running(&root, &fake);
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
     transport.set_issue_body(7, "## Acceptance criteria\n- [ ] Works end to end\n");
@@ -1186,7 +1217,8 @@ fn collect_then_finish_preserves_writes_and_review_changes_requested() {
             ("pull_requests", "write"),
         ],
     );
-    tasks::seed(
+    seed_stage(
+        &root,
         &fake,
         &tasks::at("reviewer", Status::Running, Some(RunPhase::Agent)),
     );
@@ -1273,7 +1305,7 @@ Review.
     ]);
     let fake = tasks::repository();
     let rec = tasks::at("reviewer", Status::Running, Some(RunPhase::Agent));
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
 
     let transport = Arc::new(StageTransport::new(fake.clone()));
     transport.set_pulls(vec![json!({
@@ -1360,7 +1392,13 @@ fn collect_without_a_structured_result_fails_closed() {
             ("_factory.md", basic_factory_md()),
             ("coder.md", default_coder_md()),
         ]);
-        let transport = Arc::new(StageTransport::new(tasks::repository()));
+        let fake = tasks::repository();
+        seed_stage(
+            &root,
+            &fake,
+            &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+        );
+        let transport = Arc::new(StageTransport::new(fake));
         let deps = deps_with_env(transport as Arc<dyn HttpTransport>, &env, 1_796_172_000);
         let res = run_stage(
             &root,
@@ -1394,7 +1432,7 @@ Go.
 ";
     let root = temp_factory(&[("_factory.md", basic_factory_md()), ("coder.md", coder)]);
     let fake = tasks::repository();
-    seed_coder_running(&fake);
+    seed_coder_running(&root, &fake);
     let transport = Arc::new(StageTransport::new(fake));
     transport.set_pulls(vec![json!({
         "number": 12,
@@ -1441,7 +1479,7 @@ fn finish_cut_off_in_outputs_fails_and_applies_nothing_twice() {
     let root = finish_fixture_factory();
     let fake = tasks::repository();
     let rec = tasks::at("coder", Status::Running, Some(RunPhase::Outputs));
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(transport, &[], 1_796_172_000);
     let res = run_stage(
@@ -1464,7 +1502,7 @@ fn finish_resumed_in_hooks_after_does_not_apply_the_outputs_again() {
     let fake = tasks::repository();
     let mut rec = tasks::at("coder", Status::Running, Some(RunPhase::HooksAfter));
     rec.current_mut().outcome = Some("done".to_owned());
-    tasks::seed(&fake, &rec);
+    seed_stage(&root, &fake, &rec);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(transport, &[], 1_796_172_000);
     let res = run_stage(
@@ -1498,7 +1536,11 @@ fn task_with_runs(number: u64, status: Status, runs_ago: &[u64], cost: f64) -> T
         record.log(&format_utc(ADMIT_NOW - ago), "agent_started", "");
     }
     record.agent_runs = u32::try_from(runs_ago.len()).unwrap_or(u32::MAX);
-    record.cost_usd_today = cost;
+    if let Some(ago) = runs_ago.last() {
+        record.attempt = record.agent_runs;
+        record.current_mut().attempts = record.attempt;
+        record.record_charge(ADMIT_NOW - ago, cost);
+    }
     record
 }
 
@@ -1626,6 +1668,54 @@ fn the_daily_budget_adds_up_the_spend_that_tasks_reported_today() {
         ..no_factory_limits()
     };
     assert!(admit(&more, &current, &history, ADMIT_NOW).is_ok());
+}
+
+#[test]
+fn a_daily_budget_requires_dated_charges_and_readable_history() {
+    let current = task_with_runs(7, Status::Running, &[600], 0.0);
+    let capped = shape_with_limits("  budget-per-day: 100usd\n");
+    let runs_only = shape_with_limits("  max-runs-per-day: 5\n");
+    let fake = tasks::repository();
+    fake.put_issue(8, "Legacy task");
+    let mut legacy = TaskRecord::new("acme-web", "acme/web#8", "coder");
+    legacy.cost_usd_today = 7.0;
+    legacy.log(&format_utc(ADMIT_NOW), "commented", "alice");
+    tasks::seed_task(&fake, 8, &legacy);
+    let adapter = issues_over(Arc::new(fake));
+    let refused = admit_on(&adapter, &capped, &current).expect_err("unknown charge time");
+    assert!(
+        refused.contains("charge history is incomplete"),
+        "{refused}"
+    );
+    assert!(admit_on(&adapter, &runs_only, &current).is_ok());
+
+    let fake = tasks::repository();
+    fake.put_issue(9, "Unreadable task");
+    fake.label_issue(9, "fact:stage:coder");
+    fake.label_issue(9, "fact:running");
+    fake.put_comment(9, tasks::BOT, "MEMBER", "<!-- fact:state v9\n{}\n-->");
+    let adapter = issues_over(Arc::new(fake));
+    let refused = admit_on(&adapter, &capped, &current).expect_err("unreadable prior record");
+    assert!(
+        refused.contains("task 9 has an unreadable record"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_daily_budget_includes_the_exact_cutoff_and_excludes_a_later_comment() {
+    let current = task_with_runs(7, Status::Running, &[600], 99.99);
+    let capped = shape_with_limits("  budget-per-day: 100usd\n");
+    for (age, allowed) in [(86_400, false), (86_401, true)] {
+        let fake = tasks::repository();
+        fake.put_issue(8, "Other task");
+        let mut other = task_with_runs(8, Status::Done, &[age], 0.01);
+        other.log(&format_utc(ADMIT_NOW), "commented", "alice");
+        tasks::seed_task(&fake, 8, &other);
+        let adapter = issues_over(Arc::new(fake));
+        let result = admit_on(&adapter, &capped, &current);
+        assert_eq!(result.is_ok(), allowed, "age {age}, admission {result:?}");
+    }
 }
 
 #[test]
@@ -1782,7 +1872,7 @@ fn run_cursor_agent(
         &[("contents", "write"), ("issues", "write")],
     );
     let rec = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
-    tasks::seed(&fake, &rec);
+    seed_stage(root, &fake, &rec);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     transport.set_cursor(cursor.clone());
     let mut env = vec![
@@ -1864,7 +1954,7 @@ fn a_cursor_stage_creates_its_branch_in_the_prepare_job_with_contents_write() {
         ("coder.md", cursor_coder()),
     ]);
     let fake = tasks::repository();
-    tasks::seed(&fake, &tasks::at("coder", Status::Running, None));
+    seed_stage(&root, &fake, &tasks::at("coder", Status::Running, None));
     let transport = Arc::new(StageTransport::new(fake.clone()));
     transport.set_cursor(FakeCursor::new(CURSOR_KEY));
     let token_file = root.join("fact-token");
@@ -2041,7 +2131,7 @@ impl Automation {
             "acme-web-factory",
             &[("contents", "write"), ("issues", "write")],
         );
-        tasks::seed(&fake, rec);
+        seed_stage(&root, &fake, rec);
         let transport = Arc::new(StageTransport::new(fake.clone()));
         let env = vec![
             ("FACT_APP_ID", "4242".to_owned()),
@@ -2213,7 +2303,7 @@ fn prepare_under_policy(cap: &str, lock_extra: &str) -> (Json, FakeGitHub) {
     ]);
     fs::write(root.join("policy.md"), policy_file(cap)).expect("write policy");
     let fake = tasks::repository();
-    seed_coder_running(&fake);
+    seed_coder_running(&root, &fake);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(transport, &[], 1_796_172_000);
     let res = run_stage(
@@ -2261,7 +2351,7 @@ fn prepare_under_lock(coder_digest: &str) -> (Json, FakeGitHub) {
         ("fact.lock", &lock),
     ]);
     let fake = tasks::repository();
-    seed_coder_running(&fake);
+    seed_coder_running(&root, &fake);
     let transport = Arc::new(StageTransport::new(fake.clone()));
     let deps = deps_with_env(transport, &[], 1_796_172_000);
     let res = run_stage(
@@ -2323,7 +2413,8 @@ struct ManagedRun {
 
 fn run_managed_agent(root: &Path, managed: &FakeManagedAgents, inventory: bool) -> ManagedRun {
     let fake = tasks::repository();
-    tasks::seed(
+    seed_stage(
+        root,
         &fake,
         &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
     );
@@ -2503,4 +2594,484 @@ fn a_managed_session_that_reaches_its_budget_fails_with_the_budget_reason() {
     .expect("json");
     assert_eq!(saved["outcome"], "failed");
     assert_eq!(saved["failure_reason"], "budget");
+}
+
+#[derive(Debug)]
+struct CutOffSave {
+    inner: StageTransport,
+    patch: AtomicUsize,
+    reject: usize,
+}
+
+impl HttpTransport for CutOffSave {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        if request.method == Method::Patch
+            && request.url.contains("/issues/comments/")
+            && self.patch.fetch_add(1, Ordering::SeqCst) + 1 == self.reject
+        {
+            return Box::pin(async move {
+                Ok(HttpResponse {
+                    status: 422,
+                    headers: BTreeMap::new(),
+                    body: json!({"message":"fixture rejected record save"}).to_string(),
+                })
+            });
+        }
+        self.inner.send(request)
+    }
+}
+
+#[test]
+fn finish_never_repeats_an_uncertain_output_or_hook() {
+    // Patches save output intent, output results, hook intent, hook receipt, then completion.
+    for reject in [2, 3, 4, 5] {
+        let root = finish_fixture_factory();
+        let coder = root.join(".fact/agents/coder.md");
+        let config = fs::read_to_string(&coder).unwrap();
+        let head = config.split_once("outputs:").unwrap().0;
+        fs::write(&coder, format!("{head}outputs:\n  comment: {{ max: 1 }}\nhooks:\n  after:\n    - comment: hook-notice\n---\nCode.\n")).unwrap();
+        let raw = json!({"outcome":"done","summary":"complete","cost_usd":0.75,
+                         "writes":[{"kind":"comment","body":"output-notice"}]});
+        fs::write(root.join(".fact/result/result.json"), raw.to_string()).unwrap();
+        let fake = tasks::repository();
+        let mut record = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+        record.current_mut().started_at = Some(format_utc(1_796_171_000));
+        record.current_mut().deadline = Some(format_utc(1_796_172_800));
+        seed_stage(&root, &fake, &record);
+        let deps = deps_with_env(
+            Arc::new(CutOffSave {
+                inner: StageTransport::new(fake.clone()),
+                patch: AtomicUsize::new(0),
+                reject,
+            }),
+            &[],
+            1_796_172_000,
+        );
+        let finish = || {
+            run_stage(
+                &root,
+                &[
+                    "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+                ],
+                &deps,
+            )
+        };
+        let first = finish();
+        assert_eq!(first.code, 5, "patch {reject}: {}", first.err);
+        let second = finish();
+        assert_eq!(second.code, 0, "patch {reject}: {}", second.err);
+        assert_eq!(finish().code, 0);
+        let replies = tasks::plain_replies(&fake);
+        let count = |word: &str| replies.iter().filter(|s| s.contains(word)).count();
+        assert_eq!(count("output-notice"), 1);
+        assert_eq!(
+            count("hook-notice"),
+            usize::from(reject != 2),
+            "patch {reject}"
+        );
+        let stored = tasks::record_of(&fake).unwrap();
+        assert_eq!(stored.cost_usd_today, 0.75);
+        if matches!(reject, 2 | 4) {
+            assert_eq!(stored.status, Status::Failed);
+            assert_eq!(stored.stage, "coder");
+        } else {
+            assert_eq!(stored.stage, "reviewer");
+        }
+    }
+}
+
+#[test]
+fn stale_artifact_cannot_finish_a_new_attempt() {
+    let root = finish_fixture_factory();
+    let fake = tasks::repository();
+    let mut record = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    record.attempt = 2;
+    seed_stage(&root, &fake, &record);
+    let path = root.join(super::INTENT_PATH);
+    let mut intent: Json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    intent["attempt"] = json!(1);
+    fs::write(path, intent.to_string()).unwrap();
+    let deps = deps_with_env(
+        Arc::new(StageTransport::new(fake.clone())),
+        &[],
+        1_796_172_000,
+    );
+    let result = run_stage(
+        &root,
+        &[
+            "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+        ],
+        &deps,
+    );
+    assert_ne!(result.code, 0);
+    assert_eq!(fake.pulls(), Vec::<fact_testkit::github::FakePull>::new());
+    assert_eq!(
+        tasks::record_of(&fake).unwrap().phase,
+        Some(RunPhase::Agent)
+    );
+}
+
+#[derive(Debug)]
+struct LostReply(StageTransport);
+
+impl HttpTransport for LostReply {
+    fn send(&self, request: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, TransportError>> {
+        let pull = request.method == Method::Post && request.url.ends_with("/pulls");
+        let lose = request.method == Method::Post
+            && request.url.ends_with("/issues/7/comments")
+            && request
+                .body
+                .as_deref()
+                .is_some_and(|s| s.contains("one-visible-comment"));
+        Box::pin(async move {
+            let mut response = self.0.send(request).await?;
+            if pull {
+                response.status = 503;
+                response.body = "{}".to_owned();
+            }
+            if lose {
+                Err(TransportError::Timeout)
+            } else {
+                Ok(response)
+            }
+        })
+    }
+}
+
+#[test]
+fn an_accepted_comment_with_a_lost_response_stops_before_after_hooks() {
+    let root = finish_fixture_factory();
+    let file = root.join(".fact/agents/coder.md");
+    let text = fs::read_to_string(&file).unwrap();
+    let head = text.split_once("outputs:").unwrap().0;
+    fs::write(&file, format!("{head}outputs:\n  comment: {{ max: 1 }}\nhooks:\n  after:\n    - comment: follow-up-notice\n---\nCode.\n")).unwrap();
+    let raw = json!({"outcome":"done","writes":[{"kind":"comment","body":"one-visible-comment"}]});
+    fs::write(root.join(super::RESULT_PATH), raw.to_string()).unwrap();
+    let fake = tasks::repository();
+    seed_stage(
+        &root,
+        &fake,
+        &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+    );
+    let deps = deps_with_env(
+        Arc::new(LostReply(StageTransport::new(fake.clone()))),
+        &[],
+        1_796_172_000,
+    );
+    for _ in 0..2 {
+        let result = run_stage(
+            &root,
+            &[
+                "--json", "run", "stage", "coder", "--item", "7", "--phase", "finish",
+            ],
+            &deps,
+        );
+        assert_eq!(result.code, 0, "{}", result.err);
+    }
+    let record = tasks::record_of(&fake).unwrap();
+    assert_eq!(record.status, Status::Failed);
+    assert_eq!(record.stage, "coder");
+    let posts = tasks::plain_replies(&fake);
+    assert_eq!(
+        posts
+            .iter()
+            .filter(|s| s.contains("one-visible-comment"))
+            .count(),
+        1
+    );
+    assert!(!posts.iter().any(|s| s.contains("follow-up-notice")));
+}
+
+#[test]
+fn a_targeted_pull_and_its_review_stay_together_while_the_task_stays_home() {
+    use fact_testkit::github::FakeOrganization;
+    let root = finish_fixture_factory();
+    let agents = root.join(".fact/agents");
+    fs::write(
+        agents.join("_factory.md"),
+        basic_factory_md().replace(
+            "version: 1",
+            "version: 1\nrepository:\n  repos: [acme/api, acme/docs]",
+        ),
+    )
+    .unwrap();
+    let coder = agents.join("coder.md");
+    fs::write(
+        &coder,
+        fs::read_to_string(&coder)
+            .unwrap()
+            .replace("    max: 1", "    max: 1\n    draft: true")
+            .replace(
+                "      set-status: In Review",
+                "      comment: Ordered review",
+            ),
+    )
+    .unwrap();
+    let reviewer = reviewer_stage_md("  review: { max: 1 }")
+        .replace("trigger: intake", "trigger: coder.done")
+        .replace(
+            "Review {{ item.key }}.",
+            "Review {{ repo.full_name }} PR {{ pr.number }} for {{ item.title }}.",
+        );
+    fs::write(agents.join("reviewer.md"), reviewer).unwrap();
+    let home = tasks::repository();
+    let api = FakeGitHub::new("acme", "api");
+    let transport = Arc::new(FakeOrganization::new(vec![home.clone(), api.clone()]));
+    let mut saved = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    saved.target = Some("acme/api".to_owned());
+    seed_stage(&root, &home, &saved);
+    let output = root.join("step-outputs");
+    let deps = deps_with_env(
+        transport.clone(),
+        &[("GITHUB_OUTPUT", output.display().to_string())],
+        ADMIT_NOW,
+    );
+    let phase = |stage: &str, phase: &str, deps: &AuthDeps| {
+        let result = run_stage(
+            &root,
+            &["run", "stage", stage, "--item", "7", "--phase", phase],
+            deps,
+        );
+        assert_eq!(
+            result.code, 0,
+            "{stage} {phase} {} {}",
+            result.out, result.err
+        );
+    };
+    phase("coder", "finish", &deps);
+    assert_eq!(home.pulls(), Vec::<fact_testkit::github::FakePull>::new());
+    assert_eq!(api.pulls().len(), 1);
+    let pull = &api.pulls()[0];
+    assert!(pull.draft);
+    assert!(home.issue_labels(7).contains("fact:stage:reviewer"));
+    assert!(home.issue_labels(7).contains("ready-for-review"));
+    assert!(
+        home.issue_comments(7)
+            .iter()
+            .any(|comment| comment.body.contains("Ordered review"))
+    );
+    phase("reviewer", "prepare", &deps);
+    phase("reviewer", "agent", &deps);
+    let text = fs::read_to_string(output).unwrap();
+    assert!(text.contains("target=acme/api"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "Review acme/api PR {} for Add a thing",
+            pull.number
+        )),
+        "{text}"
+    );
+    let raw = json!({"outcome": "done", "writes": [{"kind": "review", "verdict": "comment", "body": "Reviewed."}]});
+    let result = deps_with_env(
+        transport,
+        &[("FACT_AGENT_OUTPUT", raw.to_string())],
+        ADMIT_NOW,
+    );
+    phase("reviewer", "collect", &result);
+    phase("reviewer", "finish", &deps);
+    assert_eq!(api.pull_reviews(pull.number).len(), 1);
+    assert_eq!(api.pulls().len(), 1);
+    assert_eq!(tasks::record_of(&home).unwrap().status, Status::Waiting);
+    assert!(
+        home.requests()
+            .iter()
+            .all(|r| !r.contains("/repos/acme/web/pulls"))
+    );
+    assert!(
+        api.requests()
+            .iter()
+            .all(|r| !r.contains("/repos/acme/api/issues/7"))
+    );
+}
+
+#[test]
+fn a_changed_gate_or_legacy_workflow_stops_finish_before_a_pull_or_transition() {
+    for legacy in [false, true] {
+        let root = finish_fixture_factory();
+        let fake = tasks::repository();
+        let record = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+        if legacy {
+            tasks::seed(&fake, &record);
+        } else {
+            seed_stage(&root, &fake, &record);
+            let path = root.join(".fact/agents/coder.md");
+            let coder = fs::read_to_string(&path).unwrap();
+            fs::write(
+                &path,
+                coder.replace(
+                    "trigger: intake",
+                    "trigger: intake\napproval:\n  before: { wait-for: command }",
+                ),
+            )
+            .unwrap();
+        }
+        let deps = deps_with_env(Arc::new(StageTransport::new(fake.clone())), &[], ADMIT_NOW);
+        let result = run_stage(
+            &root,
+            &["run", "stage", "coder", "--item", "7", "--phase", "finish"],
+            &deps,
+        );
+        assert_eq!(result.code, 1, "{}", result.err);
+        assert!(
+            result.err.contains(if legacy {
+                "missing workflow identity"
+            } else {
+                "workflow mismatch"
+            }),
+            "{}",
+            result.err
+        );
+        let saved = tasks::record_of(&fake).unwrap();
+        assert_eq!(saved.stage, "coder");
+        assert_eq!(saved.status, Status::Paused);
+        assert_eq!(fake.pulls(), Vec::<fact_testkit::github::FakePull>::new());
+        assert!(!fake.issue_labels(7).contains("fact:stage:reviewer"));
+    }
+}
+
+#[test]
+fn an_undeclared_target_stops_before_branch_or_pull_access() {
+    let root = finish_fixture_factory();
+    let fake = tasks::repository();
+    let mut record = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    record.target = Some("acme/api".to_owned());
+    seed_stage(&root, &fake, &record);
+    let deps = deps_with_env(Arc::new(StageTransport::new(fake.clone())), &[], ADMIT_NOW);
+    let result = run_stage(
+        &root,
+        &["run", "stage", "coder", "--item", "7", "--phase", "finish"],
+        &deps,
+    );
+    assert_eq!(result.code, 1, "{}", result.err);
+    assert!(result.err.contains("invalid destination"), "{}", result.err);
+    assert_eq!(tasks::record_of(&fake).unwrap().status, Status::Paused);
+    assert!(
+        fake.requests()
+            .iter()
+            .all(|r| !r.contains("/pulls") && !r.contains("/git/"))
+    );
+}
+
+#[test]
+fn a_superseded_job_cannot_dispatch_or_collect() {
+    let root = temp_factory(&[
+        ("_factory.md", basic_factory_md()),
+        ("coder.md", default_coder_md()),
+    ]);
+    let fake = tasks::repository();
+    let mut record = tasks::at("coder", Status::Running, Some(RunPhase::Agent));
+    record.current_mut().workflow_run = Some("23".to_owned());
+    seed_stage(&root, &fake, &record);
+    let deps = deps_with_env(
+        Arc::new(StageTransport::new(fake.clone())),
+        &[("GITHUB_RUN_ID", "22".to_owned())],
+        ADMIT_NOW,
+    );
+    for phase in ["agent", "collect"] {
+        let result = run_stage(
+            &root,
+            &["run", "stage", "coder", "--item", "7", "--phase", phase],
+            &deps,
+        );
+        assert_eq!(result.code, 1, "{}", result.err);
+        assert!(result.err.contains("workflow"), "{}", result.err);
+        assert!(!root.join(super::RESULT_PATH).exists());
+    }
+    assert!(fake.requests().iter().all(|r| !r.contains("/pulls")));
+}
+
+#[test]
+fn a_definition_survives_map_reordering_but_binds_prompts_limits_and_routes() {
+    let definition = |factory: &str, coder: &str| {
+        let root = temp_factory(&[("_factory.md", factory), ("coder.md", coder)]);
+        crate::workflow::for_tests(&root)
+    };
+    let factory = basic_factory_md();
+    let coder = default_coder_md();
+    let expected = definition(factory, coder);
+    let ordered = coder.replace(
+        "    max: 1\n    draft: false",
+        "    draft: false\n    max: 1",
+    );
+    let sorted = factory.replace("version: 1\nname: acme-web", "name: acme-web\nversion: 1");
+    assert_eq!(expected, definition(&sorted, &ordered));
+    for changed in [
+        coder.replace("Implement {{", "Change {{"),
+        coder.replace("timeout: 15m", "timeout: 25m"),
+        coder.replace("draft: false", "draft: true"),
+        coder.replace("wait-for: pr-merged", "wait-for: command"),
+    ] {
+        assert_ne!(expected, definition(factory, &changed));
+    }
+    let targets = factory.replace("version: 1", "version: 1\nrepository:\n  repos: [acme/api]");
+    assert_ne!(expected, definition(&targets, coder));
+}
+
+#[test]
+fn a_server_error_after_accepting_a_pull_request_cannot_trigger_a_second_creation() {
+    let root = finish_fixture_factory();
+    let fake = tasks::repository();
+    seed_stage(
+        &root,
+        &fake,
+        &tasks::at("coder", Status::Running, Some(RunPhase::Agent)),
+    );
+    let deps = deps_with_env(
+        Arc::new(LostReply(StageTransport::new(fake.clone()))),
+        &[],
+        ADMIT_NOW,
+    );
+    for _ in 0..2 {
+        let result = run_stage(
+            &root,
+            &["run", "stage", "coder", "--item", "7", "--phase", "finish"],
+            &deps,
+        );
+        assert_eq!(result.code, 0, "{}", result.err);
+    }
+    let record = tasks::record_of(&fake).unwrap();
+    assert_eq!(record.status, Status::Failed);
+    assert_eq!(record.stage, "coder");
+    assert_eq!(fake.pulls().len(), 1);
+    assert_eq!(
+        fake.requests()
+            .iter()
+            .filter(|s| s.as_str() == "POST /repos/acme/web/pulls")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_requested_replacement_finishes_from_the_receipts_without_an_agent_artifact() {
+    use fact_run::finish::{Checkpoint, FinishAttempt};
+    let root = finish_fixture_factory();
+    fs::remove_dir_all(root.join(".fact/result")).unwrap();
+    let fake = tasks::repository();
+    let mut record = tasks::at("coder", Status::Running, Some(RunPhase::HooksAfter));
+    record.current_mut().outcome = Some("done".to_owned());
+    record.record_charge(ADMIT_NOW - 10, 7.0);
+    let mut saved = FinishAttempt::start(&record, "123".to_owned());
+    saved.point = Checkpoint::NextHook(1);
+    saved.requested_at = Some(ADMIT_NOW - 1);
+    record.finish = Some(saved);
+    seed_stage(&root, &fake, &record);
+    for (run, code) in [("123", 1), ("124", 0), ("124", 0)] {
+        let deps = deps_with_env(
+            Arc::new(StageTransport::new(fake.clone())),
+            &[("GITHUB_RUN_ID", run.to_owned())],
+            ADMIT_NOW,
+        );
+        let result = run_stage(
+            &root,
+            &["run", "stage", "coder", "--item", "7", "--phase", "finish"],
+            &deps,
+        );
+        assert_eq!(result.code, code, "{} {}", result.out, result.err);
+    }
+    let done = tasks::record_of(&fake).unwrap();
+    assert_eq!(done.stage, "reviewer");
+    assert!(done.finish.is_none());
+    assert_eq!(done.stages["coder"].charges.len(), 1);
+    assert_eq!(fake.pulls(), Vec::<fact_testkit::github::FakePull>::new());
 }

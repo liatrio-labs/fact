@@ -135,27 +135,7 @@ async fn act(facts: &Facts<'_>, id: &TaskId, verb: Verb) -> Result<Done, Provide
             ),
         ));
     }
-    let stages: Vec<&str> = facts.shape.agents.iter().map(|a| a.id.as_str()).collect();
-    let item = format!("{}#{}", facts.repository, id.as_str());
-    let context = Context {
-        factory: facts.shape.name.as_deref().unwrap_or("factory"),
-        item: &item,
-        intake_stage: stages.first().copied().unwrap_or_default(),
-        stages: &stages,
-        queue_intake: false,
-        gate: None,
-        rejected_routes: false,
-        changes_routes: false,
-        now: facts.now,
-        target: Target::Home,
-        starts: &[],
-    };
-    let incoming = Incoming::Comment {
-        by,
-        trusted: true,
-        body: format!("/fact {}", verb.word()),
-    };
-    let decision = decide(Some(&record), &incoming, &context);
+    let decision = command(facts, id, verb, by, &record);
     let Some(next) = decision.record.as_ref() else {
         let why = decision
             .ignored
@@ -178,6 +158,21 @@ async fn act(facts: &Facts<'_>, id: &TaskId, verb: Verb) -> Result<Done, Provide
             ),
         ));
     };
+    if verb == Verb::Retry
+        && let Err(reason) =
+            crate::workflow::destination(facts.shape, &facts.workflow, &facts.repository, next)
+    {
+        return Ok(Done::Refused(
+            REFUSED,
+            Box::new(
+                Diagnostic::new(
+                    &codes::MW0903,
+                    format!("task #{} cannot retry now", id.as_str()),
+                )
+                .note(reason),
+            ),
+        ));
+    }
     let applied = task::apply(facts, id, &decision, Some(next)).await?;
     Ok(Done::Changed(Outcome {
         schema: verb.schema(),
@@ -188,6 +183,36 @@ async fn act(facts: &Facts<'_>, id: &TaskId, verb: Verb) -> Result<Done, Provide
         stage: next.stage.clone(),
         retriggered: applied.retriggered,
     }))
+}
+
+fn command(
+    facts: &Facts<'_>,
+    id: &TaskId,
+    verb: Verb,
+    by: fact_run::Person,
+    record: &TaskRecord,
+) -> fact_run::Decision {
+    let stages: Vec<&str> = facts.shape.agents.iter().map(|a| a.id.as_str()).collect();
+    let item = format!("{}#{}", facts.repository, id.as_str());
+    let context = Context {
+        factory: facts.shape.name.as_deref().unwrap_or("factory"),
+        item: &item,
+        intake_stage: stages.first().copied().unwrap_or_default(),
+        stages: &stages,
+        queue_intake: false,
+        gate: None,
+        rejected_routes: false,
+        changes_routes: false,
+        now: facts.now,
+        target: Target::Home,
+        starts: &[],
+    };
+    let incoming = Incoming::Comment {
+        by,
+        trusted: true,
+        body: format!("/fact {}", verb.word()),
+    };
+    decide(Some(record), &incoming, &context)
 }
 
 fn report<O: Write, E: Write>(

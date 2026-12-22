@@ -341,15 +341,14 @@ fn emulated_run_limits_enforce_turns_and_budget_boundaries() {
 fn factory_usage_preserves_subcent_spend_across_records() {
     use crate::time::format_utc;
 
-    let mut tasks: Vec<TaskRecord> = (1..=3)
-        .map(|n| {
-            let mut r = TaskRecord::new("acme", &format!("acme/web#{n}"), "planner");
-            r.status = Status::Done;
-            r.cost_usd_today = 0.004;
-            r.log(&format_utc(10_000 + n), "dispatched", "");
-            r
-        })
-        .collect();
+    let task = |n: u64, usd| {
+        let mut r = TaskRecord::new("acme", &format!("acme/web#{n}"), "planner");
+        r.status = Status::Done;
+        r.record_charge(10_000 + n, usd);
+        r.log(&format_utc(10_000 + n), "dispatched", "");
+        r
+    };
+    let mut tasks: Vec<TaskRecord> = (1..=3).map(|n| task(n, 0.004)).collect();
     let records: Vec<&TaskRecord> = tasks.iter().collect();
     let usage = FactoryUsage::from_records(None, &records, 10_500);
     // 3 * $0.004 = $0.012 -> ceiling is 2 cents ($0.02), not 0 cents and not 3 cents.
@@ -363,7 +362,7 @@ fn factory_usage_preserves_subcent_spend_across_records() {
 
     // Exact $0.004 + $0.006 = $0.010 -> 1 cent.
     tasks.pop();
-    tasks[1].cost_usd_today = 0.006;
+    tasks[1] = task(2, 0.006);
     let exact_records: Vec<&TaskRecord> = tasks.iter().collect();
     let exact = FactoryUsage::from_records(None, &exact_records, 10_500);
     assert_eq!(exact.spend_today, Some(Amount::from_cents(1)));
@@ -376,7 +375,7 @@ fn factory_usage_from_records_rolls_24h_window_with_fake_clock() {
     let mut active = TaskRecord::new("acme", "acme/web#1", "coder");
     active.status = Status::Running;
     active.agent_runs = 2;
-    active.cost_usd_today = 3.50;
+    active.record_charge(100_500, 3.50);
     active.log(&format_utc(100_000), "dispatched", "");
     active.log(&format_utc(100_500), "dispatched", "");
 
@@ -387,7 +386,7 @@ fn factory_usage_from_records_rolls_24h_window_with_fake_clock() {
     let mut done = TaskRecord::new("acme", "acme/web#3", "reviewer");
     done.status = Status::Done;
     done.agent_runs = 3;
-    done.cost_usd_today = 4.50;
+    done.record_charge(50_200, 4.50);
     done.log(&format_utc(50_000), "dispatched", "");
     done.log(&format_utc(50_100), "dispatched", "");
     done.log(&format_utc(50_200), "dispatched", "");
@@ -395,7 +394,7 @@ fn factory_usage_from_records_rolls_24h_window_with_fake_clock() {
     let mut stale = TaskRecord::new("acme", "acme/web#4", "reviewer");
     stale.status = Status::Done;
     stale.agent_runs = 10;
-    stale.cost_usd_today = 99.0;
+    stale.record_charge(10_000, 99.0);
     stale.log(&format_utc(10_000), "dispatched", "");
 
     let records = [&active, &queued, &done, &stale];
@@ -425,6 +424,93 @@ fn factory_usage_from_records_rolls_24h_window_with_fake_clock() {
     let empty_day = FactoryUsage::from_records(Some(&active), &records, after_all);
     assert_eq!(empty_day.runs_today, 0);
     assert_eq!(empty_day.spend_today, None);
+}
+
+#[test]
+fn only_receipt_time_selects_cost_even_after_the_log_rolls_over() {
+    use crate::record::MAX_EVENTS;
+    use crate::time::format_utc;
+
+    let now = 100_000;
+    let mut record = TaskRecord::new("acme", "7", "reviewer");
+    record.record_charge(now - DAY_SECONDS - 1, 7.0);
+    record.attempt += 1;
+    record.record_charge(now - DAY_SECONDS, 1.0);
+    record.record_charge(now, 9.0);
+    record.stage = "coder".into();
+    record.attempt = 1;
+    record.record_charge(now + 1, 3.0);
+    for _ in 0..MAX_EVENTS {
+        record.log(&format_utc(now), "commented", "alice");
+    }
+    let saved = serde_json::to_string(&record).expect("save receipts");
+    let restored: TaskRecord = serde_json::from_str(&saved).expect("restore receipts");
+    assert_eq!(record, restored);
+    let usage = |at| FactoryUsage::from_records(None, &[&restored], at);
+    assert_eq!(usage(now).spend_today, Some(Amount::from_cents(100)));
+    assert_eq!(usage(now + 1).spend_today, Some(Amount::from_cents(300)));
+    assert_eq!(usage(now + DAY_SECONDS + 2).spend_today, None);
+    assert!(!usage(now).spend_incomplete);
+}
+
+#[test]
+fn a_new_charge_cannot_repair_a_legacy_aggregate() {
+    let mut record = TaskRecord::new("acme", "7", "coder");
+    record.cost_usd_today = 7.0;
+    let limits = FactoryLimits {
+        budget_per_day: Some(Amount::from_cents(10_000)),
+        ..FactoryLimits::default()
+    };
+    let usage = FactoryUsage::from_records(None, &[&record], 100_000);
+    assert!(usage.spend_incomplete);
+    assert_eq!(usage.spend_today, None);
+    assert_eq!(admit_run(&FactoryLimits::default(), &usage), Ok(()));
+    assert_eq!(admit_run(&limits, &usage), Err(Stop::IncompleteSpend));
+    record.record_charge(100_000, 2.0);
+    let usage = FactoryUsage::from_records(None, &[&record], 100_000);
+    assert_eq!(usage.spend_today, Some(Amount::from_cents(200)));
+    let stop = admit_run(&limits, &usage).expect_err("undated aggregate");
+    insta::assert_snapshot!(
+        stop.summary(&limits),
+        @"cannot check budget-per-day because charge history is incomplete. Inspect the task records before retrying."
+    );
+}
+
+#[test]
+fn zero_cost_reports_do_not_crowd_out_a_paid_receipt() {
+    use crate::record::MAX_CHARGES;
+
+    let mut record = TaskRecord::new("acme", "7", "coder");
+    record.record_charge(1, 7.0);
+    for attempt in 2..=u32::try_from(MAX_CHARGES + 1).expect("small cap") {
+        record.attempt = attempt;
+        record.record_charge(u64::from(attempt), 0.0);
+    }
+    let usage = FactoryUsage::from_records(None, &[&record], DAY_SECONDS);
+    assert_eq!(usage.spend_today, Some(Amount::from_cents(700)));
+    assert!(!usage.spend_incomplete);
+}
+
+#[test]
+fn losing_a_recent_receipt_holds_a_budget_until_the_charge_expires() {
+    use crate::record::MAX_CHARGES;
+
+    let mut record = TaskRecord::new("acme", "7", "coder");
+    for attempt in 1..=u32::try_from(MAX_CHARGES + 1).expect("small cap") {
+        record.attempt = attempt;
+        record.record_charge(u64::from(attempt), 0.01);
+    }
+    assert_eq!(record.stages["coder"].charges.len(), MAX_CHARGES);
+    let saved = serde_json::to_string(&record).expect("save receipts");
+    let restored = serde_json::from_str(&saved).expect("restore receipts");
+    let at_expiry = FactoryUsage::from_records(None, &[&restored], DAY_SECONDS + 1);
+    assert!(at_expiry.spend_incomplete);
+    let after_expiry = FactoryUsage::from_records(None, &[&restored], DAY_SECONDS + 2);
+    assert!(!after_expiry.spend_incomplete);
+    assert_eq!(
+        after_expiry.spend_today,
+        Some(Amount::from_cents(MAX_CHARGES as u64))
+    );
 }
 
 #[test]
@@ -534,7 +620,7 @@ proptest! {
     }
 
     #[test]
-    fn advancing_clock_never_grows_24h_runs_or_spend(
+    fn advancing_clock_preserves_run_monotonicity_and_only_counts_in_window_charges(
         event_at in 100_000u64..200_000,
         runs in 0u32..20,
         cents in 0u64..50_000,
@@ -547,13 +633,16 @@ proptest! {
         record.agent_runs = runs;
         #[expect(clippy::cast_precision_loss, reason = "cents <= 50_000 fits exactly in f64")]
         {
-            record.cost_usd_today = cents as f64 / 100.0;
+            record.record_charge(event_at, cents as f64 / 100.0);
         }
         record.log(&format_utc(event_at), "intake", "alice");
 
+        let expected = |at| (cents > 0 && event_at <= at && at <= event_at + DAY_SECONDS)
+            .then_some(Amount::from_cents(cents));
         let before = FactoryUsage::from_records(Some(&record), &[&record], now);
-        let after = FactoryUsage::from_records(Some(&record), &[&record], now.saturating_add(later));
+        let after = FactoryUsage::from_records(Some(&record), &[&record], now + later);
         prop_assert!(after.runs_today <= before.runs_today);
-        prop_assert!(after.spend_today <= before.spend_today);
+        prop_assert_eq!(before.spend_today, expected(now));
+        prop_assert_eq!(after.spend_today, expected(now + later));
     }
 }

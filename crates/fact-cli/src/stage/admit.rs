@@ -34,7 +34,7 @@ pub(super) async fn admit_factory_run(
 ) -> Result<(), String> {
     let limits = factory_limits(shape);
     let history = if limits.max_runs_per_day.is_some() || limits.budget_per_day.is_some() {
-        recent_records(adapter, cx, task_id, now)
+        recent_records(adapter, cx, task_id, now, limits.budget_per_day.is_some())
             .await
             .map_err(|error| format!("could not read the runs of the last day: {error}"))?
     } else {
@@ -55,13 +55,13 @@ pub(super) fn admit(
     admit_run(limits, &usage).map_err(|stop| stop.summary(limits))
 }
 
-/// The records of the other tasks that are in flight, or done since a day ago. A task whose
-/// record is missing or cannot be read adds nothing.
+/// A missing record is outside the factory. An unreadable one leaves daily spending unknown.
 async fn recent_records(
     adapter: &GitHubIssues,
     cx: &RunCx,
     current: &TaskId,
     now: Seconds,
+    require_spend: bool,
 ) -> Result<Vec<TaskRecord>, ProviderError> {
     let since = format_utc(now.saturating_sub(DAY));
     let mut ids: Vec<TaskId> = adapter
@@ -82,8 +82,17 @@ async fn recent_records(
 
     let mut records = Vec::new();
     for id in ids.into_iter().filter(|id| id != current) {
-        if let RecordState::Read(record) = adapter.record_state(cx, &id).await? {
-            records.push(*record);
+        match adapter.record_state(cx, &id).await? {
+            RecordState::Read(record) => records.push(*record),
+            RecordState::Unreadable(_) if require_spend => {
+                return Err(ProviderError::Failed {
+                    reason: format!(
+                        "cannot check budget-per-day because task {} has an unreadable record. Inspect it before retrying.",
+                        id.as_str()
+                    ),
+                });
+            }
+            RecordState::Missing | RecordState::Unreadable(_) => {}
         }
     }
     Ok(records)

@@ -208,6 +208,18 @@ fact trusts a record only if the factory identity authored it. A record from any
 
 In [token-only mode](0006-identity-and-secrets.md#token-only-mode) the author is `github-actions[bot]`, which every workflow in the repository shares. The record then carries `written_by_run`, the id of the Actions run that wrote it. fact trusts the record only if that run belongs to a workflow under `.github/workflows/fact-`. The field is absent in the other modes.
 
+### Workflow and destination
+
+Intake binds the task to the resolved graph, factory settings, effective agent settings and prompt bodies in `graph_digest`. Reordering a mapping leaves this identity unchanged. A missing identity or a different definition stops work before the next code effect. Running and waiting tasks pause, except that an intake awaiting its first repository label stays waiting and rejects selection under a different workflow. Reconcile skips mismatched queued work. Restore the saved definition before resuming or start a fresh task. A legacy record without an identity needs a fresh task.
+
+In a multi-repository factory, intake waits for a single declared repository. The saved `target` determines the branch, pull request and review. Task state, issue comments and labels stay in the home repository. A missing or removed destination cannot redirect work home. Generated jobs load the definition from the home default branch. The Claude action works on target code under `.fact/code`. Regenerate workflows on upgrade. The standard broker and job token are scoped to the home repository. Reading a private target and writing its PR require access to that repository. Selecting a target grants no access.
+
+### Route and spend history
+
+The task keeps bounded route counts separately from its 200 most recent events. A short legacy log can supply the initial counts. A full legacy log without counts cannot establish a remaining allowance, so a bounded return stops for inspection.
+
+Each stage records the first reported charge for an attempt with its finish time. Admission sums the reports from 86,400 seconds ago through now, excludes future reports and rounds the total up to cents once. `cost_usd_today` remains a cumulative display field. The task retains up to 512 receipts across stages and drops zero-cost receipts first. Losing a paid receipt blocks budgeted starts while it could still count. An unreadable record or undated positive total also blocks a budgeted start. Limits rely on the adapter returning all relevant tasks and all charges the provider reports.
+
 ### The stage marker wins on stage
 
 If a person moves a task by changing its stage marker in the project tool, that is a valid instruction. `fact run signal` sees the change from a person with sufficient permission, records a `manual_move` event in the task record, and the new stage starts. If the marker and the record disagree for any other reason, the marker wins and fact rewrites the record to match, recording `repaired`. A marker change by someone without permission is reverted, with a comment.
@@ -231,7 +243,9 @@ Every `fact run stage` and `fact run signal` invocation does:
 5. Do the work of the current phase (approval request, hook actions, agent dispatch).
 6. Write the result: handoff, phase result in the task record; when the stage has an outcome, emit `<id>.<outcome>` and change the stage marker to the triggered agent file, last.
 
-Because the stage marker change is last, a job that dies after step 4 leaves the task in `running` with a deadline. `reconcile` finds it past the deadline, checks the provider (an agent may have finished; a pull request may exist), and either completes the transition or marks it `failed` with reason `interrupted`. Dispatch is idempotent (Cursor `agentId`, record checks for others), so retrying step 5 does not start a second agent.
+The stage checks the result against the item, workflow, destination, stage, attempt and owning run. Before applying outputs it saves the outcome, charge and owner. It saves the output receipts before starting after-hooks. For each matching hook it records the hook index before invoking it and the next index after success. A replacement can use the saved receipts without the agent artifact.
+
+A failed output stops the transition. During finish a timeout or a server error cannot trigger an automatic repeat of a write. Inspect the remote destination before manually retrying an interrupted task. A hold cannot undo an external request already in progress. Reading back the record and marker detects intervening changes but cannot make a later write atomic. Per-task serialization remains required.
 
 ### Reconcile
 
@@ -250,10 +264,14 @@ Because the stage marker change is last, a job that dies after step 4 leaves the
 
 It processes tasks oldest first and stops at a time budget (default 5 minutes) so a large backlog does not create a long-running job.
 
-Built in slice 29, in part. `fact_run::reconcile::decide` is a pure function of the record, the stage's limits, whether `max-items-in-flight` leaves room, and the clock. `fact reconcile` lists the tasks in flight, sorts them by number, reads each record, and applies the answer with the same writes as a signal. A task that is not `running` or `queued` is left alone.
+Built in slice 29, in part. `fact_run::reconcile::decide` is a pure function of the record, the stage's limits, whether `max-items-in-flight` leaves room, and the clock. `fact reconcile` lists the tasks in flight, sorts them by number, reads each record, and applies the answer with the same writes as a signal. The CLI checks workflow identity, interrupted finishes and missed signals before ordinary deadline and capacity decisions.
 
 | State of the task | What reconcile does |
 | --- | --- |
+| The workflow owning outputs or after-hooks is still live | Clear any period of uncertainty and leave the attempt running, even past the agent deadline. |
+| The workflow status is unknown | Persist the first unknown observation across restarts. At the first poll after 30 continuous minutes, including the exact boundary, mark the task failed as interrupted and alert the operator. |
+| The owner has stopped and the output receipt is durable | Request one continuation from the next hook or an interrupted read-only check. A replacement must take ownership within 30 minutes. |
+| The stopped owner might have written an output or run a side-effecting hook, or ownership is missing | Mark the task failed as interrupted. Inspect the destination before any manual retry. |
 | `running` in the agent phase, a provider and a run recorded for the stage, and the provider says the run failed | Fails the task with the reason `run_failed`, sets `last_run_ended_at`, and comments with the first line of the provider's reason and `/fact retry`. |
 | The same, and the provider says the run was stopped | Fails the task with the reason `cancelled` and comments. |
 | The same, and the provider says the run is still working past the stage deadline | Asks the provider to stop the run, then fails the task with the reason `timeout`. When the provider refuses to stop it, the task still fails, and the report names the task. |

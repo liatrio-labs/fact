@@ -31,7 +31,7 @@ pub(super) fn is_managed(ctx: &PhaseRunArgs<'_>) -> bool {
 }
 
 async fn ids(ctx: &PhaseRunArgs<'_>, env: &StageEnv<'_>) -> Result<(String, String), StageError> {
-    let read = inventory::read(env.client, ctx.repo.owner(), ctx.repo.name())
+    let read = inventory::read(env.client, ctx.home.owner(), ctx.home.name())
         .await
         .map_err(|error| StageError::Runtime(format!("cannot read the inventory: {error}")))?
         .unwrap_or_default();

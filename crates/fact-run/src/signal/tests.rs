@@ -613,6 +613,28 @@ fn a_marker_move_by_a_writer_is_a_manual_move() {
 }
 
 #[test]
+fn revisiting_a_stage_by_marker_or_command_preserves_its_prior_attempt() {
+    let mut record = waiting(Phase::ApprovalAfter);
+    let planner = record.stages.entry("planner".into()).or_default();
+    planner.attempts = 3;
+    planner.outcome = Some("done".into());
+    let command_gate = gate(WaitFor::Command);
+    for incoming in [
+        Incoming::Marker {
+            by: writer(),
+            factory: false,
+            stage: Some("planner".into()),
+        },
+        comment(writer(), true, "/fact triage"),
+    ] {
+        let decision = decide(Some(&record), &incoming, &cx(Some(&command_gate)));
+        let next = decision.record.expect("move");
+        assert_eq!((next.stage.as_str(), next.attempt), ("planner", 4));
+        assert_eq!(next.stages["planner"].attempts, 3);
+    }
+}
+
+#[test]
 fn a_marker_move_below_write_is_reverted() {
     let record = TaskRecord::new("acme", "acme/app#7", "coder");
     let moved = Incoming::Marker {

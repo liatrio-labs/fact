@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::cli::{Cli, Command, RunCommand};
 use crate::task::login_of;
-use crate::testing::tasks::{BOT, at, plain_replies, record_of, repository, seed};
+use crate::testing::tasks::{BOT, plain_replies, record_of, repository, seed};
 use crate::testing::{self, Env, factory_path};
 
 struct Outcome {
@@ -138,6 +138,12 @@ fn pull_closed(merged: bool) -> Value {
                               "body": "Closes #7\n<!-- fact:item 7 -->" } })
 }
 
+fn at(stage: &str, status: Status, phase: Option<Phase>) -> fact_run::TaskRecord {
+    let mut record = testing::tasks::at(stage, status, phase);
+    record.graph_digest = Some(workflow::for_tests(Path::new(&factory_path("factory"))));
+    record
+}
+
 fn waiting_at_coder() -> FakeGitHub {
     let fake = repository();
     seed(
@@ -186,6 +192,10 @@ fn the_factory_queues_a_new_task_when_it_is_full() {
     let done = signal(&fake, "issues", &labeled("factory", "alice"), &[]);
     assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
     assert_eq!(record_of(&fake).map(|r| r.status), Some(Status::Queued));
+    assert_eq!(
+        record_of(&fake).unwrap().graph_digest,
+        Some(workflow::for_tests(Path::new(&factory_path("factory"))))
+    );
     assert!(fake.issue_labels(7).contains("fact:stage:queued"));
     assert!(plain_replies(&fake)[0].contains("queued"));
 }
@@ -796,6 +806,7 @@ mod targets {
 
     fn task_for(target: &str, stage: &str, status: Status, phase: Option<Phase>) -> TaskRecord {
         let mut record = at(stage, status, phase);
+        record.graph_digest = Some(workflow::for_tests(Path::new(&factory_path("targets"))));
         record.target = Some(target.to_owned());
         record
     }
@@ -807,6 +818,10 @@ mod targets {
         let done = run(&org, "issues", &labeled("factory", "alice"), &[]);
         assert_eq!(done.code, 0, "{}\n{}", done.out, done.err);
         let record = record_of(&org.home).expect("a record");
+        assert_eq!(
+            record.graph_digest,
+            Some(workflow::for_tests(Path::new(&factory_path("targets"))))
+        );
         assert_eq!(record.target.as_deref(), Some("acme/docs"));
         assert_eq!(record.status, Status::Running);
     }
@@ -847,6 +862,46 @@ mod targets {
         let record = record_of(&org.home).expect("a record");
         assert_eq!(record.target.as_deref(), Some("acme/api"));
         assert_eq!(record.status, Status::Running);
+    }
+
+    #[test]
+    fn a_late_choice_still_needs_one_label_permission_and_room() {
+        let org = organization();
+        run(&org, "issues", &labeled("factory", "alice"), &[]);
+        org.home.label_issue(7, "fact:repo:api");
+        run(&org, "issues", &labeled("fact:repo:api", "rae"), &[]);
+        assert_eq!(record_of(&org.home).unwrap().target, None);
+        org.home.label_issue(7, "fact:repo:docs");
+        run(&org, "issues", &labeled("fact:repo:docs", "alice"), &[]);
+        assert_eq!(record_of(&org.home).unwrap().target, None);
+
+        let org = organization();
+        run(&org, "issues", &labeled("factory", "alice"), &[]);
+        for n in 20..25 {
+            org.home.put_issue(n, "busy");
+            org.home.label_issue(n, "fact:running");
+            org.home.label_issue(n, "fact:stage:coder");
+        }
+        org.home.label_issue(7, "fact:repo:api");
+        run(&org, "issues", &labeled("fact:repo:api", "alice"), &[]);
+        let queued = record_of(&org.home).unwrap();
+        assert_eq!(queued.status, Status::Queued);
+        assert_eq!(queued.target.as_deref(), Some("acme/api"));
+        assert!(queued.graph_digest.is_some());
+    }
+
+    #[test]
+    fn a_home_pull_cannot_approve_a_task_for_another_repository() {
+        let org = organization();
+        let record = task_for(
+            "acme/api",
+            "reviewer",
+            Status::Waiting,
+            Some(Phase::ApprovalAfter),
+        );
+        seed(&org.home, &record);
+        run(&org, "pull_request", &pull_closed(true), &[]);
+        assert_eq!(record_of(&org.home), Some(record));
     }
 
     #[test]
@@ -1048,10 +1103,11 @@ fn a_result_comment_before_the_run_marker_was_set_changes_nothing() {
 #[test]
 fn a_command_that_a_stage_names_starts_that_stage_for_an_approver() {
     let fake = repository();
-    seed(
-        &fake,
-        &at("planner", Status::Waiting, Some(Phase::ApprovalAfter)),
-    );
+    let mut record = at("planner", Status::Waiting, Some(Phase::ApprovalAfter));
+    record.graph_digest = Some(workflow::for_tests(Path::new(&factory_path(
+        "command-stage",
+    ))));
+    seed(&fake, &record);
     let done = signal_in(
         "command-stage",
         &[],
@@ -1074,10 +1130,11 @@ fn a_command_that_a_stage_names_starts_that_stage_for_an_approver() {
 #[test]
 fn a_command_that_no_stage_names_is_only_reported() {
     let fake = repository();
-    seed(
-        &fake,
-        &at("planner", Status::Waiting, Some(Phase::ApprovalAfter)),
-    );
+    let mut record = at("planner", Status::Waiting, Some(Phase::ApprovalAfter));
+    record.graph_digest = Some(workflow::for_tests(Path::new(&factory_path(
+        "command-stage",
+    ))));
+    seed(&fake, &record);
     let done = signal_in(
         "command-stage",
         &[],

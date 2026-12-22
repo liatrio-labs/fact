@@ -41,6 +41,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) owner: &'a str,
     pub(crate) name: &'a str,
     pub(crate) directory: String,
+    pub(crate) resolved: &'a fact_config::Resolved,
+    pub(crate) workflow: String,
     pub(crate) shape: &'a FactoryShape,
     pub(crate) login: &'a str,
     pub(crate) repository: String,
@@ -69,7 +71,14 @@ pub(crate) fn with_tasks<O: Write, E: Write>(
         );
         return OFFLINE;
     }
-    plan::with_factory(global, output, |found, _resolved, shape, _graph, output| {
+    plan::with_factory(global, output, |found, resolved, shape, _graph, output| {
+        let workflow = match crate::workflow::digest(found, resolved) {
+            Ok(workflow) => workflow,
+            Err(reason) => {
+                output.diagnostic(&Diagnostic::new(&codes::MW0003, reason));
+                return RUNTIME;
+            }
+        };
         let Some(repo) = home_repo(&found.dir, global.repo.as_deref()).or_else(|| {
             deps.env
                 .var("GITHUB_REPOSITORY")
@@ -100,6 +109,8 @@ pub(crate) fn with_tasks<O: Write, E: Write>(
         let facts = Facts {
             adapter: &adapter,
             found,
+            resolved,
+            workflow,
             client: &client.client,
             owner: repo.owner(),
             name: repo.name(),
@@ -142,7 +153,11 @@ pub(crate) fn now(deps: &AuthDeps) -> u64 {
 /// In token-only mode the adapter trusts a record only when an `fact-*` run wrote it. Inside a
 /// workflow run it also starts stages with `workflow_dispatch` and stamps its records with the
 /// run, because a label that the job's own token adds starts nothing.
-fn token_mode(adapter: GitHubIssues, shape: &FactoryShape, deps: &AuthDeps) -> GitHubIssues {
+pub(crate) fn token_mode(
+    adapter: GitHubIssues,
+    shape: &FactoryShape,
+    deps: &AuthDeps,
+) -> GitHubIssues {
     if shape.identity.kind != IdentityKind::ActionsToken {
         return adapter;
     }

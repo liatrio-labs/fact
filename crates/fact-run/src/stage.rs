@@ -385,7 +385,9 @@ pub fn begin_hooks_before(
             .and_then(|s| s.outcome.as_deref())
             == Some("needs-info");
     if resuming_needs_info {
-        updated.attempt = updated.attempt.saturating_add(1);
+        updated.attempt = updated.attempt.checked_add(1).ok_or_else(|| {
+            StageTransitionError::Phase("the stage has no attempt numbers left".to_owned())
+        })?;
     }
     let fresh_attempt = updated.phase.is_none() || resuming_needs_info;
     updated.phase = Some(Phase::HooksBefore);
@@ -482,13 +484,10 @@ pub fn begin_outputs(
 ) -> Result<(TaskRecord, bool), StageTransitionError> {
     let mut updated = record.clone();
     let ts = format_utc(now);
-    if let Some(cost) = result.cost_usd
-        && cost.is_finite()
-        && cost >= 0.0
+    if updated.phase == Some(Phase::Agent)
+        && let Some(cost) = result.cost_usd
     {
-        updated.cost_usd_today += cost;
-        let current = updated.current_mut();
-        current.cost_usd = Some(current.cost_usd.unwrap_or(0.0) + cost);
+        updated.record_charge(now, cost);
     }
 
     let limit_hit = matches!(
@@ -688,16 +687,23 @@ fn finish_routed(
 ) -> Result<FinishOutcome, StageTransitionError> {
     let ts = format_utc(now);
     let tag = format!("edge:{stage_id}.{outcome}->{}", route.to);
-    let fired = record.events.iter().filter(|entry| entry.1 == tag).count() as u64;
-    if route.max_loops.is_some_and(|max| fired >= max) {
-        let max = route.max_loops.unwrap_or_default();
+    let fired = record
+        .route_counts_mut()
+        .map(|counts| counts.get(&tag).copied().unwrap_or_default());
+    if let Some(max) = route.max_loops
+        && fired.is_none_or(|count| count >= max)
+    {
         record.status = next_status(Some(record.status), TaskEvent::Failed)
             .map_err(|err| StageTransitionError::Status(err.to_string()))?;
         record.phase = None;
-        record.current_mut().summary = Some(format!(
-            "max-loops ({max}) reached on {stage_id}.{outcome} -> {}",
-            route.to
-        ));
+        let edge = format!("{stage_id}.{outcome} -> {}", route.to);
+        record.current_mut().summary = Some(if fired.is_none() {
+            format!(
+                "cannot check max-loops ({max}) on {edge} because history is incomplete. Inspect the task before retrying."
+            )
+        } else {
+            format!("max-loops ({max}) reached on {edge}")
+        });
         record.log(&ts, "max_loops", "");
         return Ok(FinishOutcome {
             record,
@@ -707,7 +713,8 @@ fn finish_routed(
         });
     }
     let task_event = match outcome {
-        "rejected" => TaskEvent::Rejected {
+        // A rejection handled by signal already moved the task from waiting to running.
+        "rejected" if record.status == Status::Waiting => TaskEvent::Rejected {
             triggers_file: true,
         },
         "done" => TaskEvent::Completed {
@@ -717,11 +724,14 @@ fn finish_routed(
     };
     record.status = next_status(Some(record.status), task_event)
         .map_err(|err| StageTransitionError::Status(err.to_string()))?;
+    let next_attempt = record.next_attempt_for(route.to).ok_or_else(|| {
+        StageTransitionError::Phase("the next stage has no attempt numbers left".to_owned())
+    })?;
+    if let Some(counts) = &mut record.route_counts {
+        let count = counts.entry(tag.clone()).or_default();
+        *count = count.saturating_add(1);
+    }
     record.log(&ts, &tag, "");
-    let next_attempt = record
-        .stages
-        .get(route.to)
-        .map_or(1, |prev| prev.attempts.saturating_add(1));
     route.to.clone_into(&mut record.stage);
     record.phase = None;
     record.attempt = next_attempt;

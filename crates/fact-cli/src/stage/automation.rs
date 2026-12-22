@@ -52,8 +52,8 @@ pub(super) async fn set_marker(
             Method::Post,
             &format!(
                 "/repos/{}/{}/issues/{}/labels",
-                ctx.repo.owner(),
-                ctx.repo.name(),
+                ctx.home.owner(),
+                ctx.home.name(),
                 ctx.item
             ),
             Some(payload.to_string()),
@@ -76,8 +76,8 @@ pub(super) async fn clear_marker(ctx: &PhaseRunArgs<'_>, env: &StageEnv<'_>) {
             Method::Delete,
             &format!(
                 "/repos/{}/{}/issues/{}/labels/{}",
-                ctx.repo.owner(),
-                ctx.repo.name(),
+                ctx.home.owner(),
+                ctx.home.name(),
                 ctx.item,
                 run_marker(&ctx.args.id).replace(':', "%3A")
             ),
@@ -131,8 +131,8 @@ pub(super) async fn latest_result(
         env,
         &format!(
             "/repos/{}/{}/issues/{}/comments?per_page=100",
-            ctx.repo.owner(),
-            ctx.repo.name(),
+            ctx.home.owner(),
+            ctx.home.name(),
             ctx.item
         ),
     )
@@ -164,7 +164,7 @@ pub(super) async fn observed(
     result_comment: u64,
 ) -> Result<Vec<Observed>, StageError> {
     let floor = stage_floor(ctx, record);
-    let (owner, name, item) = (ctx.repo.owner(), ctx.repo.name(), ctx.item);
+    let (owner, name, item) = (ctx.home.owner(), ctx.home.name(), ctx.item);
     let mut seen = Vec::new();
     let comments = list(
         env,
@@ -185,7 +185,7 @@ pub(super) async fn observed(
     }
     let pulls = list(
         env,
-        &format!("/repos/{owner}/{name}/pulls?state=all&per_page=100"),
+        &format!("/repos/{}/pulls?state=all&per_page=100", ctx.repo),
     )
     .await?;
     let marker = format!("<!-- fact:item {item} -->");
