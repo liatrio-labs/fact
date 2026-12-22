@@ -88,6 +88,15 @@ pub enum ExportError {
     /// The resolved factory has no agents.
     #[error("factory has no agents to export")]
     EmptyFactory,
+    /// Agent names cause a collision between exported prompts or workers.
+    #[error(
+        "agents `{first}` and `{second}` conflict at `{path}`. Rename one agent and update its triggers"
+    )]
+    NameCollision {
+        first: String,
+        second: String,
+        path: String,
+    },
     /// YAML serialization failed.
     #[error("failed to serialize YAML for `{path}`: {message}")]
     Yaml {
@@ -128,17 +137,12 @@ pub fn export(
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "fact-factory".to_owned());
 
-    let foreman_name = if shape.agents.iter().any(|agent| agent.id == "foreman") {
-        "fact-foreman"
-    } else {
-        "foreman"
-    };
-
     let stage_names: BTreeMap<&str, String> = shape
         .agents
         .iter()
         .map(|agent| (agent.id.as_str(), ofs_stage_name(&agent.id)))
         .collect();
+    let foreman_name = validate_export_names(&stage_names)?;
 
     let default_harness = pick_default_harness(&shape.agents);
     let lost_semantics = lost_semantics_list();
@@ -281,6 +285,34 @@ fn ofs_stage_name(id: &str) -> String {
         "start" | "end" | "foreman" => format!("stage-{id}"),
         other => other.to_owned(),
     }
+}
+
+/// Stage keys also determine prompt and automation paths. Worker paths use the original
+/// agent ids, so the generated foreman needs a separate reservation.
+fn validate_export_names(
+    stage_names: &BTreeMap<&str, String>,
+) -> Result<&'static str, ExportError> {
+    let mut owners = BTreeMap::new();
+    for (&id, stage) in stage_names {
+        if let Some(first) = owners.insert(stage, id) {
+            return Err(ExportError::NameCollision {
+                first: first.to_owned(),
+                second: id.to_owned(),
+                path: format!("stages/{stage}.md"),
+            });
+        }
+    }
+    if !stage_names.contains_key("foreman") {
+        return Ok("foreman");
+    }
+    if stage_names.contains_key("fact-foreman") {
+        return Err(ExportError::NameCollision {
+            first: "foreman".to_owned(),
+            second: "fact-foreman".to_owned(),
+            path: "workers/fact-foreman/worker.md".to_owned(),
+        });
+    }
+    Ok("fact-foreman")
 }
 
 fn collect_repositories(
@@ -595,8 +627,11 @@ fn build_blueprint(
         let loop_bounds: BTreeMap<String, u64> = outgoing
             .iter()
             .filter_map(|edge| {
-                edge.max_loops
-                    .map(|max| (format!("{}->{}", edge.outcome, edge.to), max))
+                let max = edge.max_loops?;
+                let target = stage_names
+                    .get(edge.to.as_str())
+                    .map_or(edge.to.as_str(), String::as_str);
+                Some((format!("{}->{target}", edge.outcome), max))
             })
             .collect();
         if !loop_bounds.is_empty() {

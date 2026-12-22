@@ -61,6 +61,8 @@ Reopen this decision if any of the following occur:
 
 `fact export ofs` reads a validated fact factory (after inheritance and graph inference) and writes a deterministic OFS v0.1 tree.
 
+The exporter checks stage names and worker paths before creating or modifying the output directory. For example, `start` and `stage-start` both need `stages/stage-start.md`. A factory with both `foreman` and `fact-foreman` would overwrite the generated worker. Either conflict names both agents and exits with code 1, even with `--force`. Rename one agent and update its triggers. A later filesystem error can leave a partial directory. The command prints a success summary only after all files are written.
+
 ### Native mappings
 
 | Fact field | OFS v0.1 target | Notes |
@@ -71,7 +73,7 @@ Reopen this decision if any of the following occur:
 | `repository.repo` / `repository.repos` / `--repo` | `factory.yaml` `repositories` | Split into `{ owner, name }` pairs, deduplicated. |
 | Referenced `{ secret: NAME }` across agents | `factory.yaml` `secrets` and `workers/<id>/worker.md` `secrets` | Names only; secret values never appear. |
 | `provider` + `model` + `auth` | `factory.yaml` `workerDefaults.harness` and `workers/<id>/worker.md` `harness` | Maps `claude-managed` and `claude-code-action` to harness `type: claude-code`; preserves `cursor` and other providers. Auth secret maps to `harness.auth = { source: secret, secretName }`. |
-| Agent file `<id>.md` | `workers/<id>/worker.md` + `stages/<stage>.md` | Synthetic `workers/foreman/worker.md` (`workerRole: foreman`) drives the blueprint. If an agent uses a reserved stage name (`start`, `end`, `foreman`), its stage key becomes `stage-<id>` and the synthetic foreman becomes `fact-foreman`. |
+| Agent file `<id>.md` | `workers/<id>/worker.md` + `stages/<stage>.md` | Reserved names (`start`, `end`, `foreman`) become `stage-<id>` in stage keys, routes, loop bounds and automation targets. The generated worker uses `foreman` unless an agent has that name, in which case it uses `fact-foreman`. |
 | Agent `description` | `workers/<id>/worker.md` `description` and `blueprint.stages.<stage>.description` | Preserved verbatim. |
 | Agent Markdown prompt body | `stages/<stage>.md` | Referenced via `blueprint.stages.<stage>.prompt.file`. |
 | `trigger: intake` | `blueprint.start.to` + `automations/intake/automation.md` | Targets the intake stage on GitHub `issue_labeled` with `project-tool.intake.label`. |
