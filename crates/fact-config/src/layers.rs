@@ -4,6 +4,7 @@
 //! Each layer checks every file before it stops. A layer that reports an error stops the run
 //! before the next layer, so later findings never rest on a file that did not parse.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use fact_diag::{Diagnostic, Severity, codes};
@@ -75,6 +76,8 @@ pub struct Resolved {
     /// stopped the run. Kept when only the later layers report errors, so that a broken graph
     /// can still be shown with the settings of each stage.
     pub agents: Vec<EffectiveAgent>,
+    /// Factory-wide settings. Defaults and profiles have already been applied to the agents.
+    pub factory_settings: BTreeMap<String, inherit::Plain>,
     /// The flow graph, when the run got through layer 4. It is kept when the graph rules find
     /// errors, so that a broken graph can still be drawn.
     pub graph: Option<Graph>,
@@ -203,12 +206,29 @@ fn resolve_layers(files: &[SourceFile], context: Context) -> Resolved {
         .zip(graph.as_ref())
         .map(|(_, graph)| plan::shape(&effective, factory.as_ref(), graph));
     Resolved {
+        factory_settings: factory.as_ref().map(factory_settings).unwrap_or_default(),
         facts,
         accepted,
         legs,
         shape,
         ..resolved(files, findings, effective, graph)
     }
+}
+
+fn factory_settings(file: &FactoryFile) -> BTreeMap<String, inherit::Plain> {
+    file.entries
+        .iter()
+        .filter(|entry| {
+            !matches!(entry.key.value.as_str(), "defaults" | "profiles")
+                && !crate::keys::is_ignored(&entry.key.value)
+        })
+        .map(|entry| {
+            (
+                entry.key.value.clone(),
+                inherit::plain_of(&entry.value.value),
+            )
+        })
+        .collect()
 }
 
 fn resolved(
@@ -223,6 +243,7 @@ fn resolved(
             findings,
         },
         agents,
+        factory_settings: BTreeMap::new(),
         graph,
         facts: None,
         accepted: Vec::new(),

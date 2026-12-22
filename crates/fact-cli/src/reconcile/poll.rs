@@ -178,10 +178,10 @@ impl Poll for Providers<'_> {
         target: &PollTarget<'_>,
     ) -> Result<Option<Polled>, ProviderError> {
         match target.provider {
-            CLAUDE => {
+            CLAUDE | super::finish::WORKFLOW => {
                 let agent = self.claude();
                 AgentPoll {
-                    provider: CLAUDE,
+                    provider: target.provider,
                     agent: &agent,
                 }
                 .status(cx, target)

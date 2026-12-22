@@ -138,8 +138,8 @@ fn ref_name(plain: &Plain) -> Option<String> {
 pub(crate) struct HookCx<'a> {
     pub(crate) client: &'a GitHubClient,
     pub(crate) adapter: &'a GitHubIssues,
-    pub(crate) owner: &'a str,
-    pub(crate) repo: &'a str,
+    pub(crate) home: &'a fact_config::policy::RepoName,
+    pub(crate) code: &'a fact_config::policy::RepoName,
     pub(crate) item: u64,
     pub(crate) item_kind: &'a str,
     pub(crate) stage_id: &'a str,
@@ -206,7 +206,9 @@ async fn check_acceptance_criteria(cx: &HookCx<'_>) -> Result<(), String> {
         .client
         .get_json(&format!(
             "/repos/{}/{}/issues/{}",
-            cx.owner, cx.repo, cx.item
+            cx.home.owner(),
+            cx.home.name(),
+            cx.item
         ))
         .await
         .map_err(|err| err.to_string())?;
@@ -233,30 +235,12 @@ async fn check_acceptance_criteria(cx: &HookCx<'_>) -> Result<(), String> {
 }
 
 async fn find_task_pull(cx: &HookCx<'_>) -> Result<Option<Json>, String> {
-    let issue: Json = cx
-        .client
-        .get_json(&format!(
-            "/repos/{}/{}/issues/{}",
-            cx.owner, cx.repo, cx.item
-        ))
-        .await
-        .map_err(|err| err.to_string())?;
-    if issue.get("pull_request").is_some() {
-        let pr: Json = cx
-            .client
-            .get_json(&format!(
-                "/repos/{}/{}/pulls/{}",
-                cx.owner, cx.repo, cx.item
-            ))
-            .await
-            .map_err(|err| err.to_string())?;
-        return Ok(Some(pr));
-    }
     let pulls: Vec<Json> = cx
         .client
         .get_json(&format!(
             "/repos/{}/{}/pulls?state=open&per_page=100",
-            cx.owner, cx.repo
+            cx.code.owner(),
+            cx.code.name()
         ))
         .await
         .map_err(|err| err.to_string())?;
@@ -328,7 +312,8 @@ async fn check_ci_green(cx: &HookCx<'_>) -> Result<(), String> {
         .client
         .get_json(&format!(
             "/repos/{}/{}/commits/{sha}/check-runs",
-            cx.owner, cx.repo
+            cx.code.owner(),
+            cx.code.name()
         ))
         .await
         .map_err(|err| err.to_string())?;
@@ -362,7 +347,8 @@ async fn check_ci_green(cx: &HookCx<'_>) -> Result<(), String> {
         .client
         .get_json(&format!(
             "/repos/{}/{}/commits/{sha}/status",
-            cx.owner, cx.repo
+            cx.code.owner(),
+            cx.code.name()
         ))
         .await
         .map_err(|err| err.to_string())?;
@@ -407,7 +393,10 @@ fn run_shell(
     cmd.env("FACT_ITEM_ID", cx.item.to_string());
     cmd.env("FACT_ITEM_KIND", cx.item_kind);
     cmd.env("FACT_STAGE", cx.stage_id);
-    cmd.env("FACT_REPO", format!("{}/{}", cx.owner, cx.repo));
+    cmd.env(
+        "FACT_REPO",
+        format!("{}/{}", cx.code.owner(), cx.code.name()),
+    );
 
     let mut secret_values = Vec::new();
     for (var, ref_name) in env_refs {
@@ -453,7 +442,12 @@ async fn add_labels(cx: &HookCx<'_>, labels: &[String]) -> Result<(), String> {
     cx.client
         .request(
             Method::Post,
-            &format!("/repos/{}/{}/issues/{}/labels", cx.owner, cx.repo, cx.item),
+            &format!(
+                "/repos/{}/{}/issues/{}/labels",
+                cx.home.owner(),
+                cx.home.name(),
+                cx.item
+            ),
             Some(body),
         )
         .await
@@ -470,7 +464,9 @@ async fn remove_labels(cx: &HookCx<'_>, labels: &[String]) -> Result<(), String>
                 Method::Delete,
                 &format!(
                     "/repos/{}/{}/issues/{}/labels/{encoded}",
-                    cx.owner, cx.repo, cx.item
+                    cx.home.owner(),
+                    cx.home.name(),
+                    cx.item
                 ),
                 None,
             )
@@ -494,7 +490,9 @@ async fn assign_people(cx: &HookCx<'_>, assignees: &[String]) -> Result<(), Stri
             Method::Post,
             &format!(
                 "/repos/{}/{}/issues/{}/assignees",
-                cx.owner, cx.repo, cx.item
+                cx.home.owner(),
+                cx.home.name(),
+                cx.item
             ),
             Some(body),
         )

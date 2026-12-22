@@ -31,7 +31,7 @@ pub const KIND: &str = "workflow";
 /// Where the workflows go, from the repository root.
 pub const DIRECTORY: &str = ".github/workflows";
 /// The version of the generator. It changes when the same input would give other workflows.
-pub const GENERATOR: i64 = 1;
+pub const GENERATOR: i64 = 2;
 
 /// Why a workflow could not be generated.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

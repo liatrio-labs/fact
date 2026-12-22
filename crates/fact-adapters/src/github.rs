@@ -481,6 +481,7 @@ pub struct GitHubClient {
     sleeper: Arc<dyn Sleeper>,
     jitter: Arc<dyn Jitter>,
     retry: RetryPolicy,
+    replay_writes: bool,
     stats: Mutex<ClientStats>,
     trace: Option<TraceFn>,
 }
@@ -514,6 +515,7 @@ impl GitHubClient {
             sleeper: Arc::new(TokioSleeper),
             jitter: Arc::new(ClockJitter),
             retry: RetryPolicy::default(),
+            replay_writes: true,
             stats: Mutex::new(ClientStats::default()),
             trace: None,
         }
@@ -541,9 +543,18 @@ impl GitHubClient {
             sleeper: Arc::clone(&self.sleeper),
             jitter: Arc::clone(&self.jitter),
             retry: self.retry,
+            replay_writes: self.replay_writes,
             stats: Mutex::new(ClientStats::default()),
             trace: self.trace.clone(),
         }
+    }
+
+    /// A finish may post a comment or create a pull request. A timeout or server error
+    /// does not establish that the write failed. A rate-limit refusal still permits retry.
+    #[must_use]
+    pub const fn without_write_replay(mut self) -> Self {
+        self.replay_writes = false;
+        self
     }
 
     /// Another client with the same token and settings and its own statistics.
@@ -611,7 +622,9 @@ impl GitHubClient {
             match self.transport.send(req).await {
                 Err(err) => {
                     self.emit_trace(&format!("HTTP {method} {normalized_path} -> error: {err}"));
-                    if let Some(delay) = self.transport_retry_delay(&err, attempt) {
+                    if (self.replay_writes || method == Method::Get)
+                        && let Some(delay) = self.transport_retry_delay(&err, attempt)
+                    {
                         self.sleep_for_retry(method, &normalized_path, delay).await;
                         continue;
                     }
@@ -730,7 +743,9 @@ impl GitHubClient {
                 }
             }
             RetryDecision::ServerError(retry_after) => {
-                if let Some(delay) = self.retry_delay(attempt, retry_after) {
+                if (self.replay_writes || method == Method::Get)
+                    && let Some(delay) = self.retry_delay(attempt, retry_after)
+                {
                     ErrorOutcome::Retry(delay)
                 } else {
                     ErrorOutcome::Fail(GitHubError::Api {

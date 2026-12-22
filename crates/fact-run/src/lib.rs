@@ -8,6 +8,7 @@
 
 pub mod automation;
 pub mod comment;
+pub mod finish;
 pub mod guard;
 pub mod limits;
 pub mod outputs;

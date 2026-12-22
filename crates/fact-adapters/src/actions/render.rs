@@ -182,6 +182,12 @@ fn credential_lines(lines: &mut String, indent: &str, spec: &FactorySpec) {
     }
 }
 
+// Signal can be triggered by a pull request. Load the trusted definition, never its merge ref.
+fn checkout_factory(lines: &mut String) {
+    let _ = writeln!(lines, "      - uses: {}", pins::CHECKOUT.uses());
+    lines.push_str("        with:\n          ref: ${{ github.event.repository.default_branch }}\n          persist-credentials: false\n");
+}
+
 fn setup(lines: &mut String, spec: &FactorySpec) {
     let _ = writeln!(lines, "      - uses: {}", pins::SETUP.uses());
     let _ = writeln!(lines, "        with: {{ version: {} }}", spec.fact_version);
@@ -285,6 +291,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
         permissions(&resolve)
     );
     text.push_str("    outputs:\n      item: ${{ steps.r.outputs.item }}\n    steps:\n");
+    checkout_factory(&mut text);
     setup(&mut text, spec);
     token_step(&mut text, spec, &broker, false);
     text.push_str("      - id: r\n        run: fact run signal --resolve\n");
@@ -305,6 +312,7 @@ pub(super) fn signal(spec: &FactorySpec) -> Result<Workflow, Error> {
         "    timeout-minutes: 10\n    permissions: {}\n    steps:",
         permissions(&handle)
     );
+    checkout_factory(&mut text);
     setup(&mut text, spec);
     token_step(&mut text, spec, &broker, false);
     text.push_str("      - run: fact run signal --item \"$FACT_ITEM\"\n");
@@ -478,6 +486,7 @@ pub(super) fn reconcile(spec: &FactorySpec) -> Result<Option<Workflow>, Error> {
         "    timeout-minutes: 10\n    permissions: {}\n    steps:",
         permissions(&reconcile)
     );
+    checkout_factory(&mut text);
     setup(&mut text, spec);
     token_step(&mut text, spec, &broker, false);
     text.push_str("      - run: fact reconcile\n");
@@ -577,6 +586,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
     let _ = writeln!(text, "    timeout-minutes: {PREPARE_MINUTES}");
     let _ = writeln!(text, "    permissions: {}", permissions(&prepare));
     text.push_str("    outputs:\n      next: ${{ steps.fact.outputs.next }}\n    steps:\n");
+    checkout_factory(&mut text);
     setup(&mut text, spec);
     token_step(&mut text, spec, &broker, false);
     let _ = writeln!(
@@ -612,6 +622,7 @@ pub(super) fn stage(spec: &FactorySpec, stage: &Stage) -> Result<Workflow, Error
         "    permissions: {}\n    steps:",
         permissions(&finish)
     );
+    checkout_factory(&mut text);
     setup(&mut text, spec);
     token_step(&mut text, spec, &broker, false);
     let _ = writeln!(text, "      - uses: {}", pins::DOWNLOAD_ARTIFACT.uses());
@@ -677,8 +688,7 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
         timeout + AGENT_EXTRA_MINUTES
     );
     let _ = writeln!(text, "    permissions: {}\n    steps:", permissions(job));
-    let _ = writeln!(text, "      - uses: {}", pins::CHECKOUT.uses());
-    text.push_str("        with: { persist-credentials: false }\n");
+    checkout_factory(text);
     setup(text, spec);
     token_step(text, spec, broker, true);
     let _ = writeln!(
@@ -715,16 +725,16 @@ fn agent_job(text: &mut String, spec: &FactorySpec, stage: &Stage, place: &Agent
     if stage.provider == Provider::ClaudeCodeAction {
         claude_step(text, stage, timeout);
     }
-    text.push_str("      - if: always()\n");
+    text.push_str("      - id: collect\n        if: always() && steps.fact.outcome == 'success'\n");
     let _ = writeln!(text, "        run: fact run stage {id} --phase collect");
+    app_env(text, "        ", spec);
     if stage.provider == Provider::ClaudeCodeAction {
-        text.push_str("        env:\n");
         text.push_str("          FACT_AGENT_CONCLUSION: ${{ steps.agent.outputs.conclusion }}\n");
         text.push_str(
             "          FACT_AGENT_OUTPUT: ${{ steps.agent.outputs.structured_output }}\n",
         );
     }
-    text.push_str("      - if: always()\n");
+    text.push_str("      - if: always() && steps.collect.outcome == 'success'\n");
     let _ = writeln!(text, "        uses: {}", pins::UPLOAD_ARTIFACT.uses());
     text.push_str("        with: { name: fact-result, path: .fact/result/ }\n");
 }
@@ -748,7 +758,10 @@ fn claude_inputs(stage: &Stage) -> Vec<(&'static str, String)> {
 }
 
 fn claude_step(text: &mut String, stage: &Stage, timeout: u32) {
-    text.push_str("      - id: agent\n");
+    text.push_str("      - if: steps.fact.outputs.target != ''\n");
+    let _ = writeln!(text, "        uses: {}", pins::CHECKOUT.uses());
+    text.push_str("        with:\n          repository: ${{ steps.fact.outputs.target }}\n          path: .fact/code\n          persist-credentials: false\n");
+    text.push_str("      - id: agent\n        if: steps.fact.outputs.prompt != ''\n");
     let _ = writeln!(text, "        uses: {}", pins::CLAUDE_CODE_ACTION.uses());
     let _ = writeln!(
         text,

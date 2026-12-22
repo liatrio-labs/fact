@@ -414,7 +414,11 @@ fn start_by_command(record: &TaskRecord, by: &Person, cx: &Context<'_>, word: St
         decision.command = Some(word);
         return decision;
     };
+    let Some(attempt) = record.next_attempt_for(stage) else {
+        return Decision::refuse("the requested stage has no attempt numbers left");
+    };
     stage.clone_into(&mut next.stage);
+    next.attempt = attempt;
     next.phase = None;
     next.log(
         &format_utc(cx.now),
@@ -631,7 +635,10 @@ fn retry(record: &TaskRecord, by: &Person, cx: &Context<'_>) -> Decision {
     let mut next = record.clone();
     next.status = status;
     next.phase = None;
-    next.attempt += 1;
+    let Some(attempt) = record.attempt.checked_add(1) else {
+        return Decision::refuse("the stage has no attempt numbers left");
+    };
+    next.attempt = attempt;
     next.current_mut().outcome = None;
     next.log(&format_utc(cx.now), "retry", &by.login);
     Decision::change(next, true)
@@ -740,11 +747,17 @@ fn marker(
     let moved = stage.filter(|shown| *shown != record.stage && cx.stages.contains(shown));
     match moved {
         Some(shown) if by.permission >= Permission::Write => {
+            let Some(attempt) = record.next_attempt_for(shown) else {
+                return Decision {
+                    revert_marker: true,
+                    ..Decision::refuse("the requested stage has no attempt numbers left")
+                };
+            };
             let mut next = record.clone();
             shown.clone_into(&mut next.stage);
             next.phase = None;
             next.status = Status::Running;
-            next.attempt = 1;
+            next.attempt = attempt;
             next.log(&format_utc(cx.now), "manual_move", &by.login);
             // The person's label started the stage's job already.
             Decision::change(next, false)

@@ -73,6 +73,9 @@ pub fn render(record: &TaskRecord, view: &View<'_>) -> String {
             let _ = writeln!(out, "> {}", text(line));
         }
     }
+    if let Some(pause) = &record.pause {
+        let _ = writeln!(out, "\n**Paused.** {}", text(&pause.reason));
+    }
     out.push_str("\n| Stage | What it does | Status | Detail |\n| --- | --- | --- | --- |\n");
     for row in view.rows {
         let (status, detail) = status_and_detail(record, row.id);

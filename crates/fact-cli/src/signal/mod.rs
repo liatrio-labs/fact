@@ -26,6 +26,7 @@ use crate::auth::AuthDeps;
 use crate::cli::{GlobalArgs, RunSignalArgs};
 use crate::output::Output;
 use crate::task::{self, Facts, at_capacity, gate_of, person};
+use crate::workflow;
 use event::Forwarded;
 pub(crate) use event::{Kind, Seen};
 
@@ -217,6 +218,73 @@ async fn reread(
     )))
 }
 
+async fn check_saved(
+    facts: &Facts<'_>,
+    id: &TaskId,
+    seen: &Seen,
+    from: Option<&str>,
+    only_changes: bool,
+    current: &fact_run::TaskRecord,
+) -> Result<Option<Outcome>, ProviderError> {
+    let is_pull = matches!(
+        seen.kind,
+        Kind::PullClosed { .. } | Kind::PullChanged { .. } | Kind::Review { .. }
+    );
+    let saved = current.target.as_deref().unwrap_or(&facts.repository);
+    // Reconcile already read the pull in its saved repository.
+    let source = from.unwrap_or(&facts.repository);
+    if is_pull && !only_changes && !saved.eq_ignore_ascii_case(source) {
+        return Ok(Some(Outcome {
+            ignored: Some(format!("the task does not work on {source}")),
+            ..Outcome::default()
+        }));
+    }
+    if workflow::awaits_target(facts.shape, current) {
+        if !matches!(&seen.kind, Kind::Labeled(label) if facts.adapter.target_of_label(label).is_some())
+        {
+            return Ok(Some(Outcome {
+                ignored: Some("waiting for a repository label".to_owned()),
+                ..Outcome::default()
+            }));
+        }
+        if let Err(reason) = workflow::check_identity(&facts.workflow, current) {
+            return Ok(Some(Outcome {
+                ignored: Some(reason.to_owned()),
+                ..Outcome::default()
+            }));
+        }
+    } else if !current.status.is_terminal()
+        && let Err(reason) =
+            workflow::destination(facts.shape, &facts.workflow, &facts.repository, current)
+    {
+        let changed = matches!(
+            current.status,
+            fact_run::Status::Running | fact_run::Status::Waiting
+        );
+        if changed && !facts.dry_run {
+            let paused = workflow::pause(current, reason, facts.now);
+            let decision = fact_run::Decision {
+                record: Some(paused),
+                replies: vec![reason.to_owned()],
+                ..fact_run::Decision::default()
+            };
+            task::apply(facts, id, &decision, decision.record.as_ref()).await?;
+        }
+        return Ok(Some(Outcome {
+            ignored: Some(reason.to_owned()),
+            changed,
+            stage: Some(current.stage.clone()),
+            status: Some(if changed {
+                "paused".to_owned()
+            } else {
+                current.status.to_string()
+            }),
+            ..Outcome::default()
+        }));
+    }
+    Ok(None)
+}
+
 /// Reads one event for one task, decides, and writes the answer.
 ///
 /// With `only_changes`, an event that would not change the record is dropped without a reply,
@@ -237,14 +305,10 @@ pub(crate) async fn handle(
         });
     }
     let record = facts.adapter.record(&cx, id).await?;
-    if let Some(from) = from {
-        let target = record.as_ref().and_then(|r| r.target.as_deref());
-        if !target.is_some_and(|target| target.eq_ignore_ascii_case(from)) {
-            return Ok(Outcome {
-                ignored: Some(format!("the task does not work on {from}")),
-                ..Outcome::default()
-            });
-        }
+    if let Some(current) = &record
+        && let Some(stop) = check_saved(facts, id, seen, from, only_changes, current).await?
+    {
+        return Ok(stop);
     }
     let gate = gate_of(facts.shape, record.as_ref());
     let Some(incoming) = incoming(facts, id, seen, gate.as_ref()).await? else {
@@ -261,6 +325,14 @@ pub(crate) async fn handle(
         .collect();
     let item = format!("{}#{}", facts.repository, id.as_str());
     let choice = choose_target(facts, id, &incoming).await?;
+    if let Incoming::Target { repository, .. } = &incoming
+        && !matches!(&choice, Choice::One(chosen) if chosen == repository)
+    {
+        return Ok(Outcome {
+            ignored: Some("no single matching repository label".to_owned()),
+            ..Outcome::default()
+        });
+    }
     let agent = record.as_ref().and_then(|r| facts.shape.agent(&r.stage));
     let starts: Vec<(&str, &str)> = facts
         .shape
@@ -278,7 +350,8 @@ pub(crate) async fn handle(
         item: &item,
         intake_stage: stages.first().copied().unwrap_or_default(),
         stages: &stages,
-        queue_intake: matches!(incoming, Incoming::Intake { .. }) && at_capacity(facts, id).await?,
+        queue_intake: matches!(incoming, Incoming::Intake { .. } | Incoming::Target { .. })
+            && at_capacity(facts, id).await?,
         gate: gate.as_ref().map(|(gate, _)| gate),
         rejected_routes: agent.is_some_and(|a| a.on_rejected),
         changes_routes: agent.is_some_and(|a| a.on_changes_requested),
@@ -286,7 +359,12 @@ pub(crate) async fn handle(
         target: choice.as_target(),
         starts: &starts,
     };
-    let decision = decide(record.as_ref(), &incoming, &context);
+    let mut decision = decide(record.as_ref(), &incoming, &context);
+    if record.is_none()
+        && let Some(new) = &mut decision.record
+    {
+        new.graph_digest = Some(facts.workflow.clone());
+    }
     if only_changes && decision.record.is_none() {
         return Ok(Outcome {
             ignored: decision
@@ -349,7 +427,7 @@ async fn choose_target(
         [only] => return Ok(Choice::One(only.clone())),
         _ => {}
     }
-    if !matches!(incoming, Incoming::Intake { .. }) {
+    if !matches!(incoming, Incoming::Intake { .. } | Incoming::Target { .. }) {
         return Ok(Choice::Home);
     }
     let named = facts.adapter.target_labels(id).await?;
@@ -558,6 +636,7 @@ fn report<O: Write, E: Write>(
     }
     let line = match (&outcome.ignored, outcome.changed) {
         (Some(why), false) => format!("  #{item}: nothing to do ({why})"),
+        (Some(why), true) => format!("  #{item}: paused ({why})"),
         (_, true) => format!(
             "  #{item}: now {} at {}{}",
             outcome.status.as_deref().unwrap_or("?"),

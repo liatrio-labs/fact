@@ -53,6 +53,9 @@ fn give(fake: &FakeGitHub, global: &[&str], line: &[&str]) -> Outcome {
 fn failed_at_coder() -> FakeGitHub {
     let fake = repository();
     let mut record = at("coder", Status::Failed, Some(Phase::Agent));
+    record.graph_digest = Some(crate::workflow::for_tests(std::path::Path::new(
+        &factory_path("factory"),
+    )));
     record.current_mut().outcome = Some("failed".to_owned());
     record.attempt = 1;
     seed(&fake, &record);

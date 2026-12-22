@@ -446,7 +446,7 @@ Every project tool adapter provides the same core concepts, so agent files do no
 | `max-items-in-flight` | integer | `5` | New intakes above this get a comment and wait (status `queued`). |
 | `max-runs-per-item` | integer | `10` | Hard stop across all stages and loops for one task. |
 | `max-runs-per-day` | integer | `50` | Agent runs per day across the factory, counted from task records updated in the last 24 hours. |
-| `budget-per-day` | amount | `none` | Total reported spend per day across the factory. Counts only runs whose adapter reports cost. |
+| `budget-per-day` | amount | `none` | Count reported charges in the last 24 hours, including both endpoints. A comment cannot renew an old charge. Missing charge history blocks admission when a budget is set. |
 
 Per-agent limits are set in agent files or in `defaults.limits`, not here.
 

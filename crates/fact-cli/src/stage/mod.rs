@@ -9,6 +9,8 @@ mod lock;
 mod managed;
 mod policy;
 mod prompt;
+mod recovery;
+pub(crate) use recovery::can_resume;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -48,10 +50,10 @@ use fact_run::outputs::{
 use fact_run::phase::Phase as RunPhase;
 use fact_run::record::{TaskRecord, WriteRecord};
 use fact_run::stage::{
-    AgentDecision, AgentResult, FinishDecision, FinishDisposition, NextJob, OUTPUTS_CUT_OFF,
-    PrepareDecision, StageConfig, StageRoute, begin_approval_before, begin_hooks_after,
-    begin_hooks_before, begin_outputs, complete_before_hooks, complete_stage, decide_agent,
-    decide_finish, decide_prepare, fail_interrupted,
+    AgentDecision, AgentResult, FinishDecision, FinishDisposition, NextJob, PrepareDecision,
+    StageConfig, StageRoute, begin_approval_before, begin_hooks_after, begin_hooks_before,
+    begin_outputs, complete_before_hooks, complete_stage, decide_agent, decide_finish,
+    decide_prepare,
 };
 use fact_run::status::Status;
 use serde::{Deserialize, Serialize};
@@ -64,6 +66,7 @@ use crate::plan;
 use crate::policy::home_repo;
 use crate::task;
 use crate::validate::Discovered;
+use crate::workflow;
 
 const USAGE: u8 = 2;
 const OFFLINE: u8 = 7;
@@ -77,6 +80,8 @@ struct IntentFile {
     stage: String,
     item: u64,
     attempt: u32,
+    graph_digest: String,
+    target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
 }
@@ -150,9 +155,6 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
     deps: &AuthDeps,
     output: &mut Output<O, E>,
 ) -> u8 {
-    if matches!(args.phase, Some(Phase::Collect)) {
-        return run_collect(args, global, deps, output);
-    }
     if global.offline {
         output.diagnostic(
             &Diagnostic::new(
@@ -194,6 +196,10 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
                 return USAGE;
             }
         };
+        let workflow = match workflow::digest(found, resolved) {
+            Ok(workflow) => workflow,
+            Err(message) => return fail_stage(&StageError::Runtime(message), output),
+        };
         run_phase_with_factory(
             &PhaseRunArgs {
                 args,
@@ -207,7 +213,9 @@ pub(crate) fn run_with_deps<O: Write, E: Write>(
                 agent_shape,
                 effective,
                 facts: resolved.facts.as_ref(),
+                home: &repo,
                 repo: &repo,
+                workflow: &workflow,
                 item,
             },
             output,
@@ -239,7 +247,9 @@ struct PhaseRunArgs<'a> {
     agent_shape: &'a AgentShape,
     effective: &'a EffectiveAgent,
     facts: Option<&'a fact_config::policy::Facts>,
+    home: &'a RepoName,
     repo: &'a RepoName,
+    workflow: &'a str,
     item: u64,
 }
 
@@ -340,6 +350,9 @@ fn run_phase_with_factory<O: Write, E: Write>(
     output: &mut Output<O, E>,
 ) -> u8 {
     let client = match plan::client(ctx.global, ctx.deps) {
+        Ok(client) if matches!(ctx.phase, Phase::Finish) || !ctx.single_phase => {
+            client.client.without_write_replay()
+        }
         Ok(client) => client.client,
         Err((diag, code)) => {
             output.diagnostic(&diag);
@@ -359,13 +372,14 @@ fn run_phase_with_factory<O: Write, E: Write>(
         .collect();
     let adapter = GitHubIssues::new(
         client.duplicate(),
-        ctx.repo.owner(),
-        ctx.repo.name(),
+        ctx.home.owner(),
+        ctx.home.name(),
         &login,
     )
     .with_prefix(&ctx.shape.label_prefix)
     .with_intake_label(&ctx.shape.intake_label)
     .with_flow(flow);
+    let adapter = task::token_mode(adapter, ctx.shape, ctx.deps);
     let adapter = match hooks::project_target(ctx.found) {
         Some(project) => adapter.with_project(project),
         None => adapter,
@@ -407,7 +421,7 @@ fn run_phase_with_factory<O: Write, E: Write>(
     match ctx.phase {
         Phase::Prepare => run_prepare_phase(ctx, &env, output),
         Phase::Agent => run_agent_phase(ctx, &env, output),
-        Phase::Collect => run_collect(ctx.args, ctx.global, ctx.deps, output),
+        Phase::Collect => run_collect(ctx, &env, output),
         Phase::Finish => run_finish_phase(ctx, &env, output),
     }
 }
@@ -582,6 +596,34 @@ struct PrepareOutcome {
     summary: Option<String>,
 }
 
+async fn destination(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    record: &TaskRecord,
+) -> Result<RepoName, StageError> {
+    let home = ctx.home.to_string();
+    match workflow::destination(ctx.shape, ctx.workflow, &home, record) {
+        Ok(repo) => Ok(repo),
+        Err(reason) => {
+            if matches!(ctx.phase, Phase::Prepare | Phase::Finish)
+                && !ctx.args.run.dry_run
+                && matches!(record.status, Status::Running | Status::Waiting)
+                && !workflow::awaits_target(ctx.shape, record)
+            {
+                let id = TaskId::new(ctx.item.to_string());
+                let cx = RunCx::factory();
+                let paused = workflow::pause(record, reason, env.now);
+                env.adapter.write_record(&cx, &id, &paused).await?;
+                env.adapter
+                    .set_stage(&cx, &id, &task::marker_of(&paused))
+                    .await?;
+                env.adapter.reply(&cx, &id, reason).await?;
+            }
+            Err(StageError::Runtime(format!("task #{}: {reason}", ctx.item)))
+        }
+    }
+}
+
 async fn execute_prepare(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
@@ -607,6 +649,19 @@ async fn execute_prepare(
             ignored: Some("the task has no record".to_owned()),
             summary: None,
         });
+    };
+    if workflow::awaits_target(ctx.shape, &record) {
+        return Ok(PrepareOutcome {
+            next: NextJob::None,
+            status: "waiting".to_owned(),
+            ignored: Some("waiting for a repository label".to_owned()),
+            summary: None,
+        });
+    }
+    let repo = destination(ctx, env, &record).await?;
+    let ctx = &PhaseRunArgs {
+        repo: &repo,
+        ..*ctx
     };
     if automation::is_automation(ctx)
         && record.stage == ctx.args.id
@@ -688,7 +743,7 @@ async fn prepare_cursor_branch(
     env: &StageEnv<'_>,
     record: &TaskRecord,
 ) -> Result<(), StageError> {
-    let meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let meta = fetch_item_meta(env.client, ctx, env.login).await?;
     let branch = branch_for_task(ctx.item, &meta.title, record);
     cursor::create_branch(
         env,
@@ -795,7 +850,7 @@ async fn prepare_before_hooks(
     env.adapter.write_record(cx, task_id, &intent).await?;
 
     let steps = hooks::parse(ctx.effective, "before");
-    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let item_meta = fetch_item_meta(env.client, ctx, env.login).await?;
     let branch = branch_for_task(ctx.item, &item_meta.title, &intent);
     let admitted = match lock::recheck(ctx).and_then(|()| policy::recheck(ctx, env)) {
         Ok(()) => {
@@ -821,15 +876,13 @@ async fn prepare_before_hooks(
         env.now,
     )
     .map_err(|err| StageError::Runtime(err.to_string()))?;
-    if matches!(next, NextJob::Agent)
-        && ctx.agent_shape.provider == CLAUDE_PROVIDER
-        && let Some(run) = ctx
-            .deps
-            .env
-            .var("GITHUB_RUN_ID")
-            .filter(|run| !run.is_empty())
-    {
-        after_hooks.current_mut().run = Some(run);
+    if matches!(next, NextJob::Agent) {
+        after_hooks.finish = None;
+        let run = recovery::owner(ctx);
+        after_hooks.current_mut().workflow_run.clone_from(&run);
+        if ctx.agent_shape.provider == CLAUDE_PROVIDER {
+            after_hooks.current_mut().run = run;
+        }
     }
     env.adapter.write_record(cx, task_id, &after_hooks).await?;
 
@@ -920,8 +973,8 @@ async fn run_before_hook_steps(
     let hook_cx = hooks::HookCx {
         client: env.client,
         adapter: env.adapter,
-        owner: ctx.repo.owner(),
-        repo: ctx.repo.name(),
+        home: ctx.home,
+        code: ctx.repo,
         item: ctx.item,
         item_kind: "issue",
         stage_id: &ctx.args.id,
@@ -1035,8 +1088,24 @@ async fn execute_agent(
         });
     }
 
+    let owner = record
+        .stages
+        .get(&record.stage)
+        .and_then(|stage| stage.workflow_run.as_ref());
+    if owner != recovery::owner(ctx).as_ref() {
+        return Err(StageError::Runtime(format!(
+            "task #{} belongs to a different workflow run. Use the job that prepared this attempt",
+            ctx.item
+        )));
+    }
+    let repo = destination(ctx, env, &record).await?;
+    let ctx = &PhaseRunArgs {
+        repo: &repo,
+        ..*ctx
+    };
+    policy::recheck(ctx, env).map_err(StageError::Runtime)?;
     let body_template = read_prompt_body(ctx)?;
-    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let item_meta = fetch_item_meta(env.client, ctx, env.login).await?;
     let branch = branch_for_task(ctx.item, &item_meta.title, &record);
     let default_branch = item_meta.default_branch.clone();
     let pr_var = fetch_pr_var(env.client, ctx.repo, ctx.item, &branch).await;
@@ -1069,6 +1138,9 @@ async fn execute_agent(
         review: review_var,
     };
     let rendered_prompt = prompt::render(&body_template, &vars).map_err(StageError::Runtime)?;
+    if !ctx.args.run.dry_run {
+        save_intent(ctx, &record, &branch)?;
+    }
     if cursor::is_cursor(ctx) {
         return execute_cursor_agent(ctx, env, &record, &branch, &rendered_prompt).await;
     }
@@ -1080,17 +1152,31 @@ async fn execute_agent(
         };
         return execute_managed_agent(ctx, env, &run, log).await;
     }
-    let claude_args = prompt::claude_args(ctx.effective, &env.config.limits);
-    write_agent_outputs(
-        ctx,
-        env.login,
-        &record,
-        &branch,
-        &rendered_prompt,
-        &claude_args,
-    );
-
+    write_agent_outputs(ctx, env, &record, &full_name, rendered_prompt);
     Ok(prepared_outcome(ctx, &record))
+}
+
+fn write_agent_outputs(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    record: &TaskRecord,
+    full_name: &str,
+    rendered_prompt: String,
+) {
+    let claude_args = prompt::claude_args(ctx.effective, &env.config.limits);
+    if !ctx.args.run.dry_run {
+        let prompt = if record.target.is_some() {
+            write_github_output(ctx.deps, "target", full_name);
+            format!(
+                "The code repository {full_name} is checked out under .fact/code/. Work in that directory and report paths relative to it.\n\n{rendered_prompt}"
+            )
+        } else {
+            rendered_prompt
+        };
+        write_github_output(ctx.deps, "prompt", &prompt);
+        write_github_output(ctx.deps, "allowed_bots", env.login);
+        write_github_output(ctx.deps, "claude_args", &claude_args);
+    }
 }
 
 fn prepared_outcome(ctx: &PhaseRunArgs<'_>, record: &TaskRecord) -> AgentPhaseOutcome {
@@ -1139,16 +1225,6 @@ async fn execute_cursor_agent(
     }
     let root = workspace_root(ctx.found, ctx.global);
     write_result_files(&root, &result, &ended.output);
-    let intent = IntentFile {
-        stage: ctx.args.id.clone(),
-        item: ctx.item,
-        attempt: record.attempt,
-        branch: Some(branch.to_owned()),
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&intent) {
-        let _ = write_local_file(root.join(INTENT_PATH), &json);
-    }
-
     let cx = RunCx::factory();
     let task_id = TaskId::new(ctx.item.to_string());
     let mut noted = record.clone();
@@ -1220,16 +1296,6 @@ async fn execute_managed_agent(
     }
     let root = workspace_root(ctx.found, ctx.global);
     write_result_files(&root, &result, &ran.output);
-    let intent = IntentFile {
-        stage: ctx.args.id.clone(),
-        item: ctx.item,
-        attempt: record.attempt,
-        branch: Some(branch.to_owned()),
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&intent) {
-        let _ = write_local_file(root.join(INTENT_PATH), &json);
-    }
-
     let cx = RunCx::factory();
     let task_id = TaskId::new(ctx.item.to_string());
     let mut noted = record.clone();
@@ -1293,43 +1359,58 @@ fn read_prompt_body(ctx: &PhaseRunArgs<'_>) -> Result<String, StageError> {
     Ok(split.body.to_owned())
 }
 
-fn write_agent_outputs(
+fn save_intent(
     ctx: &PhaseRunArgs<'_>,
-    login: &str,
     record: &TaskRecord,
     branch: &str,
-    rendered_prompt: &str,
-    claude_args: &str,
-) {
-    if ctx.args.run.dry_run {
-        return;
-    }
-    write_github_output(ctx.deps, "prompt", rendered_prompt);
-    write_github_output(ctx.deps, "allowed_bots", login);
-    write_github_output(ctx.deps, "claude_args", claude_args);
-
+) -> Result<(), StageError> {
     let intent = IntentFile {
         stage: ctx.args.id.clone(),
         item: ctx.item,
         attempt: record.attempt,
+        graph_digest: ctx.workflow.to_owned(),
+        target: record.target.clone(),
         branch: Some(branch.to_owned()),
     };
-    if let Ok(json) = serde_json::to_string_pretty(&intent) {
-        let root = workspace_root(ctx.found, ctx.global);
-        let _ = write_local_file(root.join(INTENT_PATH), &json);
+    let root = workspace_root(ctx.found, ctx.global);
+    let json = serde_json::to_string_pretty(&intent)
+        .map_err(|err| StageError::Runtime(format!("cannot encode the stage intent: {err}")))?;
+    write_local_file(root.join(INTENT_PATH), &json)
+        .map_err(|err| StageError::Runtime(format!("cannot save {INTENT_PATH}: {err}")))
+}
+
+async fn check_collection(ctx: &PhaseRunArgs<'_>, env: &StageEnv<'_>) -> Result<u32, StageError> {
+    let cx = RunCx::factory();
+    let id = TaskId::new(ctx.item.to_string());
+    let record = env.adapter.record(&cx, &id).await?.ok_or_else(|| {
+        StageError::Runtime("cannot collect results without a saved task".to_owned())
+    })?;
+    destination(ctx, env, &record).await?;
+    if record.stage != ctx.args.id
+        || record.phase != Some(RunPhase::Agent)
+        || record.status != Status::Running
+    {
+        return Err(StageError::Runtime(format!(
+            "task #{} is not collecting results for this stage. Check the current attempt",
+            ctx.item
+        )));
     }
+    recovery::check_result(ctx, &record)?;
+    Ok(record.attempt)
 }
 
 fn run_collect<O: Write, E: Write>(
-    args: &RunStageArgs,
-    global: &GlobalArgs,
-    deps: &AuthDeps,
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
     output: &mut Output<O, E>,
 ) -> u8 {
-    let root = global
-        .directory
-        .clone()
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let attempt = match task::run_async(check_collection(ctx, env), output) {
+        Ok(Ok(attempt)) => attempt,
+        Ok(Err(error)) => return fail_stage(&error, output),
+        Err(code) => return code,
+    };
+    let (args, global, deps) = (ctx.args, ctx.global, ctx.deps);
+    let root = workspace_root(ctx.found, global);
     let reported = deps.env.var("FACT_AGENT_CONCLUSION");
     let written = if reported.is_none() && deps.env.var("FACT_AGENT_OUTPUT").is_none() {
         fs::read_to_string(root.join(RESULT_PATH))
@@ -1347,22 +1428,12 @@ fn run_collect<O: Write, E: Write>(
         }
         result
     });
-    let intent_item = fs::read_to_string(root.join(INTENT_PATH))
-        .ok()
-        .and_then(|s| serde_json::from_str::<IntentFile>(&s).ok())
-        .map(|i| i.item);
-    let item = args
-        .item
-        .as_deref()
-        .and_then(|s| s.trim().trim_start_matches('#').parse::<u64>().ok())
-        .or(intent_item);
-
     let md = summary::render(&summary::SummaryInput {
-        factory: "factory",
+        factory: ctx.shape.name.as_deref().unwrap_or("factory"),
         stage: &args.id,
         phase: "collect",
-        item: item.unwrap_or(0),
-        attempt: 1,
+        item: ctx.item,
+        attempt,
         status: if result.outcome == "failed" {
             "failed"
         } else {
@@ -1381,7 +1452,7 @@ fn run_collect<O: Write, E: Write>(
             schema: "fact.run.stage/v1",
             stage: &args.id,
             phase: "collect",
-            item,
+            item: Some(ctx.item),
             next: None,
             outcome: Some(result.outcome),
             status: Some(conclusion),
@@ -1511,6 +1582,12 @@ async fn execute_finish(
         });
     };
 
+    let repo = destination(ctx, env, &record).await?;
+    let ctx = &PhaseRunArgs {
+        repo: &repo,
+        ..*ctx
+    };
+    policy::recheck(ctx, env).map_err(StageError::Runtime)?;
     match decide_finish(marker.as_deref(), Some(&record), &ctx.args.id) {
         FinishDecision::Ignore(why) => Ok(FinishPhaseOutcome {
             status: "ignored".to_owned(),
@@ -1590,6 +1667,46 @@ fn parse_agent_result(text: Option<&str>) -> AgentResult {
         })
 }
 
+async fn save_output_receipts(
+    env: &StageEnv<'_>,
+    cx: &RunCx,
+    task_id: &TaskId,
+    record: &TaskRecord,
+    writes: Vec<WriteRecord>,
+) -> Result<TaskRecord, StageError> {
+    let mut after_hooks_rec = begin_hooks_after(record, writes, env.now)
+        .map_err(|err| StageError::Runtime(err.to_string()))?;
+    recovery::current(env, cx, task_id, record).await?;
+    recovery::point(
+        &mut after_hooks_rec,
+        fact_run::finish::Checkpoint::NextHook(0),
+    )?;
+    env.adapter
+        .write_record(cx, task_id, &after_hooks_rec)
+        .await?;
+    Ok(after_hooks_rec)
+}
+
+async fn save_output_intent(
+    ctx: &PhaseRunArgs<'_>,
+    env: &StageEnv<'_>,
+    cx: &RunCx,
+    task_id: &TaskId,
+    record: &TaskRecord,
+    agent_result: &AgentResult,
+) -> Result<(TaskRecord, bool), StageError> {
+    let (mut after_outputs_rec, proceed) = begin_outputs(record, agent_result, env.now)
+        .map_err(|err| StageError::Runtime(err.to_string()))?;
+    recovery::current(env, cx, task_id, record).await?;
+    if after_outputs_rec.phase == Some(RunPhase::Outputs) {
+        recovery::begin(ctx, &mut after_outputs_rec);
+    }
+    env.adapter
+        .write_record(cx, task_id, &after_outputs_rec)
+        .await?;
+    Ok((after_outputs_rec, proceed))
+}
+
 async fn finish_automation_result(
     ctx: &PhaseRunArgs<'_>,
     env: &StageEnv<'_>,
@@ -1652,17 +1769,22 @@ async fn finish_automation_result(
         });
     }
     apply_spend_limit(&mut agent_result, &parse_run_limits(ctx.effective), env.now);
-    let (after_outputs_rec, _) = begin_outputs(record, &agent_result, env.now)
-        .map_err(|err| StageError::Runtime(err.to_string()))?;
-    env.adapter
-        .write_record(cx, task_id, &after_outputs_rec)
-        .await?;
-    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
-    let after_hooks_rec = begin_hooks_after(&after_outputs_rec, Vec::new(), env.now)
-        .map_err(|err| StageError::Runtime(err.to_string()))?;
-    env.adapter
-        .write_record(cx, task_id, &after_hooks_rec)
-        .await?;
+    let (after_outputs_rec, proceed) =
+        save_output_intent(ctx, env, cx, task_id, record, &agent_result).await?;
+    if !proceed {
+        return finish_limit_stop(
+            ctx,
+            env.adapter,
+            cx,
+            task_id,
+            &after_outputs_rec,
+            &agent_result,
+        )
+        .await;
+    }
+    let item_meta = fetch_item_meta(env.client, ctx, env.login).await?;
+    let after_hooks_rec =
+        save_output_receipts(env, cx, task_id, &after_outputs_rec, Vec::new()).await?;
     automation::clear_marker(ctx, env).await;
     finish_after_hooks(
         ctx,
@@ -1684,6 +1806,12 @@ async fn finish_agent_result(
     task_id: &TaskId,
     record: &TaskRecord,
 ) -> Result<FinishPhaseOutcome, StageError> {
+    if !ctx.args.run.dry_run {
+        if matches!(record.phase, Some(RunPhase::Outputs | RunPhase::HooksAfter)) {
+            return recovery::interrupted(ctx, env, cx, task_id, record).await;
+        }
+        recovery::check_result(ctx, record)?;
+    }
     let root = workspace_root(ctx.found, ctx.global);
     let result_text = fs::read_to_string(root.join(RESULT_PATH)).ok();
     let raw_text = fs::read_to_string(root.join(RAW_RESULT_PATH))
@@ -1692,7 +1820,7 @@ async fn finish_agent_result(
     let mut agent_result = parse_agent_result(result_text.as_deref());
     apply_spend_limit(&mut agent_result, &parse_run_limits(ctx.effective), env.now);
 
-    let item_meta = fetch_item_meta(env.client, ctx.repo, ctx.item, None, env.login).await;
+    let item_meta = fetch_item_meta(env.client, ctx, env.login).await?;
     let (checked_opt, raw_files) = prepare_checked_outputs(
         ctx.agent_shape,
         ctx.item,
@@ -1710,39 +1838,8 @@ async fn finish_agent_result(
         ));
     }
 
-    match record.phase {
-        Some(RunPhase::Outputs) => {
-            let failed = fail_interrupted(record, OUTPUTS_CUT_OFF, env.now)
-                .map_err(|err| StageError::Runtime(err.to_string()))?;
-            env.adapter.write_record(cx, task_id, &failed).await?;
-            return finish_limit_stop(ctx, env.adapter, cx, task_id, &failed, &agent_result).await;
-        }
-        Some(RunPhase::HooksAfter) => {
-            let recorded = record
-                .stages
-                .get(&ctx.args.id)
-                .map(|stage| stage.writes.clone())
-                .unwrap_or_default();
-            return finish_after_hooks(
-                ctx,
-                env,
-                cx,
-                task_id,
-                item_meta,
-                record,
-                &agent_result,
-                &recorded,
-            )
-            .await;
-        }
-        _ => {}
-    }
-
-    let (after_outputs_rec, proceed) = begin_outputs(record, &agent_result, env.now)
-        .map_err(|err| StageError::Runtime(err.to_string()))?;
-    env.adapter
-        .write_record(cx, task_id, &after_outputs_rec)
-        .await?;
+    let (after_outputs_rec, proceed) =
+        save_output_intent(ctx, env, cx, task_id, record, &agent_result).await?;
     if !proceed {
         return finish_limit_stop(
             ctx,
@@ -1755,7 +1852,8 @@ async fn finish_agent_result(
         .await;
     }
 
-    let applied_writes = match checked_opt {
+    recovery::current(env, cx, task_id, &after_outputs_rec).await?;
+    let applied = match checked_opt {
         Some(checked) => {
             apply_checked_outputs(
                 ctx,
@@ -1767,13 +1865,26 @@ async fn finish_agent_result(
             )
             .await
         }
-        None => Vec::new(),
+        None => fact_adapters::outputs::Applied {
+            records: Vec::new(),
+            failed: 0,
+        },
     };
-    let after_hooks_rec = begin_hooks_after(&after_outputs_rec, applied_writes.clone(), env.now)
-        .map_err(|err| StageError::Runtime(err.to_string()))?;
-    env.adapter
-        .write_record(cx, task_id, &after_hooks_rec)
-        .await?;
+    if applied.failed != 0 {
+        return recovery::failed_outputs(
+            ctx,
+            env,
+            cx,
+            task_id,
+            &after_outputs_rec,
+            &agent_result,
+            applied.records,
+        )
+        .await;
+    }
+    let applied_writes = applied.records;
+    let after_hooks_rec =
+        save_output_receipts(env, cx, task_id, &after_outputs_rec, applied_writes.clone()).await?;
     finish_after_hooks(
         ctx,
         env,
@@ -1948,8 +2059,8 @@ async fn finish_after_hooks(
     let hook_cx = hooks::HookCx {
         client: env.client,
         adapter: env.adapter,
-        owner: ctx.repo.owner(),
-        repo: ctx.repo.name(),
+        home: ctx.home,
+        code: ctx.repo,
         item: ctx.item,
         item_kind: "issue",
         stage_id: &ctx.args.id,
@@ -1957,9 +2068,20 @@ async fn finish_after_hooks(
         deps: ctx.deps,
         vars: &vars,
     };
-    let hook_out = hooks::execute(&steps, Some(&agent_result.outcome), &hook_cx).await;
+    let mut checkpoint = after_hooks_rec.clone();
+    let hook_out = recovery::run_hooks(
+        &steps,
+        &agent_result.outcome,
+        &hook_cx,
+        env,
+        cx,
+        task_id,
+        &mut checkpoint,
+    )
+    .await?;
+    checkpoint.finish = None;
     let finished = complete_stage(
-        after_hooks_rec,
+        &checkpoint,
         hook_out.passed,
         hook_out.failure_summary.clone(),
         env.config,
@@ -2174,7 +2296,7 @@ async fn apply_checked_outputs(
     record: &TaskRecord,
     checked: &fact_run::outputs::Checked,
     open_pr_files: Vec<OpenPrFiles>,
-) -> Vec<WriteRecord> {
+) -> fact_adapters::outputs::Applied {
     let branch = branch_for_task(ctx.item, &item_meta.title, record);
     let pr_ref = fetch_pr_var(env.client, ctx.repo, ctx.item, &branch)
         .await
@@ -2191,7 +2313,7 @@ async fn apply_checked_outputs(
         identity: &identity,
         grant: &env.grant,
     };
-    apply_outputs_step(&landing, checked).await.records
+    apply_outputs_step(&landing, checked).await
 }
 
 struct StageRepo<'a> {
@@ -2422,7 +2544,7 @@ async fn render_gate_message(
 ) -> Result<String, StageError> {
     let template = gate_message_template(ctx.effective, phase_name);
     if let Some(template) = template {
-        let item_meta = fetch_item_meta(client, ctx.repo, ctx.item, None, "").await;
+        let item_meta = fetch_item_meta(client, ctx, "").await?;
         let branch = branch_for_task(ctx.item, &item_meta.title, record);
         let default_branch = item_meta.default_branch.clone();
         let vars = prompt::TemplateVars {
@@ -2513,18 +2635,20 @@ impl ItemMeta {
 
 async fn fetch_item_meta(
     client: &GitHubClient,
-    repo: &RepoName,
-    item: u64,
-    default_branch_hint: Option<&str>,
+    ctx: &PhaseRunArgs<'_>,
     factory_login: &str,
-) -> ItemMeta {
-    let default_branch = match default_branch_hint {
-        Some(b) => b.to_owned(),
-        None => client
-            .repository(repo.owner(), repo.name())
-            .await
-            .map_or_else(|_| "main".to_owned(), |info| info.default_branch),
-    };
+) -> Result<ItemMeta, StageError> {
+    let repo = ctx.home;
+    let item = ctx.item;
+    let default_branch = client
+        .repository(ctx.repo.owner(), ctx.repo.name())
+        .await
+        .map_err(|err| {
+            StageError::Provider(ProviderError::Failed {
+                reason: format!("cannot read the default branch of {}: {err}", ctx.repo),
+            })
+        })?
+        .default_branch;
     let issue: Json = client
         .get_json(&format!(
             "/repos/{}/{}/issues/{item}",
@@ -2555,7 +2679,7 @@ async fn fetch_item_meta(
             Some(format!("{author}: {body}"))
         })
         .collect();
-    ItemMeta {
+    Ok(ItemMeta {
         title: issue
             .get("title")
             .and_then(Json::as_str)
@@ -2583,7 +2707,7 @@ async fn fetch_item_meta(
             .to_owned(),
         comments,
         default_branch,
-    }
+    })
 }
 
 async fn fetch_pr_var(

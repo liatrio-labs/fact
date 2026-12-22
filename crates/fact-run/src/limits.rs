@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use fact_config::grammar::{Amount, GrammarError, format_duration, parse_amount, parse_duration};
 
-use crate::record::TaskRecord;
+use crate::record::{MissingCharges, TaskRecord};
 use crate::status::Status;
 use crate::time::parse_utc;
 
@@ -375,6 +375,8 @@ pub struct FactoryUsage {
     pub runs_today: u64,
     /// Reported spend today; runs whose adapter reports no cost add nothing.
     pub spend_today: Option<Amount>,
+    /// The known subtotal cannot establish whether the daily budget permits another run.
+    pub spend_incomplete: bool,
 }
 
 impl FactoryUsage {
@@ -383,8 +385,8 @@ impl FactoryUsage {
     /// * `items_in_flight`: tasks that are active (`Running`, `Waiting`, `Paused`, or `Failed`),
     ///   excluding finished (`Done`, `Closed`) and `Queued` tasks waiting for capacity.
     /// * `runs_for_item`: `current.agent_runs`.
-    /// * `runs_today` and `spend_today`: runs and reported spend from task records updated in the
-    ///   last 24 hours (`now - 86_400` through `now` or later).
+    /// * `runs_today`: dispatch events, falling back to the run count for recently updated records.
+    /// * `spend_today`: the sum of receipts in [`now - 86_400`, `now`], rounded up once.
     #[must_use]
     pub fn from_records(
         current: Option<&TaskRecord>,
@@ -395,7 +397,7 @@ impl FactoryUsage {
         let mut items_in_flight = 0_u64;
         let mut runs_today = 0_u64;
         let mut spend_nanos = 0_u128;
-        let mut any_spend_reported = false;
+        let mut spend_incomplete = false;
 
         for record in records {
             if !matches!(
@@ -411,16 +413,27 @@ impl FactoryUsage {
                 .max();
             runs_today =
                 runs_today.saturating_add(record_runs_since(record, last_updated, window_start));
-            if last_updated.is_some_and(|ts| ts >= window_start)
-                && record.cost_usd_today > 0.0
-                && let Some(nanos) = nanodollars_from_usd(record.cost_usd_today)
+            spend_incomplete |= match record.missing_charge_history() {
+                Some(MissingCharges::Undated) => true,
+                Some(MissingCharges::Through(at)) => at >= window_start,
+                None => false,
+            };
+            for charge in record
+                .stages
+                .values()
+                .flat_map(|stage| stage.charges.values())
             {
-                spend_nanos = spend_nanos.saturating_add(nanos);
-                any_spend_reported = true;
+                if (window_start..=now).contains(&charge.at) {
+                    if let Some(nanos) = nanodollars_from_usd(charge.usd) {
+                        spend_nanos = spend_nanos.saturating_add(nanos);
+                    } else {
+                        spend_incomplete = true;
+                    }
+                }
             }
         }
 
-        let spend_today = any_spend_reported.then(|| {
+        let spend_today = (spend_nanos > 0).then(|| {
             Amount::from_cents(
                 u64::try_from(spend_nanos.div_ceil(NANODOLLARS_PER_CENT)).unwrap_or(u64::MAX),
             )
@@ -431,6 +444,7 @@ impl FactoryUsage {
             runs_for_item: current.map_or(0, |record| u64::from(record.agent_runs)),
             runs_today,
             spend_today,
+            spend_incomplete,
         }
     }
 }
@@ -472,6 +486,7 @@ pub enum Stop {
     RunsPerItem,
     RunsPerDay,
     BudgetPerDay,
+    IncompleteSpend,
 }
 
 impl Stop {
@@ -481,7 +496,7 @@ impl Stop {
         match self {
             Stop::RunsPerItem => "max-runs-per-item",
             Stop::RunsPerDay => "max-runs-per-day",
-            Stop::BudgetPerDay => "budget-per-day",
+            Stop::BudgetPerDay | Stop::IncompleteSpend => "budget-per-day",
         }
     }
 
@@ -501,6 +516,7 @@ impl Stop {
                 || "limit budget-per-day".to_owned(),
                 |limit| format!("limit budget-per-day ({limit})"),
             ),
+            Stop::IncompleteSpend => "cannot check budget-per-day because charge history is incomplete. Inspect the task records before retrying.".to_owned(),
         }
     }
 }
@@ -533,6 +549,9 @@ pub fn admit_run(limits: &FactoryLimits, usage: &FactoryUsage) -> Result<(), Sto
         .is_some_and(|max| usage.runs_today >= max)
     {
         return Err(Stop::RunsPerDay);
+    }
+    if limits.budget_per_day.is_some() && usage.spend_incomplete {
+        return Err(Stop::IncompleteSpend);
     }
     if let (Some(max), Some(spent)) = (limits.budget_per_day, usage.spend_today)
         && spent >= max

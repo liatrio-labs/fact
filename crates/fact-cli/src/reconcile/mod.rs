@@ -22,6 +22,7 @@ use crate::output::Output;
 use crate::signal::{self, Seen};
 use crate::task::{self, Facts};
 
+mod finish;
 mod poll;
 
 use poll::{Poll, Providers};
@@ -152,14 +153,11 @@ async fn reconcile<P: Poll>(
         report.checked += 1;
         let record = match facts.adapter.record_state(&cx, &task.id).await? {
             RecordState::Read(record) => *record,
-            RecordState::Missing => {
-                report.skipped.push(Skipped {
-                    item: task.id.as_str().to_owned(),
-                    why: "no task record".to_owned(),
-                });
-                continue;
-            }
-            RecordState::Unreadable(why) => {
+            state => {
+                let why = match state {
+                    RecordState::Unreadable(reason) => reason,
+                    _ => "no task record".to_owned(),
+                };
                 report.skipped.push(Skipped {
                     item: task.id.as_str().to_owned(),
                     why,
@@ -167,6 +165,9 @@ async fn reconcile<P: Poll>(
                 continue;
             }
         };
+        if finish::handle(facts, &task.id, &record, poll, clock, &mut report).await? {
+            continue;
+        }
         if let Some(entry) = catch_up(facts, &task.id, &record).await? {
             report.changed.push(entry);
             continue;

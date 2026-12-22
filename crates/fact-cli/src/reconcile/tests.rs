@@ -162,6 +162,9 @@ fn ago(seconds: u64) -> String {
 fn task(fake: &FakeGitHub, number: u64, stage: &str, status: Status) -> TaskRecord {
     fake.put_issue(number, &format!("Task {number}"));
     let mut record = at(stage, status, Some(Phase::Agent));
+    record.graph_digest = Some(crate::workflow::for_tests(std::path::Path::new(
+        &factory_path("reconcile"),
+    )));
     record.item = format!("acme/web#{number}");
     record.log(&ago(7200), "intake", "alice");
     record
@@ -319,7 +322,14 @@ fn tasks_that_wait_for_a_person_are_left_alone() {
 }
 
 fn waiting_for_a_command(fake: &FakeGitHub, number: u64) {
+    waiting_at(fake, number, "reconcile");
+}
+
+fn waiting_at(fake: &FakeGitHub, number: u64, factory: &str) {
     let mut record = task(fake, number, "coder", Status::Waiting);
+    record.graph_digest = Some(crate::workflow::for_tests(std::path::Path::new(
+        &factory_path(factory),
+    )));
     record.phase = Some(Phase::ApprovalBefore);
     seed(fake, number, &record);
 }
@@ -424,7 +434,7 @@ fn reconcile_signal(fake: &FakeGitHub) -> Outcome {
 #[test]
 fn an_approval_label_put_on_while_no_signal_job_ran_moves_the_task() {
     let fake = repository();
-    waiting_for_a_command(&fake, 36);
+    waiting_at(&fake, 36, "reconcile-signal");
     fake.put_label_event_at(36, "alice", "approved", &ago(600));
     let done = reconcile_signal(&fake);
     assert_eq!(done.code, 0, "{}", done.err);
@@ -438,7 +448,7 @@ fn an_approval_label_put_on_while_no_signal_job_ran_moves_the_task() {
 #[test]
 fn a_label_from_someone_who_may_not_approve_or_from_before_the_wait_changes_nothing() {
     let fake = repository();
-    waiting_for_a_command(&fake, 37);
+    waiting_at(&fake, 37, "reconcile-signal");
     fake.put_label_event_at(37, "rae", "approved", &ago(600));
     fake.put_label_event_at(37, "alice", "approved", &ago(9000));
     fake.put_label_event_at(37, "alice", "unrelated", &ago(500));
@@ -486,6 +496,9 @@ fn a_pull_request_that_is_open_or_closed_without_a_merge_is_not_an_approval() {
 
 fn waiting_for_a_review(fake: &FakeGitHub, number: u64, branch: &str) -> u64 {
     let mut record = task(fake, number, "reviewer", Status::Waiting);
+    record.graph_digest = Some(crate::workflow::for_tests(std::path::Path::new(
+        &factory_path("reconcile-review"),
+    )));
     record.phase = Some(Phase::ApprovalAfter);
     record.current_mut().branch = Some(branch.to_owned());
     seed(fake, number, &record);
@@ -1401,6 +1414,11 @@ fn reconcile_providers(
 
 fn provider_run(fake: &FakeGitHub, number: u64, stage: &str, provider: &str, run: &str) {
     let mut record = task(fake, number, stage, Status::Running);
+    if provider == "cursor" {
+        record.graph_digest = Some(crate::workflow::for_tests(std::path::Path::new(
+            &factory_path("reconcile-cursor"),
+        )));
+    }
     let current = record.current_mut();
     current.started_at = Some(ago(600));
     current.deadline = Some(format_utc(NOW + 1800));
@@ -1503,4 +1521,137 @@ fn a_cursor_stage_gets_no_answer_without_the_key() {
     assert_eq!(done.out, "  Checked 1 tasks, changed 0.\n");
     assert!(cursor.requests().is_empty(), "{:?}", cursor.requests());
     drop(fake);
+}
+
+fn finishing(fake: &FakeGitHub, number: u64, point: fact_run::finish::Checkpoint) -> TaskRecord {
+    let mut record = task(fake, number, "coder", Status::Running);
+    record.phase = Some(if point == fact_run::finish::Checkpoint::Outputs {
+        Phase::Outputs
+    } else {
+        Phase::HooksAfter
+    });
+    record.current_mut().outcome = Some("done".to_owned());
+    record.current_mut().started_at = Some(ago(90_000));
+    record.current_mut().deadline = Some(ago(88_200));
+    record.current_mut().run = Some("agent-not-the-owner".to_owned());
+    let mut finish = fact_run::finish::FinishAttempt::start(&record, "9017".to_owned());
+    finish.point = point;
+    record.finish = Some(finish);
+    record
+}
+
+#[test]
+fn an_unknown_finish_holds_once_at_thirty_minutes_even_after_a_restart() {
+    use fact_run::finish::Checkpoint;
+    let fake = repository();
+    for (number, age) in [(41, 1799), (42, 1800)] {
+        let mut record = finishing(&fake, number, Checkpoint::Outputs);
+        record.finish.as_mut().unwrap().unknown_since = Some(NOW - age);
+        seed(&fake, number, &record);
+    }
+    let poll = Scripted {
+        answers: BTreeMap::from([("9017".to_owned(), Err("temporarily unavailable".to_owned()))]),
+        ..Default::default()
+    };
+    let first = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(first.code, 0, "{}", first.err);
+    assert!(first.out.contains("#42: finish-held"), "{}", first.out);
+    assert_eq!(poll.asked(), ["9017", "9017"]);
+    assert_eq!(record_on(&fake, 41).unwrap().status, Status::Running);
+    assert_eq!(record_on(&fake, 42).unwrap().status, Status::Failed);
+    assert!(plain_replies_on(&fake, 42)[0].contains("30 minutes"));
+    assert_eq!(poll.cancelled(), Vec::<String>::new());
+    assert_eq!(reconcile(&fake).code, 0);
+    assert_eq!(plain_replies_on(&fake, 42).len(), 1);
+}
+
+#[test]
+fn workflow_poll_is_independent_of_the_agent_and_resets_uncertainty() {
+    let fake = repository();
+    let record = finishing(&fake, 42, fact_run::finish::Checkpoint::Outputs);
+    seed(&fake, 42, &record);
+    assert_eq!(reconcile(&fake).code, 0);
+    assert_eq!(
+        record_on(&fake, 42).unwrap().finish.unwrap().unknown_since,
+        Some(NOW)
+    );
+    fake.put_run("9017", "in_progress", None);
+    let live = reconcile_providers(Arc::new(fake.clone()), "reconcile", &[]);
+    assert_eq!(live.code, 0, "{}", live.err);
+    let saved = record_on(&fake, 42).unwrap();
+    assert_eq!(saved.finish.unwrap().unknown_since, None);
+    assert_eq!(saved.status, Status::Running);
+    assert!(
+        fake.requests()
+            .contains(&"GET /repos/acme/web/actions/runs/9017".to_owned())
+    );
+}
+
+#[test]
+fn a_lost_finish_only_requests_one_safe_continuation() {
+    use fact_run::finish::Checkpoint;
+    let fake = repository();
+    let poll = Scripted::says("9017", Polled::Cancelled);
+    for (n, point) in [
+        (41, Checkpoint::Outputs),
+        (42, Checkpoint::NextHook(0)),
+        (43, Checkpoint::ApplyingHook(1)),
+        (44, Checkpoint::NextHook(0)),
+        (45, Checkpoint::NextHook(0)),
+    ] {
+        let mut record = finishing(&fake, n, point);
+        if n == 44 {
+            record.finish = None;
+        }
+        if n == 45 {
+            record.graph_digest = Some("prior-definition".to_owned());
+        }
+        seed(&fake, n, &record);
+    }
+    let dry = reconcile_polling(&fake, &poll, &[], &["--dry-run"], false);
+    assert_eq!(dry.code, 0, "{}", dry.err);
+    assert_eq!(writes(&fake), Vec::<String>::new());
+    let done = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(done.code, 0, "{}", done.err);
+    for n in [41, 43, 44] {
+        assert_eq!(record_on(&fake, n).unwrap().status, Status::Failed);
+        assert_eq!(plain_replies_on(&fake, n).len(), 1);
+    }
+    assert_eq!(record_on(&fake, 45).unwrap().status, Status::Paused);
+    let next = record_on(&fake, 42).unwrap();
+    assert_eq!(next.finish.unwrap().requested_at, Some(NOW));
+    assert_eq!(next.attempt, 1);
+    let count = writes(&fake).len();
+    let again = reconcile_polling(&fake, &poll, &[], &[], false);
+    assert_eq!(again.code, 0, "{}", again.err);
+    assert_eq!(writes(&fake).len(), count);
+}
+
+#[test]
+fn a_stale_finish_observation_does_not_hold_a_new_attempt() {
+    let fake = repository();
+    let record = finishing(&fake, 41, fact_run::finish::Checkpoint::Outputs);
+    seed(&fake, 41, &record);
+    let mut rival = record;
+    rival.attempt += 1;
+    rival.finish = Some(fact_run::finish::FinishAttempt::start(
+        &rival,
+        "9018".to_owned(),
+    ));
+    let transport = Arc::new(Racing {
+        fake: fake.clone(),
+        number: 41,
+        rival: rival.clone(),
+        fired: std::sync::atomic::AtomicBool::new(false),
+    });
+    let done = reconcile_over(
+        transport,
+        &Scripted::says("9017", Polled::Cancelled),
+        &[],
+        &[],
+        false,
+    );
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert_eq!(record_on(&fake, 41).unwrap(), rival);
+    assert_eq!(plain_replies_on(&fake, 41), Vec::<String>::new());
 }

@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::limits::RunLimits;
-use crate::record::Approval;
+use crate::record::{Approval, MAX_EVENTS};
 use crate::signal::{Context, Incoming, Permission, Person, Target, decide};
 
 const NOW: Seconds = 1_796_200_000;
@@ -352,22 +352,124 @@ fn review_loop_enforces_max_loops_and_clears_stale_gate_state() {
     assert_eq!(reentered.stages["coder"].approval_before, None);
 
     // Complete coder attempt 2 -> reviewer -> changes-requested again (firing #2 exceeds max-loops: 1).
-    let to_rev2 = run_stage_pass(&reentered, &coder_cfg, "done", NOW + 101);
-    let capped = run_stage_pass(
-        &to_rev2.record,
-        &reviewer_cfg,
-        "changes-requested",
-        NOW + 110,
-    );
+    let mut to_rev2 = run_stage_pass(&reentered, &coder_cfg, "done", NOW + 101);
+    for _ in 0..MAX_EVENTS {
+        to_rev2
+            .record
+            .log(&format_utc(NOW + 108), "commented", "alice");
+    }
+    let saved = serde_json::to_string(&to_rev2.record).expect("saved");
+    let restored = serde_json::from_str(&saved).expect("restored");
+    let capped = run_stage_pass(&restored, &reviewer_cfg, "changes-requested", NOW + 110);
     assert_eq!(capped.disposition, FinishDisposition::Failed);
     assert_eq!(capped.record.status, Status::Failed);
     assert_eq!(capped.move_marker_to, None);
+    assert_eq!(capped.record.route_counts, to_rev2.record.route_counts);
     assert!(
         capped.record.stages["reviewer"]
             .summary
             .as_deref()
             .is_some_and(|s| s.contains("max-loops"))
     );
+}
+
+#[test]
+fn legacy_edge_counts_are_recovered_before_rotation_and_kept_per_route() {
+    let bounded = [
+        StageRoute {
+            outcome: "done",
+            to: "reviewer",
+            max_loops: Some(2),
+        },
+        StageRoute {
+            outcome: "rejected",
+            to: "reviewer",
+            max_loops: Some(1),
+        },
+    ];
+    let cfg = config(&bounded);
+    let mut record = running("coder");
+    record.log(&format_utc(NOW), "edge:coder.done->reviewer", "");
+    record.log(&format_utc(NOW), "edge:coder.done->planner", "");
+    for _ in 0..MAX_EVENTS - 3 {
+        record.log(&format_utc(NOW), "commented", "alice");
+    }
+    assert_eq!(record.route_counts, None);
+    let crossed = run_stage_pass(&record, &cfg, "done", NOW + 10);
+    assert_eq!(crossed.move_marker_to.as_deref(), Some("reviewer"));
+    let counts = crossed.record.route_counts.expect("migrated");
+    assert_eq!(counts["edge:coder.done->reviewer"], 2);
+    assert_eq!(counts["edge:coder.done->planner"], 1);
+
+    let other = run_stage_pass(&record, &cfg, "rejected", NOW + 10);
+    assert_eq!(other.move_marker_to.as_deref(), Some("reviewer"));
+    let counts = other.record.route_counts.expect("migrated");
+    assert_eq!(counts["edge:coder.done->reviewer"], 1);
+    assert_eq!(counts["edge:coder.rejected->reviewer"], 1);
+}
+
+#[test]
+fn an_already_full_legacy_log_holds_a_bounded_route_but_permits_an_unbounded_one() {
+    let mut record = running("coder");
+    record.events =
+        vec![crate::LogEntry(format_utc(NOW), "commented".into(), "alice".into()); MAX_EVENTS];
+    let routes = [
+        StageRoute {
+            outcome: "done",
+            to: "reviewer",
+            max_loops: Some(2),
+        },
+        StageRoute {
+            outcome: "rejected",
+            to: "planner",
+            max_loops: None,
+        },
+    ];
+    let cfg = config(&routes);
+    let held = run_stage_pass(&record, &cfg, "done", NOW + 10);
+    assert_eq!(held.disposition, FinishDisposition::Failed);
+    assert_eq!(held.move_marker_to, None);
+    assert_eq!(held.record.route_counts, None);
+    insta::assert_snapshot!(
+        held.record.stages["coder"].summary.as_deref().expect("inspection reason"),
+        @"cannot check max-loops (2) on coder.done -> reviewer because history is incomplete. Inspect the task before retrying."
+    );
+    let accepted = run_stage_pass(&record, &cfg, "rejected", NOW + 10);
+    assert_eq!(accepted.move_marker_to.as_deref(), Some("planner"));
+    assert_eq!(accepted.record.route_counts, None);
+}
+
+#[test]
+fn replay_of_a_success_or_limit_hit_cannot_move_or_replace_its_charge() {
+    let mut record = running("coder");
+    record.phase = Some(Phase::Agent);
+    let mut result = AgentResult {
+        outcome: "done".into(),
+        summary: None,
+        writes: vec![],
+        cost_usd: Some(0.004),
+        failure_reason: None,
+    };
+    for reason in [None, Some("budget".to_owned())] {
+        result.failure_reason = reason;
+        let (first, proceed) = begin_outputs(&record, &result, NOW).expect("receipt");
+        assert_eq!(proceed, result.failure_reason.is_none());
+        let saved = serde_json::to_string(&first).expect("saved");
+        let restored = serde_json::from_str(&saved).expect("restored");
+        let (again, _) = begin_outputs(&restored, &result, NOW + 1).expect("replay");
+        assert_eq!(again, first);
+        let mut second = TaskRecord::new("acme-web", "acme/web#8", "coder");
+        second.record_charge(NOW, 0.004);
+        let usage = |now| crate::FactoryUsage::from_records(None, &[&again, &second], now);
+        assert_eq!(
+            usage(NOW + 86_400)
+                .spend_today
+                .expect("two receipts")
+                .cents(),
+            1
+        );
+        assert_eq!(usage(NOW + 86_401).spend_today, None);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -31,6 +31,7 @@ mod task;
 mod testing;
 mod token;
 mod validate;
+mod workflow;
 mod workflows;
 
 use std::process::ExitCode;

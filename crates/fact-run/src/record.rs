@@ -2,12 +2,14 @@
 //! `docs/specs/0005-state-and-reconcile.md`, "Task record").
 //!
 //! The record's schema is neutral. Each adapter decides where it is stored (GitHub: a hidden
-//! block in one comment the factory app wrote). Times are `2026-12-02T00:11:40Z` strings.
+//! block in one comment the factory app wrote). Event times are UTC strings. Charge receipts
+//! and finish checkpoints use whole seconds since the Unix epoch.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::limits::Seconds;
 use crate::phase::Phase;
 use crate::status::Status;
 
@@ -44,6 +46,21 @@ pub struct Pause {
     pub resume_role: String,
 }
 
+/// The first cost reported for a stage attempt, timed at the transition out of the agent phase.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Charge {
+    pub at: Seconds,
+    pub usd: f64,
+}
+
+/// A legacy total has no known expiry. An evicted receipt stops mattering after its own expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingCharges {
+    Undated,
+    Through(Seconds),
+}
+
 /// What the record keeps for one stage of the task.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StageRecord {
@@ -57,6 +74,9 @@ pub struct StageRecord {
     pub writes: Vec<WriteRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Indexed by this stage's attempt number, independent of the display log.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub charges: BTreeMap<u32, Charge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_before: Option<Approval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +85,9 @@ pub struct StageRecord {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// The workflow that owns the jobs, even when the agent runs elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +106,9 @@ pub struct LogEntry(pub String, pub String, pub String);
 /// comment past the project tool's size limit.
 pub const MAX_EVENTS: usize = 200;
 
+/// Keep room in the state comment for the activity log, summaries and writes.
+pub const MAX_CHARGES: usize = 512;
+
 /// The factory's record of one task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskRecord {
@@ -97,8 +123,14 @@ pub struct TaskRecord {
     pub stages: BTreeMap<String, StageRecord>,
     #[serde(default)]
     pub agent_runs: u32,
+    /// Cumulative legacy display total. Daily admission uses the individual receipts.
     #[serde(default)]
     pub cost_usd_today: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_charges: Option<MissingCharges>,
+    /// A missing map can be reconstructed only while the original log is still complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_counts: Option<BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +139,8 @@ pub struct TaskRecord {
     /// Absent when the factory works on its home repository alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<crate::finish::FinishAttempt>,
     #[serde(default)]
     pub events: Vec<LogEntry>,
     /// The id of the workflow run that wrote the record, in token-only mode, where the author of
@@ -129,9 +163,12 @@ impl TaskRecord {
             stages: BTreeMap::new(),
             agent_runs: 0,
             cost_usd_today: 0.0,
+            missing_charges: None,
+            route_counts: None,
             graph_digest: None,
             pause: None,
             target: None,
+            finish: None,
             events: Vec::new(),
             written_by_run: None,
         }
@@ -139,11 +176,98 @@ impl TaskRecord {
 
     /// Adds a line to the event log, dropping the oldest when the log is full.
     pub fn log(&mut self, at: &str, what: &str, by: &str) {
+        if self.events.len() == MAX_EVENTS - 1 {
+            self.route_counts_mut();
+        }
         self.events
             .push(LogEntry(at.to_owned(), what.to_owned(), by.to_owned()));
         if self.events.len() > MAX_EVENTS {
             let extra = self.events.len() - MAX_EVENTS;
             self.events.drain(..extra);
+        }
+    }
+
+    pub(crate) fn route_counts_mut(&mut self) -> Option<&mut BTreeMap<String, u64>> {
+        if self.route_counts.is_none() && self.events.len() < MAX_EVENTS {
+            let mut counts = BTreeMap::new();
+            for entry in &self.events {
+                if entry.1.starts_with("edge:") {
+                    *counts.entry(entry.1.clone()).or_default() += 1;
+                }
+            }
+            self.route_counts = Some(counts);
+        }
+        self.route_counts.as_mut()
+    }
+
+    pub(crate) fn next_attempt_for(&self, stage: &str) -> Option<u32> {
+        self.stages
+            .get(stage)
+            .map_or(0, |s| s.attempts)
+            .checked_add(1)
+    }
+
+    pub(crate) fn missing_charge_history(&self) -> Option<MissingCharges> {
+        self.missing_charges.or_else(|| {
+            let legacy = (self.cost_usd_today > 0.0
+                && self.stages.values().all(|s| s.charges.is_empty()))
+                || self
+                    .stages
+                    .values()
+                    .any(|s| s.cost_usd.is_some_and(|usd| usd > 0.0) && s.charges.is_empty());
+            legacy.then_some(MissingCharges::Undated)
+        })
+    }
+
+    /// Save the first receipt only. Adding a dated charge cannot repair an undated legacy total.
+    pub fn record_charge(&mut self, at: Seconds, usd: f64) {
+        let attempt = self.attempt;
+        if !usd.is_finite()
+            || usd < 0.0
+            || self
+                .stages
+                .get(&self.stage)
+                .is_some_and(|stage| stage.charges.contains_key(&attempt))
+        {
+            return;
+        }
+        self.missing_charges = self.missing_charge_history();
+        self.cost_usd_today = (self.cost_usd_today + usd).min(f64::MAX);
+        let stage = self.current_mut();
+        stage.cost_usd = Some((stage.cost_usd.unwrap_or_default() + usd).min(f64::MAX));
+        stage.charges.insert(attempt, Charge { at, usd });
+        self.trim_charges();
+    }
+
+    fn trim_charges(&mut self) {
+        if self.stages.values().map(|s| s.charges.len()).sum::<usize>() <= MAX_CHARGES {
+            return;
+        }
+        // Discard a zero-cost receipt before losing evidence that could affect a budget.
+        let priority = |charge: &Charge| (charge.usd > 0.0, charge.at);
+        let oldest = self
+            .stages
+            .values_mut()
+            .filter_map(|stage| {
+                let (&attempt, charge) = stage
+                    .charges
+                    .iter()
+                    .min_by_key(|(_, charge)| priority(charge))?;
+                Some((priority(charge), attempt, stage))
+            })
+            .min_by_key(|(key, _, _)| *key);
+        if let Some(((paid, at), attempt, stage)) = oldest {
+            stage.charges.remove(&attempt);
+            if !paid {
+                return;
+            }
+            self.missing_charges = Some(match self.missing_charges {
+                Some(MissingCharges::Undated) => MissingCharges::Undated,
+                Some(MissingCharges::Through(previous)) => {
+                    MissingCharges::Through(at.max(previous))
+                }
+                None => MissingCharges::Through(at),
+            });
         }
     }
 
