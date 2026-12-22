@@ -85,6 +85,11 @@ impl OfsValidators {
             .iter()
             .map(|f| (f.path.as_str(), f.content.as_str()))
             .collect();
+        assert_eq!(
+            files_by_path.len(),
+            exported.files.len(),
+            "{label}: duplicate paths"
+        );
 
         // 1. Validate factory.yaml against factory.schema.json.
         let factory_text = files_by_path
@@ -112,6 +117,16 @@ impl OfsValidators {
         // 3. Check blueprint cross-file invariants (SPEC 5.3).
         let stages =
             validate_blueprint(&factory_val, &worker_names, &foreman, &files_by_path, label);
+        assert_eq!(
+            stages.len(),
+            exported.summary.stages,
+            "{label}: stage count"
+        );
+        assert_eq!(
+            worker_names.len(),
+            exported.summary.workers,
+            "{label}: worker count"
+        );
 
         // 4. Validate every automation against automation.schema.json (SPEC 5.4).
         self.validate_automations(&files_by_path, &stages, label);
@@ -412,6 +427,79 @@ Triage {{ item.title | untrusted }}.
         .content;
     assert!(worker_md.contains("mcpServers:"));
     assert!(worker_md.contains("${FACT_DOCS_TOKEN}"));
+}
+
+#[test]
+fn generated_names_must_not_replace_another_agents_prompt_or_worker() {
+    for (first, second, path) in [
+        ("start", "stage-start", "stages/stage-start.md"),
+        ("end", "stage-end", "stages/stage-end.md"),
+        ("foreman", "stage-foreman", "stages/stage-foreman.md"),
+        ("foreman", "fact-foreman", "workers/fact-foreman/worker.md"),
+    ] {
+        let mut files = [
+            agent(first, "intake"),
+            agent(second, &format!("{first}.done")),
+        ];
+        let diagnosis = |files: &[SourceFile]| {
+            let resolved = resolve(files);
+            let error = export(files, &resolved, &ExportOptions::default()).expect_err("collision");
+            assert!(matches!(error, ExportError::NameCollision { .. }));
+            let message = error.to_string();
+            for expected in [first, second, path] {
+                assert!(message.contains(&format!("`{expected}`")), "{message}");
+            }
+            message
+        };
+        let forward = diagnosis(&files);
+        files.reverse();
+        assert_eq!(forward, diagnosis(&files));
+    }
+}
+
+fn agent(id: &str, trigger: &str) -> SourceFile {
+    SourceFile {
+        path: format!(".fact/agents/{id}.md"),
+        text: format!(
+            "---\ndescription: Run {id}.\nprovider: claude-code-action\ntrigger: {trigger}\n---\nPrompt for {id}.\n"
+        ),
+    }
+}
+
+#[test]
+fn reserved_names_keep_each_prompt_and_route_in_the_blueprint() {
+    let files = [
+        agent("start", "intake"),
+        agent("coder", "start.done"),
+        agent("end", "{ on: coder.done, max-loops: 2 }"),
+    ];
+    let exported =
+        export(&files, &resolve(&files), &ExportOptions::default()).expect("valid export");
+    OfsValidators::load().validate_export(&exported, "reserved stages");
+    assert_eq!(exported.summary.stages, 3);
+    assert_eq!(exported.summary.workers, 4);
+    let paths: BTreeMap<_, _> = exported
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.content.as_str()))
+        .collect();
+    let factory: Value = serde_saphyr::from_str(paths["factory.yaml"]).expect("factory YAML");
+    let blueprint = &factory["blueprint"];
+    assert_eq!(blueprint["start"]["to"], "stage-start");
+    let stages = &blueprint["stages"];
+    assert_eq!(stages["stage-start"]["to"], "coder");
+    assert_eq!(stages["coder"]["to"], "stage-end");
+    assert_eq!(stages["coder"]["x-fact"]["maxLoops"]["done->stage-end"], 2);
+    assert_eq!(stages["stage-end"]["to"], "end");
+    for (id, key) in [
+        ("start", "stage-start"),
+        ("coder", "coder"),
+        ("end", "stage-end"),
+    ] {
+        assert_eq!(stages[key]["worker"], id);
+        let prompt = stages[key]["prompt"]["file"].as_str().expect("prompt path");
+        assert_eq!(paths[prompt], format!("Prompt for {id}.\n"));
+    }
 }
 
 #[test]
