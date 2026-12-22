@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use fact_adapters::cursor::auth::{CursorAuthError, resolve_cursor_token};
 use fact_adapters::cursor::service::{
-    AUTOMATION_KIND, Automation, AutomationSpec, AutomationsClient, ConnectError,
+    AUTOMATION_KIND, Automation, AutomationSpec, AutomationsClient, ConnectError, GitTrigger,
     automation_address, remote_fields,
 };
 use fact_adapters::http::{BoxFuture, block_on};
@@ -17,7 +17,7 @@ use fact_adapters::plan::apply::{self as apply_engine, ApplyError, Executed, Ste
 use fact_adapters::plan::{Action, Change, Desired, Found, InventoryEntry, Plan, Reason, compute};
 use fact_adapters::secret::scrub_secrets;
 use fact_config::graph::Graph;
-use fact_config::plan::FactoryShape;
+use fact_config::plan::{AgentShape, FactoryShape};
 use fact_config::policy::RepoName;
 
 use crate::auth::AuthDeps;
@@ -35,6 +35,43 @@ pub(crate) struct Read {
     pub(crate) auth_missing: bool,
     /// Authenticated client reused during `fact apply`.
     client: Option<AutomationsClient>,
+}
+
+/// Returns `true` when `agent` owns PR review or PR feedback loops and should wake on GitHub PR
+/// comments and submitted reviews in addition to its stage label.
+///
+/// Intake stages stay label-only so they do not wake on unrelated PR activity.
+fn handles_pr_review(agent: &AgentShape, is_intake: bool) -> bool {
+    if is_intake {
+        return false;
+    }
+    let has_pr_gate = agent
+        .gate_after
+        .as_ref()
+        .is_some_and(|gate| matches!(gate.wait_for.as_str(), "pr-merged" | "pr-approval"));
+    let has_review_output = agent.writes.iter().any(|write| write.kind == "review");
+    has_pr_gate || has_review_output || agent.on_changes_requested
+}
+
+fn describe_triggers_why(spec: &AutomationSpec) -> String {
+    let mut parts = Vec::new();
+    for trigger in &spec.triggers {
+        if let Some(label) = &trigger.label {
+            parts.push(format!("label `{}`", label.label_name));
+        } else if trigger.pull_request.is_some() {
+            parts.push("PR comments".to_owned());
+        } else if trigger.pull_request_review_comment.is_some() {
+            parts.push("inline review comments".to_owned());
+        } else if trigger.pull_request_review.is_some() {
+            parts.push("PR reviews".to_owned());
+        }
+    }
+    let joined = if parts.is_empty() {
+        "manual trigger".to_owned()
+    } else {
+        parts.join(", ")
+    };
+    format!("{}: triggered by {joined} on {}", spec.stage, spec.repo)
 }
 
 /// Builds the desired `AutomationSpec` for every stage in `shape`.
@@ -59,19 +96,35 @@ pub(crate) fn specs(
         .iter()
         .map(|agent| {
             let is_intake = graph.vertex(&agent.id).is_some_and(|vertex| vertex.intake);
+            let is_pr_review = handles_pr_review(agent, is_intake);
             let trigger_label = if is_intake {
                 shape.intake_label.clone()
             } else {
                 format!("{}stage:{}", shape.label_prefix, agent.id)
             };
+            let mut triggers = vec![GitTrigger::issue_label_added(
+                target_repo.clone(),
+                trigger_label,
+            )];
+            if is_pr_review {
+                triggers.push(GitTrigger::pr_commented(target_repo.clone(), true));
+                triggers.push(GitTrigger::pr_review_comment(target_repo.clone()));
+                triggers.push(GitTrigger::pr_review_submitted(
+                    target_repo.clone(),
+                    true,
+                    true,
+                    true,
+                ));
+            }
             let prompt = body_of(found, &agent.id)
                 .map(|body| render_static(&body, factory, agent).unwrap_or(body))
                 .unwrap_or_default();
             let allow_git_pr = agent.writes.iter().any(|write| write.kind == "open-pr");
-            let allow_pr_comment = agent
-                .writes
-                .iter()
-                .any(|write| matches!(write.kind.as_str(), "review" | "comment"));
+            let has_review_write = agent.writes.iter().any(|write| write.kind == "review");
+            let allow_pr_comment = is_pr_review
+                || has_review_write
+                || agent.writes.iter().any(|write| write.kind == "comment");
+            let allow_inline_comments = is_pr_review || has_review_write;
             let description = if agent.description.is_empty() {
                 format!("fact stage {} for {factory}", agent.id)
             } else {
@@ -82,11 +135,14 @@ pub(crate) fn specs(
                 name: format!("fact / {factory} / {}", agent.id),
                 description,
                 repo: target_repo.clone(),
-                trigger_label,
+                triggers,
                 prompt,
                 model: (!agent.model.is_empty()).then(|| agent.model.clone()),
                 allow_git_pr,
                 allow_pr_comment,
+                allow_inline_comments,
+                allow_approve: false,
+                resolve_review_threads: is_pr_review,
             }
         })
         .collect()
@@ -101,14 +157,14 @@ pub(crate) fn desired(
 ) -> Vec<Desired> {
     specs(found, shape, graph, repo)
         .into_iter()
-        .map(|spec| Desired {
-            address: automation_address(&spec.stage),
-            fields: spec.fields(),
-            why: vec![format!(
-                "{}: triggered by label `{}` on {}",
-                spec.stage, spec.trigger_label, spec.repo
-            )],
-            blocked: None,
+        .map(|spec| {
+            let why = describe_triggers_why(&spec);
+            Desired {
+                address: automation_address(&spec.stage),
+                fields: spec.fields(),
+                why: vec![why],
+                blocked: None,
+            }
         })
         .collect()
 }
