@@ -8,6 +8,7 @@
 //! - `POST /aiserver.v1.AutomationsService/DeleteAutomation`
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -62,9 +63,50 @@ impl ConnectError {
     }
 }
 
-/// Empty JSON object `{}` used for protobuf messages with no fields (such as `GitPrAction`).
+/// Empty JSON object `{}` used for protobuf messages with no fields (such as `GitPrAction` and
+/// `ResolveReviewThreadsAction`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmptyObject {}
+
+/// Pull request action for [`GitPullRequestEvent`] (`aiserver.v1.GitPullRequestAction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GitPullRequestAction {
+    /// Unspecified (server default legacy opened/pushed behavior).
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_UNSPECIFIED")]
+    Unspecified,
+    /// Non-draft PR opened or marked ready for review.
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_OPENED")]
+    Opened,
+    /// New commits pushed to PR (`synchronize`).
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_PUSHED")]
+    Pushed,
+    /// PR merged.
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_MERGED")]
+    Merged,
+    /// Top-level comment added to PR.
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_COMMENTED")]
+    Commented,
+    /// Draft PR opened (non-draft PRs excluded).
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_DRAFT_OPENED")]
+    DraftOpened,
+    /// PR closed without merging.
+    #[serde(rename = "GIT_PULL_REQUEST_ACTION_CLOSED")]
+    Closed,
+}
+
+impl GitPullRequestAction {
+    const fn short_name(self) -> &'static str {
+        match self {
+            Self::Unspecified => "unspecified",
+            Self::Opened => "opened",
+            Self::Pushed => "pushed",
+            Self::Merged => "merged",
+            Self::Commented => "commented",
+            Self::DraftOpened => "draft_opened",
+            Self::Closed => "closed",
+        }
+    }
+}
 
 /// Unified GitHub label trigger for issues and pull requests (`aiserver.v1.GitLabelEvent`).
 #[expect(
@@ -94,16 +136,239 @@ pub struct GitLabelEvent {
     pub issues: bool,
 }
 
+/// Pull request lifecycle and top-level comment trigger (`aiserver.v1.GitPullRequestEvent`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPullRequestEvent {
+    /// Target repositories as `owner/name`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+    /// If `true`, do not trigger on draft pull requests.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ignore_draft_prs: bool,
+    /// Which PR action triggers this automation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_action: Option<GitPullRequestAction>,
+    /// Optional allowlist of commenter usernames (only used when `pr_action` is `Commented`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commenter_allowlist: Vec<String>,
+    /// Optional case-insensitive filter on the comment body (only used when `pr_action` is `Commented`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment_contains: String,
+    /// If `true`, `comment_contains` is treated as a case-insensitive regex.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub comment_contains_is_regex: bool,
+}
+
+/// Inline pull request diff review comment trigger (`aiserver.v1.GitPullRequestReviewCommentEvent`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPullRequestReviewCommentEvent {
+    /// Target repositories as `owner/name`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+    /// Optional allowlist of commenter usernames.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commenter_allowlist: Vec<String>,
+    /// Optional case-insensitive filter on the comment body.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub comment_contains: String,
+    /// If `true`, `comment_contains` is treated as a case-insensitive regex.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub comment_contains_is_regex: bool,
+}
+
+/// Submitted pull request review trigger (`aiserver.v1.GitPullRequestReviewEvent`, GitHub only).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPullRequestReviewEvent {
+    /// Target repositories as `owner/name`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+    /// Fire when a review is submitted with state `APPROVED`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_approved: bool,
+    /// Fire when a review is submitted with state `CHANGES_REQUESTED`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_changes_requested: bool,
+    /// Fire when a review is submitted with state `COMMENTED`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub on_commented: bool,
+}
+
 /// Git trigger wrapper (`aiserver.v1.GitTrigger`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitTrigger {
     /// Issue/PR label change event (`oneof event` -> `label`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<GitLabelEvent>,
+    /// Pull request lifecycle/comment event (`oneof event` -> `pullRequest`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<GitPullRequestEvent>,
+    /// Inline PR diff review comment event (`oneof event` -> `pullRequestReviewComment`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request_review_comment: Option<GitPullRequestReviewCommentEvent>,
+    /// Submitted PR review event (`oneof event` -> `pullRequestReview`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request_review: Option<GitPullRequestReviewEvent>,
     /// Optional allowlist of git usernames permitted to trigger.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_allowlist: Vec<String>,
+}
+
+impl GitTrigger {
+    /// Trigger when `label_name` is added to an issue in `repo`.
+    #[must_use]
+    pub fn issue_label_added(repo: impl Into<String>, label_name: impl Into<String>) -> Self {
+        Self {
+            label: Some(GitLabelEvent {
+                repos: vec![repo.into()],
+                label_name: label_name.into(),
+                on_added: true,
+                on_removed: false,
+                pull_requests: false,
+                issues: true,
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Trigger when a top-level comment is added to a pull request in `repo`.
+    #[must_use]
+    pub fn pr_commented(repo: impl Into<String>, ignore_draft_prs: bool) -> Self {
+        Self {
+            pull_request: Some(GitPullRequestEvent {
+                repos: vec![repo.into()],
+                ignore_draft_prs,
+                pr_action: Some(GitPullRequestAction::Commented),
+                ..GitPullRequestEvent::default()
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Trigger when an inline diff review comment is added to a pull request in `repo`.
+    #[must_use]
+    pub fn pr_review_comment(repo: impl Into<String>) -> Self {
+        Self {
+            pull_request_review_comment: Some(GitPullRequestReviewCommentEvent {
+                repos: vec![repo.into()],
+                ..GitPullRequestReviewCommentEvent::default()
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Trigger when a pull request review is submitted in `repo`.
+    #[must_use]
+    pub fn pr_review_submitted(
+        repo: impl Into<String>,
+        on_approved: bool,
+        on_changes_requested: bool,
+        on_commented: bool,
+    ) -> Self {
+        Self {
+            pull_request_review: Some(GitPullRequestReviewEvent {
+                repos: vec![repo.into()],
+                on_approved,
+                on_changes_requested,
+                on_commented,
+            }),
+            ..Self::default()
+        }
+    }
+
+    fn first_repo(&self) -> Option<&str> {
+        self.label
+            .as_ref()
+            .and_then(|e| e.repos.first())
+            .or_else(|| self.pull_request.as_ref().and_then(|e| e.repos.first()))
+            .or_else(|| {
+                self.pull_request_review_comment
+                    .as_ref()
+                    .and_then(|e| e.repos.first())
+            })
+            .or_else(|| {
+                self.pull_request_review
+                    .as_ref()
+                    .and_then(|e| e.repos.first())
+            })
+            .map(String::as_str)
+    }
+
+    fn canonical_summary(&self) -> Option<String> {
+        let mut base = if let Some(label) = &self.label {
+            let mut flags = Vec::new();
+            if label.issues {
+                flags.push("issues");
+            }
+            if label.pull_requests {
+                flags.push("prs");
+            }
+            if label.on_added {
+                flags.push("added");
+            }
+            if label.on_removed {
+                flags.push("removed");
+            }
+            format!(
+                "label:{}({};{})",
+                label.label_name,
+                label.repos.join("+"),
+                flags.join(",")
+            )
+        } else if let Some(pr) = &self.pull_request {
+            let action = pr
+                .pr_action
+                .map_or("default", GitPullRequestAction::short_name);
+            let mut parts = vec![pr.repos.join("+")];
+            if pr.ignore_draft_prs {
+                parts.push("ignore_draft=true".to_owned());
+            }
+            if !pr.commenter_allowlist.is_empty() {
+                parts.push(format!("commenters={}", pr.commenter_allowlist.join("+")));
+            }
+            if !pr.comment_contains.is_empty() {
+                parts.push(format!("contains={}", pr.comment_contains));
+                if pr.comment_contains_is_regex {
+                    parts.push("regex=true".to_owned());
+                }
+            }
+            format!("pr:{action}({})", parts.join(";"))
+        } else if let Some(rc) = &self.pull_request_review_comment {
+            let mut parts = vec![rc.repos.join("+")];
+            if !rc.commenter_allowlist.is_empty() {
+                parts.push(format!("commenters={}", rc.commenter_allowlist.join("+")));
+            }
+            if !rc.comment_contains.is_empty() {
+                parts.push(format!("contains={}", rc.comment_contains));
+                if rc.comment_contains_is_regex {
+                    parts.push("regex=true".to_owned());
+                }
+            }
+            format!("pr_review_comment({})", parts.join(";"))
+        } else if let Some(review) = &self.pull_request_review {
+            let mut states = Vec::new();
+            if review.on_approved {
+                states.push("approved");
+            }
+            if review.on_changes_requested {
+                states.push("changes_requested");
+            }
+            if review.on_commented {
+                states.push("commented");
+            }
+            format!("pr_review({};{})", review.repos.join("+"), states.join(","))
+        } else {
+            return None;
+        };
+
+        if !self.user_allowlist.is_empty() {
+            let _ = write!(base, "[users={}]", self.user_allowlist.join("+"));
+        }
+        Some(base)
+    }
 }
 
 /// Automation trigger (`aiserver.v1.Trigger`).
@@ -140,6 +405,9 @@ pub struct Action {
     /// Allow commenting/reviewing on a pull request (`oneof action` -> `prComment`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_comment: Option<PrCommentAction>,
+    /// Allow resolving pull request review threads (`oneof action` -> `resolveReviewThreads`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_review_threads: Option<EmptyObject>,
 }
 
 impl Action {
@@ -149,6 +417,7 @@ impl Action {
         Self {
             git_pr: Some(EmptyObject {}),
             pr_comment: None,
+            resolve_review_threads: None,
         }
     }
 
@@ -162,7 +431,38 @@ impl Action {
                 resolve_stale_threads: false,
                 allow_approve,
             }),
+            resolve_review_threads: None,
         }
+    }
+
+    /// Action enabling the agent to resolve pull request review threads.
+    #[must_use]
+    pub const fn resolve_review_threads() -> Self {
+        Self {
+            git_pr: None,
+            pr_comment: None,
+            resolve_review_threads: Some(EmptyObject {}),
+        }
+    }
+
+    fn canonical_summary(&self) -> Option<String> {
+        if self.git_pr.is_some() {
+            return Some("git_pr".to_owned());
+        }
+        if let Some(comment) = &self.pr_comment {
+            let mut flags = vec![
+                format!("inline={}", comment.allow_inline_comments),
+                format!("approve={}", comment.allow_approve),
+            ];
+            if comment.resolve_stale_threads {
+                flags.push("resolve_stale=true".to_owned());
+            }
+            return Some(format!("pr_comment({})", flags.join(",")));
+        }
+        if self.resolve_review_threads.is_some() {
+            return Some("resolve_review_threads".to_owned());
+        }
+        None
     }
 }
 
@@ -308,26 +608,36 @@ struct ConnectErrorBody {
 }
 
 /// Desired specification of one stage's Grok Build automation.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "explicit per-capability flags keep AutomationSpec construction clear"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutomationSpec {
     /// Stage id (for example `coder`, `planner`).
     pub stage: String,
-    /// Display name (`fact <factory> <stage>`).
+    /// Display name (`fact / <factory> / <stage>`).
     pub name: String,
     /// Stage description.
     pub description: String,
     /// Target repository (`owner/name`).
     pub repo: String,
-    /// GitHub issue label whose addition triggers this automation.
-    pub trigger_label: String,
+    /// Git triggers that start this automation (for example issue label + PR comment/review).
+    pub triggers: Vec<GitTrigger>,
     /// Full prompt text.
     pub prompt: String,
     /// Optional model slug (`None` for default / `inherit`).
     pub model: Option<String>,
     /// Whether the stage declares `open-pr`.
     pub allow_git_pr: bool,
-    /// Whether the stage declares `review`.
+    /// Whether the stage declares `review` or `comment`.
     pub allow_pr_comment: bool,
+    /// Whether inline diff review comments are enabled on `PrCommentAction`.
+    pub allow_inline_comments: bool,
+    /// Whether approving PRs is enabled on `PrCommentAction` (`false` by default).
+    pub allow_approve: bool,
+    /// Whether the stage can resolve PR review threads (`ResolveReviewThreadsAction`).
+    pub resolve_review_threads: bool,
 }
 
 impl AutomationSpec {
@@ -339,22 +649,22 @@ impl AutomationSpec {
             actions.push(Action::git_pr());
         }
         if self.allow_pr_comment {
-            actions.push(Action::pr_comment(true, false));
+            actions.push(Action::pr_comment(
+                self.allow_inline_comments,
+                self.allow_approve,
+            ));
         }
+        if self.resolve_review_threads {
+            actions.push(Action::resolve_review_threads());
+        }
+        let triggers = self
+            .triggers
+            .iter()
+            .cloned()
+            .map(|git| Trigger { git: Some(git) })
+            .collect();
         Workflow {
-            triggers: vec![Trigger {
-                git: Some(GitTrigger {
-                    label: Some(GitLabelEvent {
-                        repos: vec![self.repo.clone()],
-                        label_name: self.trigger_label.clone(),
-                        on_added: true,
-                        on_removed: false,
-                        pull_requests: false,
-                        issues: true,
-                    }),
-                    user_allowlist: Vec::new(),
-                }),
-            }],
+            triggers,
             actions,
             prompts: vec![Prompt {
                 prompt: self.prompt.clone(),
@@ -391,20 +701,64 @@ impl AutomationSpec {
     /// Plan fields used by `fact plan` and `fact apply` for idempotent diffing.
     #[must_use]
     pub fn fields(&self) -> BTreeMap<String, String> {
+        let workflow = self.to_workflow();
         let mut fields = BTreeMap::new();
         fields.insert("name".to_owned(), self.name.clone());
         fields.insert("scope".to_owned(), AUTOMATION_SCOPE_TEAM.to_owned());
         fields.insert("enabled".to_owned(), "true".to_owned());
         fields.insert("repo".to_owned(), self.repo.clone());
-        fields.insert("trigger_label".to_owned(), self.trigger_label.clone());
-        fields.insert("prompt_digest".to_owned(), prompt_digest(&self.prompt));
-        if let Some(model) = &self.model {
-            fields.insert("model".to_owned(), model.clone());
-        }
+        insert_workflow_fields(&mut fields, &workflow);
         if !self.description.is_empty() {
             fields.insert("description".to_owned(), self.description.clone());
         }
         fields
+    }
+}
+
+fn insert_workflow_fields(fields: &mut BTreeMap<String, String>, workflow: &Workflow) {
+    if !fields.contains_key("repo")
+        && let Some(repo) = workflow
+            .triggers
+            .iter()
+            .find_map(|trigger| trigger.git.as_ref().and_then(GitTrigger::first_repo))
+    {
+        fields.insert("repo".to_owned(), repo.to_owned());
+    }
+    if let Some(label) = workflow
+        .triggers
+        .iter()
+        .find_map(|trigger| trigger.git.as_ref().and_then(|git| git.label.as_ref()))
+    {
+        fields.insert("trigger_label".to_owned(), label.label_name.clone());
+    }
+    let mut trigger_summaries: Vec<String> = workflow
+        .triggers
+        .iter()
+        .filter_map(|trigger| trigger.git.as_ref().and_then(GitTrigger::canonical_summary))
+        .collect();
+    if !trigger_summaries.is_empty() {
+        trigger_summaries.sort();
+        fields.insert("triggers".to_owned(), trigger_summaries.join(", "));
+    }
+    let mut action_summaries: Vec<String> = workflow
+        .actions
+        .iter()
+        .filter_map(Action::canonical_summary)
+        .collect();
+    if !action_summaries.is_empty() {
+        action_summaries.sort();
+        fields.insert("actions".to_owned(), action_summaries.join(", "));
+    }
+    if let Some(prompt) = workflow.prompts.first() {
+        fields.insert("prompt_digest".to_owned(), prompt_digest(&prompt.prompt));
+    }
+    if let Some(model) = workflow
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
+        fields.insert("model".to_owned(), model.to_owned());
     }
 }
 
@@ -422,27 +776,7 @@ pub fn remote_fields(automation: &Automation) -> BTreeMap<String, String> {
     );
     fields.insert("enabled".to_owned(), automation.enabled.to_string());
     if let Some(workflow) = &automation.workflow {
-        if let Some(label) = workflow
-            .triggers
-            .iter()
-            .find_map(|trigger| trigger.git.as_ref().and_then(|git| git.label.as_ref()))
-        {
-            if let Some(repo) = label.repos.first() {
-                fields.insert("repo".to_owned(), repo.clone());
-            }
-            fields.insert("trigger_label".to_owned(), label.label_name.clone());
-        }
-        if let Some(prompt) = workflow.prompts.first() {
-            fields.insert("prompt_digest".to_owned(), prompt_digest(&prompt.prompt));
-        }
-        if let Some(model) = workflow
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        {
-            fields.insert("model".to_owned(), model.to_owned());
-        }
+        insert_workflow_fields(&mut fields, workflow);
     }
     if let Some(description) = automation
         .description
@@ -696,11 +1030,36 @@ mod tests {
             name: "fact acme-web coder".to_owned(),
             description: "Implement the issue and open a PR.".to_owned(),
             repo: "acme/web".to_owned(),
-            trigger_label: "factory".to_owned(),
+            triggers: vec![GitTrigger::issue_label_added("acme/web", "factory")],
             prompt: "Solve the issue cleanly.".to_owned(),
             model: Some("composer-2".to_owned()),
             allow_git_pr: true,
             allow_pr_comment: false,
+            allow_inline_comments: false,
+            allow_approve: false,
+            resolve_review_threads: false,
+        }
+    }
+
+    fn review_spec() -> AutomationSpec {
+        AutomationSpec {
+            stage: "review".to_owned(),
+            name: "fact / acme-web / review".to_owned(),
+            description: "Monitor the PR for review comments and submitted reviews.".to_owned(),
+            repo: "acme/web".to_owned(),
+            triggers: vec![
+                GitTrigger::issue_label_added("acme/web", "fact:stage:review"),
+                GitTrigger::pr_commented("acme/web", true),
+                GitTrigger::pr_review_comment("acme/web"),
+                GitTrigger::pr_review_submitted("acme/web", true, true, true),
+            ],
+            prompt: "Address review feedback cleanly.".to_owned(),
+            model: Some("composer-2".to_owned()),
+            allow_git_pr: false,
+            allow_pr_comment: true,
+            allow_inline_comments: true,
+            allow_approve: false,
+            resolve_review_threads: true,
         }
     }
 
@@ -870,5 +1229,112 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(reqs[2].body.as_deref().unwrap()).unwrap(),
             serde_json::json!({"automationId": "auto-uuid-1"})
         );
+    }
+
+    #[test]
+    fn review_spec_serializes_pr_comment_inline_review_and_review_submitted_triggers() {
+        let spec = review_spec();
+        let req = spec.to_create_request();
+        let body = serde_json::to_value(&req).unwrap();
+
+        let triggers = body["workflow"]["triggers"].as_array().unwrap();
+        assert_eq!(triggers.len(), 4);
+
+        assert_eq!(
+            triggers[0],
+            serde_json::json!({
+                "git": {
+                    "label": {
+                        "repos": ["acme/web"],
+                        "labelName": "fact:stage:review",
+                        "onAdded": true,
+                        "issues": true
+                    }
+                }
+            })
+        );
+        assert_eq!(
+            triggers[1],
+            serde_json::json!({
+                "git": {
+                    "pullRequest": {
+                        "repos": ["acme/web"],
+                        "ignoreDraftPrs": true,
+                        "prAction": "GIT_PULL_REQUEST_ACTION_COMMENTED"
+                    }
+                }
+            })
+        );
+        assert_eq!(
+            triggers[2],
+            serde_json::json!({
+                "git": {
+                    "pullRequestReviewComment": {
+                        "repos": ["acme/web"]
+                    }
+                }
+            })
+        );
+        assert_eq!(
+            triggers[3],
+            serde_json::json!({
+                "git": {
+                    "pullRequestReview": {
+                        "repos": ["acme/web"],
+                        "onApproved": true,
+                        "onChangesRequested": true,
+                        "onCommented": true
+                    }
+                }
+            })
+        );
+
+        let actions = body["workflow"]["actions"].as_array().unwrap();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(
+            actions[0],
+            serde_json::json!({
+                "prComment": {
+                    "allowInlineComments": true
+                }
+            })
+        );
+        assert_eq!(actions[1], serde_json::json!({"resolveReviewThreads": {}}));
+    }
+
+    #[test]
+    fn remote_fields_compare_full_trigger_list_order_independently_and_detect_drift() {
+        let spec = review_spec();
+        let mut reordered_workflow = spec.to_workflow();
+        reordered_workflow.triggers.reverse();
+        reordered_workflow.actions.reverse();
+
+        let remote_same = Automation {
+            automation_id: "auto-review-1".to_owned(),
+            name: spec.name.clone(),
+            enabled: true,
+            workflow: Some(reordered_workflow),
+            description: Some(spec.description.clone()),
+            scope: Some(AUTOMATION_SCOPE_TEAM.to_owned()),
+        };
+        assert_eq!(remote_fields(&remote_same), spec.fields());
+
+        // Legacy automation with only the label trigger drifts on `triggers` and `actions`.
+        let mut legacy_workflow = spec.to_workflow();
+        legacy_workflow.triggers.truncate(1);
+        legacy_workflow
+            .actions
+            .retain(|a| a.resolve_review_threads.is_none());
+        let remote_legacy = Automation {
+            workflow: Some(legacy_workflow),
+            ..remote_same
+        };
+        let legacy_fields = remote_fields(&remote_legacy);
+        let desired_fields = spec.fields();
+        assert_ne!(
+            legacy_fields.get("triggers"),
+            desired_fields.get("triggers")
+        );
+        assert_ne!(legacy_fields.get("actions"), desired_fields.get("actions"));
     }
 }
